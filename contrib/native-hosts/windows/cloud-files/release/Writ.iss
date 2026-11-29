@@ -53,7 +53,7 @@ Type: files; Name: "{group}\Stop Writ files and rules.lnk"
 Type: files; Name: "{group}\Read me.lnk"
 
 [Run]
-Filename: "{app}\Writ.exe"; Description: "Open Writ"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\WritDrive.exe"; Description: "Open Writ Drive"; Flags: postinstall nowait skipifsilent
 
 [Code]
 function StopDrive(): Boolean;

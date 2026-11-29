@@ -113,7 +113,7 @@ const status = JSON.stringify(recovered.status());
 check('UI status and activity contain no storage credentials', !status.includes(config.accessKey) && !status.includes(config.secretKey));
 if (process.platform === 'win32') {
   check('Windows config uses account-bound DPAPI protection', !(await readFile(join(directory, 'connections'))).includes(Buffer.from(config.secretKey)));
-  const { serveExplorer } = await import('./explorer.mjs');
+  const { ExplorerProjection, serveExplorer } = await import('./explorer.mjs');
   const parent = await mkdtemp(join(homedir(), 'WritExplorerTest-'));
   const root = join(parent, 'Online');
   const first = join(root, String(imported.connection), imported.path);
@@ -136,7 +136,8 @@ if (process.platform === 'win32') {
   };
   let ready;
   const online = new Promise(resolve => { ready = resolve; });
-  const explorer = await serveExplorer(recovered, join(resolve(policyDir), '..', 'writ-explorer.exe'), root, ready);
+  const executable = join(resolve(policyDir), '..', 'writ-explorer.exe');
+  const explorer = await serveExplorer(recovered, executable, root, ready);
   try {
     await Promise.race([online, explorer.done.then(() => { throw Error('Explorer closed before ready.'); })]);
     check('Windows projects S3 metadata as a placeholder without a payload fetch',
@@ -155,6 +156,23 @@ if (process.platform === 'win32') {
     recovered.readExplorerVersion = readExplorer;
   }
   check('unregister leaves an already hydrated file readable', (await readFile(first)).equals(stored));
+  const projection = new ExplorerProjection(executable, directory, parent);
+  const abandonedRoot = await projection.open(recovered);
+  const retained = join(abandonedRoot, String(imported.connection), imported.path);
+  assert((await readPlaceholder(retained)).equals(stored));
+  const abandoned = projection.session;
+  assert(abandoned?.terminate());
+  await assert.rejects(abandoned.done);
+  const lease = await projection.readLease();
+  assert(lease);
+  const wrong = (lease.identity.startsWith('0') ? '1' : '0') + lease.identity.slice(1);
+  await assert.rejects(promisify(execFile)(executable, ['cleanup', abandonedRoot, wrong], { windowsHide: true }),
+    error => error.code === 1 && error.stderr.includes('belongs to another registration'));
+  check('native cleanup refuses the wrong registration identity');
+  const restarted = new ExplorerProjection(executable, directory, parent);
+  await restarted.recover();
+  check('restart unregisters the abandoned projection and preserves hydrated content',
+    await restarted.readLease() === null && (await readFile(retained)).equals(stored));
   await rm(parent, { recursive: true, force: true });
 } else check('Linux credentials are private to the local account', ((await lstat(join(directory, 'connections'))).mode & 0o077) === 0);
 await writeFile(join(directory, 'acceptance.json'), JSON.stringify({ platform: process.platform, node: process.version, backend: new URL(config.endpoint).hostname, passed, prefix }, null, 2));

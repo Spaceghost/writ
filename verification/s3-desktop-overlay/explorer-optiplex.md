@@ -23,7 +23,23 @@ PowerShell process for the actual open while the broker stays responsive. This
 records Windows filesystem behavior without claiming interactive Explorer or
 Notepad acceptance.
 
-The package probe registers a fresh root through a private, bounded stdio bridge
-and removes its registration at graceful exit. This proof covers a read
-projection only. Dashboard start/stop, crash or abandoned-root recovery,
-writeback, Linux parity, and OneDrive are open.
+The initial package probe registered a fresh root through a private, bounded
+stdio bridge and removed its registration at graceful exit.
+
+## Dashboard and interrupted cleanup
+
+The subsequent OptiPlex run used a cross-build of the lifecycle provider with
+SHA-256 `20a448f1b8cade43765f5d9d3f696895e22e2274e30575c210d369b0a5bfa098`.
+It passed 30 native storage checks and 17 browser checks. The Windows dashboard
+showed **Browse online files** and its authenticated action registered a native
+root. A second request opened the same root. The browser harness suppresses
+automatic Explorer launch and verifies the resulting native paths.
+
+The fixture forced the native provider to terminate, verified that Windows
+refused cleanup for a mismatched registration identity, then recovered the
+abandoned projection using the original lease. The hydrated file survived
+as an ordinary file. The browser fixture separately stopped Writ Drive with
+an active online view and verified that the recovery lease was removed.
+
+Live refresh in Explorer, interactive Explorer/Notepad checks, writeback,
+Linux parity, and OneDrive remain open.

@@ -8,8 +8,9 @@ against actual S3 storage and ordinary desktop files.
 This is an evaluation profile for a trusted local workspace owner, using public
 sample data. It is not a protected desktop or authenticated multi-organization
 issuer. The shared app has a local browser interface and an ordinary working
-folder on Linux and Windows. S3 files are opened explicitly from the app; they
-are not yet remote Cloud Files/FUSE placeholders with shell overlay icons.
+folder on Linux and Windows. Windows also offers **Browse online files**, a
+read-only Cloud Files snapshot of the currently readable S3 workspace. Open a
+file from the dashboard to edit and sync it. Linux uses the ordinary folder.
 The separate Windows tray/folder-sync app and local Cloud Files/FUSE canaries
 remain included. Their storage formats and qualification are separate.
 
@@ -38,6 +39,14 @@ complete portable package includes Node and the generated Bend modules.
 6. Add the approved-region restriction, then restore an earlier version. The
    historical bytes return while both private and region restrictions remain.
    **Open separate copy** leaves the current version unchanged.
+
+On Windows, **Browse online files** opens Explorer with the current catalog
+without downloading file contents. Opening a placeholder retrieves and verifies
+the requested revision. A replacement or disabled source can make an old
+placeholder fail. Quit Writ Drive and reopen it for a new view. Writ stops the
+provider and removes its registration on quit or uninstall. Downloaded files
+remain under `Writ Online` in your user folder. Writ retries interrupted cleanup
+only for a matching recorded registration and retains uncertain local files.
 
 Approvals are declarations by the workspace owner, not detection of S3 ACLs,
 proof of physical residency, or a compliance guarantee. Ordinary desktop apps
@@ -104,7 +113,7 @@ use the files-and-rules Quit button for this workspace.
 | `broker.mjs` | Local-owner configuration, private files, snapshots, S3 effects, durable observations and fixed OS open/DPAPI operations. Native observations are translated into Bend inputs. No confined-worker claim. |
 | `app.mjs` | Bounded loopback control requests, private process session, singleton and watcher lifetime. APIs name files and operations, not authority contexts. |
 | `launcher.cpp`, Linux `public-sync/provider.cpp` | Native process launch into the same packaged app; no policy decisions. Windows uses hidden `CreateProcessW`; Linux uses literal `execl`. |
-| `explorer.mjs`, Windows `cloud-files/explorer.cpp` | Native Explorer acceptance path. The bridge sends a bounded snapshot of currently readable revisions via private stdio. The native process creates placeholders and returns bytes through Cloud Files only after the broker and Bend recheck the requested revision and it verifies the advertised size and SHA-256. |
+| `explorer.mjs`, Windows `cloud-files/explorer.cpp` | Windows Explorer read projection. The bridge sends a bounded snapshot of currently readable revisions via private stdio. The native process creates placeholders and releases verified bytes through Cloud Files. A private lease binds cleanup to one native registration. |
 | `ui/*` | Presentation and requests only. These controls are not authorization. |
 | `Smoke.mjs`, `BrowserSmoke.mjs`, `Lifecycle.mjs`, `S3Fixture.py`, `fixture-pins.json`, `browser-tools/*` | Native S3/disk/process/browser/installer probes. SeaweedFS and the Playwright probe dependency are pinned with integrity hashes. They are test infrastructure, not shipped runtime dependencies or Writ reference policy services. |
 

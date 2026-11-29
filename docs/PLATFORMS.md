@@ -28,8 +28,9 @@ The [shared files-and-rules app](../contrib/native-hosts/drive/README.md) uses
 the same Bend decisions and local browser controls on Linux and Windows, with
 ordinary working files and S3-compatible storage. Its owner-approved managed
 copies and provenance do not confine arbitrary desktop applications. Native
-Cloud Files/FUSE placeholders for this multi-storage catalog remain unimplemented;
-the existing Windows tray/folder-sync contribution stays a separate profile.
+Cloud Files on Windows provides a read-only snapshot of S3-backed entries.
+Linux FUSE integration and Explorer writeback for this catalog remain open.
+The Windows tray/folder-sync contribution stays a separate profile.
 
 ## Platform roles
 

@@ -40,6 +40,7 @@ function render() {
   $('#empty').hidden = connected;
   $('#workspace').hidden = !connected;
   $('.toolbar').hidden = !connected;
+  $('#online-folder').hidden = !state.explorerAvailable || tab !== 'files';
   $('.sidebar nav').hidden = !connected;
   $('.side-label').hidden = !connected;
   $('#connect').hidden = !connected;
@@ -130,10 +131,22 @@ $('#copy-form').onsubmit = async event => {
 };
 $('#files-tab').onclick = () => { connection = 0; switchTab('files'); }; $('#activity-tab').onclick = () => switchTab('activity'); $('#storage-tab').onclick = () => switchTab('storage');
 $('#open-folder').onclick = () => run(() => api('open-folder'));
+$('#online-folder').onclick = () => run(() => api('online-folder'),
+  'Opened the online preview in Explorer. To edit and sync a file, use Open in desktop app.');
 $('#recovery').onclick = () => run(() => api('open-folder', { recovery: true }));
 $('#refresh').onclick = () => run(() => api('refresh'), 'Workspace refreshed.');
 $('#pause').onclick = () => run(() => api('pause', { paused: !state.paused }));
-$('#quit').onclick = () => run(async () => { await api('quit'); notice('Writ has stopped. Your downloaded files and recovery copies remain on this device.', true); });
+$('#quit').onclick = async () => {
+  const button = $('#quit');
+  button.disabled = true;
+  try {
+    await api('quit');
+    notice('Writ is closing. Your downloaded files and recovery copies stay on this device.', true);
+  } catch (error) {
+    button.disabled = false;
+    notice(error.message);
+  }
+};
 $('#upload').onclick = () => $('#file-picker').click();
 $('#file-picker').onchange = event => run(async () => {
   const destination = state.connections.find(c => c.id === connection) || state.connections.find(c => c.enabled && c.configured);

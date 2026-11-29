@@ -11,6 +11,7 @@
 .file-name:hover { background: transparent; text-decoration: underline; }
 .file-name span { padding-right: 4px; }
 @media (max-width: 760px) {
+  .toolbar { flex-wrap: wrap; justify-content: flex-start; }
   .file-list { width: 100%; overflow-x: auto; }
   footer { display: grid; gap: 6px; overflow-wrap: anywhere; }
 }

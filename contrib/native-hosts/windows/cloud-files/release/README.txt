@@ -1,8 +1,9 @@
 Writ desktop preview for Windows x64
 
 Install Writ-<version>-windows-x64-setup.exe for the current user, then open
-Writ from the Start menu. Or extract the ENTIRE portable ZIP and double-click
-Writ.exe. The provider, Node and Bend policy runtime are included.
+Writ Drive. Or extract the ENTIRE portable ZIP and double-click WritDrive.exe.
+The provider, Node and Bend policy runtime are included. The separate Writ
+shortcut opens the earlier tray and folder-sync app.
 
 FILES AND RULES — SHARED WITH LINUX
 Open "Writ Drive" from the Start menu, or run WritDrive.exe. Its local
@@ -15,10 +16,12 @@ earlier version while keeping that restriction. Activity records real outcomes.
 This workspace uses %USERPROFILE%\Writ Drive and separate account-private state
 under %LOCALAPPDATA%\WritDrive. Keys are protected by DPAPI. It has the same
 controls and Bend rules on Linux: 64 MiB per file, 512 retained versions,
-16 connections and 128 origin rules per version. It uses ordinary local files;
-remote shell placeholders, automatic deletion/rename and conflict-resolution
-choices are not yet implemented. Downloaded files are accessible to other apps.
-Use its Quit Writ button or WritDrive.exe --stop to stop its watcher. The older
+16 connections and 128 origin rules per version. To edit and sync, open a file
+in its ordinary working folder. Browse online files opens a read-only snapshot
+in Explorer. Opening a placeholder downloads the revision shown if it is
+still current. For a stale item, reopen Writ Drive for a fresh view.
+Automatic deletion/rename and conflict-resolution choices are not yet available.
+Use Quit Writ or WritDrive.exe --stop to close the online view and watcher. The older
 Windows tray/cloud-folder app below is separate and retains its existing limits.
 Both apps remain evaluation previews, not qualified protected-data desktops.
 See contrib/native-hosts/drive/README.md in the release source for the workflow,
@@ -67,8 +70,9 @@ show a reputation prompt. Protected-data host qualification is incomplete.
 The S3 protocol is tested against a real HTTPS fixture; an actual Cloudflare R2
 account execution is recorded separately and has not yet been performed.
 
-Uninstall stops the desktop/provider and removes the local demo registration.
+Uninstall stops both apps and removes their Cloud Files registrations.
 Hydrated files, cloud-folder files, private history and recovery are retained.
+Online files you opened stay under %USERPROFILE%\Writ Online.
 Clean unhydrated local-demo placeholders are removed by Windows. Close editors
 before uninstall. A failed cleanup aborts uninstall without deleting the app.
 Disconnect first if you want its active cloud credential removed too.

@@ -20,8 +20,8 @@ files. Preview.4's Windows/Linux
 installers and portable packages pass anonymous download verification. Proof checks do not
 claim a new independent Lean kernel verdict or GPU execution.
 
-The Windows Explorer acceptance path exercises a fresh, read-only Cloud Files
-projection with a fixed snapshot of S3-backed entries. It is not a dashboard
-control or persistent workspace mount. Reopen/refresh, local edits and
-writeback, app-owned registration recovery, and matching Linux behavior remain
-open under task 1.4.
+The Windows dashboard opens a read-only Cloud Files snapshot of S3-backed
+entries. Repeated opens reuse it while the app runs. The app records its own
+registration before mounting so it can recover interrupted cleanup. Live
+catalog refresh in Explorer, local edits and writeback, interactive acceptance
+and matching Linux behavior remain open under task 1.4.

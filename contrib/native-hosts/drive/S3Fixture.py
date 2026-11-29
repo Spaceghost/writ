@@ -16,6 +16,7 @@ import socket
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 import urllib.request
 import zipfile
@@ -95,6 +96,10 @@ let last;for(let attempt=0;attempt<60;attempt++){
             if args.playwright:
                 browser_evidence = logs / "drive-browser"; browser_evidence.mkdir()
                 app_args = [node, drive / "app.mjs", "--data", root / "ui-state", "--folder", root / "ui-files"]
+                explorer_parent = None
+                if platform == "win32":
+                    explorer_parent = Path(tempfile.mkdtemp(prefix="WritOnlineTest-", dir=Path.home()))
+                    app_args.extend(["--explorer-parent", explorer_parent])
                 with (root / "browser-app-private.log").open("w") as app_log:
                     app = subprocess.Popen([*app_args, "--no-open"], stdout=app_log, stderr=subprocess.STDOUT)
                     try:
@@ -116,8 +121,12 @@ let last;for(let attempt=0;attempt<60;attempt++){
                                            stdout=log, stderr=subprocess.STDOUT, check=True, timeout=300)
                     finally:
                         try:
-                            subprocess.run([*app_args, "--stop"], stdout=app_log, stderr=subprocess.STDOUT, timeout=40)
+                            subprocess.run([*app_args, "--stop"], stdout=app_log, stderr=subprocess.STDOUT, check=True, timeout=40)
                             app.wait(timeout=10)
+                            if explorer_parent is not None:
+                                if (root / "ui-state/explorer.json").exists():
+                                    raise RuntimeError("App shutdown left its Explorer recovery lease")
+                                shutil.rmtree(explorer_parent)
                         finally:
                             if app.poll() is None:
                                 app.kill(); app.wait(timeout=10)

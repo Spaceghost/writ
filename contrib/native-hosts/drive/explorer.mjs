@@ -1,8 +1,12 @@
 // Private stdio bridge for the Windows Cloud Files projection. Bend decides
 // eligibility and revision; the child only maps those decisions to OS I/O.
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { resolve } from 'node:path';
+import { open, unlink } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { promisify } from 'node:util';
+import { atomic, privateDirectory } from './broker.mjs';
 
 const maximumFiles = 512;
 const maximumBytes = 64 * 1024 * 1024;
@@ -28,10 +32,10 @@ function send(stream, bytes) {
   return new Promise((accept, reject) => stream.write(bytes, error => error ? reject(error) : accept()));
 }
 
-export async function serveExplorer(broker, executable, root, onReady = () => {}) {
+export async function serveExplorer(broker, executable, root, onReady = () => {}, identity = randomBytes(16).toString('hex')) {
   const files = await broker.exclusive(() => broker.explorerManifest());
   const versions = new Set(files.map(file => file.version));
-  const child = spawn(resolve(executable), [resolve(root)], {
+  const child = spawn(resolve(executable), [resolve(root), identity], {
     stdio: ['pipe', 'pipe', 'inherit'],
     windowsHide: true
   });
@@ -75,5 +79,83 @@ export async function serveExplorer(broker, executable, root, onReady = () => {}
   }
   const done = finish().finally(() => { if (!child.stdin.destroyed) child.stdin.end(); });
   done.catch(() => {});
-  return { done, stop: () => child.stdin.end() };
+  return { done, stop: () => child.stdin.end(), terminate: () => child.kill() };
+}
+
+const run = promisify(execFile);
+const leaseName = /^\d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2} [a-f0-9]{8}$/;
+
+// A lease is written before the native child can register a root. The token
+// binds recovery to exactly that native registration, even after a crash.
+export class ExplorerProjection {
+  constructor(executable, state, parent) {
+    this.executable = executable;
+    this.leasePath = join(state, 'explorer.json');
+    this.parent = parent;
+    this.starting = null;
+    this.session = null;
+    this.closing = false;
+  }
+  async readLease() {
+    let file;
+    try { file = await open(this.leasePath, 'r'); }
+    catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+    try {
+      const buffer = Buffer.alloc(513);
+      const { bytesRead } = await file.read(buffer);
+      if (bytesRead === buffer.length) throw Error('Explorer recovery record is too large.');
+      const lease = JSON.parse(buffer.subarray(0, bytesRead).toString('utf8'));
+      if (!lease || typeof lease.name !== 'string' || !leaseName.test(lease.name) ||
+          typeof lease.identity !== 'string' || !/^[a-f0-9]{32}$/.test(lease.identity) ||
+          !lease.name.endsWith(lease.identity.slice(0, 8))) throw Error('Explorer recovery record is invalid.');
+      return lease;
+    } finally { await file.close(); }
+  }
+  async recover() {
+    const lease = await this.readLease();
+    if (!lease) return;
+    try {
+      await run(this.executable, ['cleanup', join(this.parent, lease.name), lease.identity],
+        { windowsHide: true, timeout: 20000, maxBuffer: 8192 });
+    } catch { throw Error('Close files in the online folder and retry. Writ kept the recovery record.'); }
+    await unlink(this.leasePath);
+  }
+  async start(broker) {
+    await this.recover();
+    await privateDirectory(this.parent);
+    const identity = randomBytes(16).toString('hex');
+    const name = new Date().toISOString().slice(0, 19).replace('T', ' ').replaceAll(':', '-') + ' ' + identity.slice(0, 8);
+    const root = join(this.parent, name);
+    await atomic(this.leasePath, JSON.stringify({ name, identity }));
+    let ready;
+    const started = new Promise(resolve => { ready = resolve; });
+    const session = await serveExplorer(broker, this.executable, root, ready, identity);
+    this.session = session;
+    const finished = () => {
+      if (this.session === session) {
+        this.session = null;
+        this.starting = null;
+      }
+    };
+    session.done.then(finished, finished);
+    await Promise.race([started, session.done.then(() => { throw Error('The Explorer view closed during startup.'); })]);
+    return root;
+  }
+  open(broker) {
+    if (this.closing) throw Error('Writ is closing the online folder.');
+    if (!this.starting) {
+      this.starting = this.start(broker).catch(error => { this.starting = null; throw error; });
+    }
+    return this.starting;
+  }
+  async close() {
+    this.closing = true;
+    await this.starting?.catch(() => {});
+    if (this.session) {
+      const session = this.session;
+      session.stop();
+      await session.done.catch(() => {});
+    }
+    await this.recover();
+  }
 }

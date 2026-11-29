@@ -1,7 +1,7 @@
 // Native browser/control-channel probe. Credentials stay in local variables;
 // screenshots are captured only after the connection form has been cleared.
 import assert from 'node:assert/strict';
-import { readFile, writeFile } from 'node:fs/promises';
+import { lstat, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { randomBytes } from 'node:crypto';
@@ -34,6 +34,18 @@ try {
   check('connection form verifies two real storage destinations');
   await page.locator('[data-connection="1"]').click(); await page.locator('#examples').click();
   await page.locator('#files tr').filter({ hasText: 'project-notes.txt' }).waitFor({ state: 'visible', timeout: 60000 });
+  if (process.platform === 'win32') {
+    const mount = () => page.evaluate(async () => {
+      const response = await fetch('/api/online-folder', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"open":false}' });
+      return { status: response.status, body: await response.json() };
+    });
+    const { status, body } = await mount();
+    check('Windows dashboard offers an online folder and opens a native projection',
+      await page.locator('#online-folder').isVisible() && status === 200 &&
+      (await lstat(join(body.root, '1', 'Examples', 'project-notes.txt'))).size > 0);
+    const again = await mount();
+    check('opening again reuses the same online folder', again.status === 200 && again.body.root === body.root);
+  } else check('Linux dashboard leaves the Windows online folder control hidden', !await page.locator('#online-folder').isVisible());
   const fileButton = page.getByRole('button', { name: 'Examples/project-notes.txt', exact: true });
   await fileButton.focus();
   await fileButton.press('Enter');

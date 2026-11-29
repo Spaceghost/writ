@@ -2,7 +2,7 @@
 // Local desktop control transport. Presentation is untrusted input: authority
 // comes only from the owner's configured broker and its generated Bend state.
 import { createServer } from 'node:http';
-import { readFile, unlink, open } from 'node:fs/promises';
+import { access, readFile, unlink, open } from 'node:fs/promises';
 import { join, dirname, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -18,6 +18,12 @@ const policyDir = resolve(option('--policy', here));
 const { default: policy } = await import(pathToFileURL(join(policyDir, 'drive.mjs')).href);
 const { default: sync } = await import(pathToFileURL(join(policyDir, 'directory-sync.mjs')).href);
 await privateDirectory(data);
+const explorerExecutable = join(here, '..', 'writ-explorer.exe');
+const explorer = process.platform === 'win32'
+  ? new (await import('./explorer.mjs')).ExplorerProjection(explorerExecutable, data,
+    resolve(option('--explorer-parent', join(homedir(), 'Writ Online'))))
+  : null;
+const explorerAvailable = explorer !== null && await access(explorerExecutable).then(() => true, () => false);
 const sessionPath = join(data, 'session.json');
 try {
   const session = JSON.parse(await readFile(sessionPath, 'utf8'));
@@ -40,13 +46,21 @@ try {
   }
   await unlink(sessionPath);
 } catch (error) { if (error.code !== 'ENOENT') throw error; }
-if (args.includes('--stop')) process.exit(0);
 const lock = await open(sessionPath, 'wx', 0o600);
+if (args.includes('--stop')) {
+  try { await explorer?.recover(); }
+  finally { await lock.close(); await unlink(sessionPath); }
+  process.exit(0);
+}
 const token = randomBytes(32).toString('hex');
 let broker;
-try { broker = await new Broker(policy, sync, data, folder).initialize(); }
+try {
+  broker = await new Broker(policy, sync, data, folder).initialize();
+  try { await explorer?.recover(); }
+  catch (error) { broker.problem = safeMessage(error); }
+}
 catch (error) { await lock.close(); await unlink(sessionPath); throw error; }
-let origin, closing = false;
+let origin, closing = false, stopping = false;
 function typed(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('Invalid request.');
   for (const name of ['id', 'connection', 'version', 'source', 'expected', 'extra', 'clearance']) {
@@ -89,9 +103,10 @@ const server = createServer(async (request, response) => {
     }
     const cookie = /(?:^|;\s*)writ=([^;]+)/.exec(request.headers.cookie || '')?.[1];
     if (!matches(cookie)) return json(401, { error: 'Launch Writ to open its private control session.' });
-    if (request.method === 'GET' && url.pathname === '/api/status') return json(200, broker.status());
+    if (request.method === 'GET' && url.pathname === '/api/status') return json(200, { ...broker.status(), explorerAvailable });
     if (request.method === 'GET' && url.pathname === '/api/provenance') return json(200, { origins: policy.provenance(broker.state, typed({ version: Number(url.searchParams.get('version')) }).version) });
     if (request.method !== 'POST') return json(404, { error: 'Unknown app action.' });
+    if (closing) return json(409, { error: 'Writ is closing.' });
     if (url.pathname === '/api/upload') {
       const input = typed(JSON.parse(request.headers['x-writ-file'] || '{}'));
       const bytes = await body(request, 67108864);
@@ -99,6 +114,20 @@ const server = createServer(async (request, response) => {
       return json(200, result);
     }
     const input = typed(JSON.parse((await body(request, 32768)).toString()));
+    if (closing) return json(409, { error: 'Writ is closing.' });
+    if (url.pathname === '/api/online-folder') {
+      if (!explorerAvailable) return json(404, { error: 'This installation does not include the online folder.' });
+      const root = await explorer.open(broker);
+      if (input.open !== false) await openNative(root);
+      return json(200, { root });
+    }
+    if (url.pathname === '/api/quit') {
+      closing = true;
+      try { await explorer?.close(); }
+      catch (error) { closing = false; throw error; }
+      setTimeout(stop, 100);
+      return json(200, { ok: true });
+    }
     const result = await broker.exclusive(async () => {
       switch (url.pathname) {
         case '/api/connect': return broker.connect(input);
@@ -118,7 +147,6 @@ const server = createServer(async (request, response) => {
             await broker.transfer({ connection: input.connection, path, source: 0, expected: 0, extra: Number(extra), kind: 'save' }, Buffer.from(bytes, 'hex'));
           }
           return;
-        case '/api/quit': setTimeout(stop, 100); return;
         default: throw Error('Unknown app action.');
       }
     });
@@ -131,7 +159,6 @@ origin = `http://127.0.0.1:${server.address().port}`;
 const url = `${origin}/#token=${token}`;
 await lock.writeFile(JSON.stringify({ pid: process.pid, url })); await lock.sync(); await lock.close();
 process.stdout.write('Writ Drive is running. Open the app from its launcher.\n');
-if (!args.includes('--no-open')) await openNative(url);
 let scanning = false;
 const timer = setInterval(async () => {
   if (scanning || closing) return;
@@ -141,8 +168,14 @@ const timer = setInterval(async () => {
   finally { scanning = false; }
 }, 5000);
 async function stop() {
-  if (closing) return; closing = true; clearInterval(timer);
+  if (stopping) return;
+  stopping = true;
+  closing = true;
+  clearInterval(timer);
   server.close(); await broker.queue;
+  try { await explorer?.close(); }
+  catch (error) { process.stderr.write(safeMessage(error) + '\n'); }
   await unlink(sessionPath).catch(() => {});
 }
 process.on('SIGINT', stop); process.on('SIGTERM', stop);
+if (!args.includes('--no-open')) await openNative(url);

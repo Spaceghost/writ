@@ -8,6 +8,54 @@ namespace {
 constexpr DWORD explorer_limit = 64 * 1024 * 1024;
 constexpr DWORD refused = std::numeric_limits<DWORD>::max();
 constexpr NTSTATUS cloud_unavailable = static_cast<NTSTATUS>(0xC000CF12L);
+constexpr auto not_registered = HRESULT_FROM_WIN32(ERROR_CLOUD_FILE_NOT_UNDER_SYNC_ROOT);
+
+std::string registration_identity(const std::wstring& nonce) {
+    if (nonce.size() != 32 ||
+        !std::all_of(nonce.begin(), nonce.end(), [](wchar_t c) { return (c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'f'); }))
+        throw Error("invalid Explorer registration identity", ERROR_INVALID_DATA);
+    return "WritExplorer01:" + std::string(nonce.begin(), nonce.end());
+}
+void check_retention(const fs::path& root) {
+    PlaceholderVisibility visible;
+    size_t inspected = 0;
+    for (const auto& entry : fs::recursive_directory_iterator(root)) {
+        if (++inspected > 131072) throw Error("Explorer cleanup inventory limit", ERROR_NOT_SUPPORTED);
+        DWORD attr = GetFileAttributesW(entry.path().c_str());
+        check(attr != INVALID_FILE_ATTRIBUTES, "inspect Explorer path");
+        if (!(attr & FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+        if (attr & FILE_ATTRIBUTE_DIRECTORY) throw Error("linked Explorer directory retained", ERROR_NOT_SUPPORTED);
+        auto file = open(entry.path(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT);
+        FILE_STANDARD_INFO standard{};
+        check(GetFileInformationByHandleEx(file, FileStandardInfo, &standard, sizeof(standard)), "inspect Explorer length");
+        alignas(CF_PLACEHOLDER_STANDARD_INFO) unsigned char buffer[sizeof(CF_PLACEHOLDER_STANDARD_INFO) + sizeof(DWORD)]{};
+        DWORD returned = 0;
+        hr(CfGetPlaceholderInfo(file, CF_PLACEHOLDER_INFO_STANDARD, buffer, sizeof(buffer), &returned), "inspect Explorer placeholder");
+        auto state = reinterpret_cast<const CF_PLACEHOLDER_STANDARD_INFO*>(buffer);
+        if (returned < offsetof(CF_PLACEHOLDER_STANDARD_INFO, FileIdentity) + sizeof(DWORD) ||
+            state->FileIdentityLength != sizeof(DWORD))
+            throw Error("unexpected Explorer identity", ERROR_INVALID_DATA);
+        if (state->InSyncState != CF_IN_SYNC_STATE_IN_SYNC && state->OnDiskDataSize.QuadPart < standard.EndOfFile.QuadPart)
+            throw Error("dirty partial file retained; Explorer root left registered", ERROR_CLOUD_FILE_NOT_IN_SYNC);
+    }
+}
+void cleanup(const fs::path& root, const std::string& identity) {
+    local_user_path(root, true);
+    if (!fs::exists(root)) return;
+    alignas(CF_SYNC_ROOT_STANDARD_INFO) unsigned char buffer[sizeof(CF_SYNC_ROOT_STANDARD_INFO) + 64]{};
+    DWORD returned = 0;
+    auto result = CfGetSyncRootInfoByPath(root.c_str(), CF_SYNC_ROOT_INFO_STANDARD, buffer, sizeof(buffer), &returned);
+    if (result == not_registered) return;
+    hr(result, "read Explorer root registration");
+    auto info = reinterpret_cast<const CF_SYNC_ROOT_STANDARD_INFO*>(buffer);
+    if (info->SyncRootIdentityLength != identity.size() ||
+        returned < offsetof(CF_SYNC_ROOT_STANDARD_INFO, SyncRootIdentity) + identity.size() ||
+        memcmp(info->SyncRootIdentity, identity.data(), identity.size()))
+        throw Error("Explorer root belongs to another registration", ERROR_ACCESS_DENIED);
+    check_retention(root);
+    hr(CfUnregisterSyncRoot(root.c_str()), "unregister Explorer root");
+}
 
 void pipe_read(HANDLE pipe, void* destination, DWORD size) {
     auto bytes = static_cast<unsigned char*>(destination);
@@ -46,6 +94,7 @@ struct Entry {
 };
 class Explorer {
     const fs::path root;
+    const std::string identity;
     const HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
     const HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
     std::unordered_map<DWORD, Entry> entries;
@@ -160,38 +209,14 @@ class Explorer {
             connected = false;
         }
     }
-    void check_retention() const {
-        PlaceholderVisibility visible;
-        for (DWORD version : order) {
-            const auto path = root / entries.at(version).relative;
-            const auto attr = GetFileAttributesW(path.c_str());
-            if (attr == INVALID_FILE_ATTRIBUTES &&
-                (GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND)) continue;
-            check(attr != INVALID_FILE_ATTRIBUTES, "inspect Explorer file");
-            if (!(attr & FILE_ATTRIBUTE_REPARSE_POINT)) continue;
-            auto file = open(path, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT);
-            alignas(CF_PLACEHOLDER_STANDARD_INFO) unsigned char buffer[sizeof(CF_PLACEHOLDER_STANDARD_INFO) + sizeof(DWORD)]{};
-            DWORD returned = 0;
-            hr(CfGetPlaceholderInfo(file, CF_PLACEHOLDER_INFO_STANDARD, buffer, sizeof(buffer), &returned), "inspect Explorer placeholder");
-            auto state = reinterpret_cast<const CF_PLACEHOLDER_STANDARD_INFO*>(buffer);
-            if (returned < offsetof(CF_PLACEHOLDER_STANDARD_INFO, FileIdentity) + sizeof(DWORD) ||
-                state->FileIdentityLength != sizeof(DWORD))
-                throw Error("unexpected Explorer identity", ERROR_INVALID_DATA);
-            if (state->InSyncState != CF_IN_SYNC_STATE_IN_SYNC &&
-                state->OnDiskDataSize.QuadPart < static_cast<LONGLONG>(entries.at(version).size))
-                throw Error("dirty partial file retained; Explorer root left registered", ERROR_CLOUD_FILE_NOT_IN_SYNC);
-        }
-    }
     void unregister_root() {
         disconnect();
         if (!registered) return;
-        check_retention();
-        hr(CfUnregisterSyncRoot(root.c_str()), "unregister Explorer root");
+        cleanup(root, identity);
         registered = false;
     }
 public:
-    explicit Explorer(fs::path path) : root(std::move(path)) {}
+    Explorer(fs::path path, std::string token) : root(std::move(path)), identity(std::move(token)) {}
     void run() {
         if (GetFileType(input) != FILE_TYPE_PIPE || GetFileType(output) != FILE_TYPE_PIPE)
             throw Error("Explorer requires its private control pipes", ERROR_INVALID_HANDLE);
@@ -204,7 +229,6 @@ public:
         registration.ProviderName = L"Writ Drive";
         registration.ProviderVersion = L"1.0";
         registration.ProviderId = {0x9be30140, 0x5c54, 0x4daa, {0x8f, 0xd1, 0x71, 0x3a, 0x8a, 0x35, 0xca, 0x76}};
-        const auto identity = "WritExplorer01:" + nonce();
         registration.SyncRootIdentity = identity.data();
         registration.SyncRootIdentityLength = static_cast<DWORD>(identity.size());
         CF_SYNC_POLICIES policies{};
@@ -253,8 +277,9 @@ public:
 int wmain(int argc, wchar_t** argv) {
     using namespace writ;
     try {
-        if (argc != 2) throw Error("expected a fresh Explorer root", ERROR_INVALID_PARAMETER);
-        Explorer(canonical(argv[1])).run();
+        if (argc == 3) Explorer(canonical(argv[1]), registration_identity(argv[2])).run();
+        else if (argc == 4 && !wcscmp(argv[1], L"cleanup")) cleanup(canonical(argv[2]), registration_identity(argv[3]));
+        else throw Error("expected an Explorer root and registration identity", ERROR_INVALID_PARAMETER);
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << std::endl;
