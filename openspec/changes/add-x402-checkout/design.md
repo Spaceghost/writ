@@ -1,0 +1,42 @@
+## Example
+
+Mara sets a price on a folder containing two printable designs. The public
+link offers a checkout for those exact two versions. A new file appears in
+the folder before a buyer pays. Writ can invalidate the old quote and show
+the new contents for review. It cannot take payment for the old quote and
+send the new folder.
+
+## Seller and buyer flow
+
+Use the same **Set price** action in Explorer, Writ Drive and on the web.
+Show the exact file or folder snapshot, price, and payout account before
+publishing. Fixed pricing is one offer on a published version. With
+negotiation enabled, the buyer proposes an amount and the seller accepts or
+counters. An agreement creates an exact quote for that buyer. An auction
+uses a disclosed deadline, reserve and tie rule. A durable award creates the
+winner's exact quote. The initial design collects no funds at bid submission.
+
+## HTTP and authority
+
+Return HTTP 402 with a v2 `PAYMENT-REQUIRED` header for a live exact quote.
+Treat the buyer's `PAYMENT-SIGNATURE` as a request. A trusted settlement
+adapter must authenticate its scope, asset, amount, recipient and network
+before any receipt is issued. A successful response can include
+`PAYMENT-RESPONSE` only after settlement is recorded. The actual bytes still
+pass the existing transfer admission and backplane commit. If authorization
+flow is used, prepare the resource privately between verification and
+settlement. The outward response contains no bytes until the commit.
+
+The authoritative monitor supplies the buyer, invocation, current offer
+generation and trusted time. Bind each exact payment authorization to its
+one checkout using a network-specific method with authenticated request
+binding. A durable settlement consumption key prevents replay and reconciles
+an ambiguous network response before any retry that can charge again. A
+settled request that cannot deliver needs an explicit remedy.
+
+The Bend model in `writfs/drive/Checkout.bend` compares exact terms. Asset and
+payee identities name trusted canonical provider configuration. It does not
+allocate quote identifiers, authenticate a payment or issue a witness.
+
+[x402 v2 specification](https://github.com/x402-foundation/x402/blob/main/specs/x402-specification-v2.md)
+· [Exact scheme](https://github.com/x402-foundation/x402/blob/main/specs/schemes/exact/scheme_exact.md)

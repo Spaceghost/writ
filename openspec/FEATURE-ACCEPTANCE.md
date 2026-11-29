@@ -20,6 +20,12 @@ requires live Graph accounts and a native Windows cutover, rollback and
 uninstall run. The [acceptance tasks](changes/add-native-onedrive-migration/tasks.md)
 remain open.
 
+The [paid file and folder checkout proposal](changes/add-x402-checkout/proposal.md)
+has a [Bend quote model](../writfs/drive/Checkout.bend) and synthetic
+[scope and expiry tests](../writfs/drive/CheckoutTests.bend). The
+[x402 acceptance tasks](changes/add-x402-checkout/tasks.md) require seller
+controls and real settlement and release tests.
+
 The separate [public Windows sync milestone](changes/add-windows-public-sync/proposal.md)
 has [WPS traceability](traceability/windows-public-sync.md) and a runnable native
 smoke test. Its [native evidence record](../verification/windows-release/README.md)
