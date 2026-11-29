@@ -10,7 +10,10 @@ settings still match the review.
 The setup preview now opens a separate metadata review. Writ Drive also opens
 it on demand. Sign-in is a distinct action and requires a configured public
 client. The review holds only the current session's display summary and makes
-no cutover decision. Selection, local comparison and cutover remain pending.
+no cutover decision. It shows the current Windows locations of Desktop,
+Documents and Pictures using the Windows known-folder API without accessing
+the directories. These are display-only settings. Existence, sync status,
+identity, selection, inventory comparison and cutover remain pending.
 
 ## Account and content identity
 

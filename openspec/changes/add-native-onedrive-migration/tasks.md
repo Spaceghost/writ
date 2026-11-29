@@ -24,6 +24,7 @@ current-revision hydration or migration acceptance.
 
 ODW-001 has an unchecked Setup entry and a review window with a separate
 Microsoft sign-in button. `BrowserSmoke.mjs` covers review launch, dismissing
-and reopening the review, and the normal launch. `OneDriveTests.mjs` covers
-the metadata summary and cancellation. Folder selection, live sign-in and
-the final confirmation flow remain open.
+and reopening the review, and the normal launch. The browser probe also checks
+reading local Windows settings with the private session and refusing requests
+without it. `OneDriveTests.mjs` covers the metadata summary and cancellation.
+Folder selection, live sign-in and the final confirmation flow remain open.

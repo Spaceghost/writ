@@ -7,7 +7,7 @@ import { join, dirname, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { Broker, privateDirectory, openNative, safeMessage } from './broker.mjs';
+import { Broker, privateDirectory, openNative, safeMessage, windowsFolderLocations } from './broker.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -115,6 +115,10 @@ const server = createServer(async (request, response) => {
     if (!matches(cookie)) return json(401, { error: 'Launch Writ to open its private control session.' });
     if (request.method === 'GET' && url.pathname === '/api/status')
       return json(200, { ...broker.status(), explorerAvailable, oneDriveAvailable: !!oneDriveAuth, oneDriveReady });
+    if (request.method === 'GET' && url.pathname === '/api/windows-folder-locations' && oneDriveAuth) {
+      try { return json(200, await windowsFolderLocations()); }
+      catch { return json(503, { error: 'Windows didn’t return the folder locations.' }); }
+    }
     if (request.method === 'GET' && url.pathname === '/api/provenance') return json(200, { origins: policy.provenance(broker.state, typed({ version: Number(url.searchParams.get('version')) }).version) });
     if (request.method !== 'POST') return json(404, { error: 'Unknown app action.' });
     if (closing) return json(409, { error: 'Writ is closing.' });

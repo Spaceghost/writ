@@ -32,3 +32,15 @@ running OneDrive process stayed present through Writ shutdown.
 This run did not exercise the installer wizard interactively or sign in to
 an actual Microsoft account. The release package test requests the review
 task during silent installation and checks that Writ Drive does not start.
+
+The initial [hosted installer build](https://github.com/Spaceghost/writ/actions/runs/46315651790)
+compiled the Windows executables but Inno Setup 6.7.4 rejected the hyphen in
+the internal task name before producing Setup. The task uses an underscore
+in the installer and the silent-install probe. The visible label and launcher
+argument are unchanged.
+
+The OptiPlex dashboard rerun passed 26 checks after adding the Windows
+folder locations. It exercised native current-user lookup and refused
+an API request that did not have the private local session. The configured
+paths are for display. This probe does not establish file presence, sync
+health or whether it is safe to redirect a folder.

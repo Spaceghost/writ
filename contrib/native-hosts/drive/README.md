@@ -19,7 +19,8 @@ remain included. Their storage formats and qualification are separate.
 Select **Review a move from OneDrive (preview)** during setup, or choose
 **Review OneDrive** in Writ Drive. With a Microsoft registration configured,
 sign in to see the number of files and folders and the names of top-level
-folders. Writ reads metadata for the review. OneDrive keeps syncing while you
+folders. The review also shows where Windows currently points Desktop,
+Documents and Pictures, even before sign-in. Writ reads metadata for the review. OneDrive keeps syncing while you
 review its inventory. Moving folders and mounting OneDrive in Explorer remain
 in development.
 
@@ -144,7 +145,7 @@ use the files-and-rules Quit button for this workspace.
 | `writfs/DirectorySync.bend`, `lib/Sha256Stream.bend` | Shared reconciliation decision and streaming payload digest verification. |
 | `policy.mjs` | Mechanical primitive codec and Bend calls. Canonical serialization must round-trip exactly. No reconstructed native policy or native admission path. |
 | `s3.mjs` | SigV4 HMAC/SHA crypto, bounded HTTP(S), ETags and XML transport; no redirects, TLS downgrade or unconditional catalog fallback. |
-| `broker.mjs` | Local-owner configuration, private files, snapshots, S3 effects, durable observations and fixed OS open/DPAPI operations. Native observations are translated into Bend inputs. No confined-worker claim. |
+| `broker.mjs` | Local-owner configuration, private files, snapshots, S3 effects, durable observations and fixed Windows open, DPAPI and known-folder calls. The review displays configured paths only. Native observations used by policy are translated into Bend inputs. No confined-worker claim. |
 | `app.mjs` | Bounded loopback control requests, private process session, singleton and watcher lifetime. APIs name files and operations, not authority contexts. |
 | `launcher.cpp`, Linux `public-sync/provider.cpp` | Native process launch into the same packaged app; no policy decisions. Windows uses hidden `CreateProcessW`; Linux uses literal `execl`. |
 | `explorer.mjs`, Windows `cloud-files/explorer.cpp` | Windows Explorer read projection. The bridge sends a bounded snapshot of currently readable revisions via private stdio. The native process creates placeholders and releases verified bytes through Cloud Files. A private lease binds cleanup to one native registration. |

@@ -36,7 +36,7 @@ WizardStyle=modern
 UsePreviousTasks=no
 
 [Tasks]
-Name: "onedrive-review"; Description: "Review a move from OneDrive (preview)"; GroupDescription: "Optional setup:"; Flags: unchecked
+Name: "onedrive_review"; Description: "Review a move from OneDrive (preview)"; GroupDescription: "Optional setup:"; Flags: unchecked
 
 [Files]
 Source: "{#Payload}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs notimestamp
@@ -57,8 +57,8 @@ Type: files; Name: "{group}\Stop Writ files and rules.lnk"
 Type: files; Name: "{group}\Read me.lnk"
 
 [Run]
-Filename: "{app}\WritDrive.exe"; Description: "Open Writ Drive"; Tasks: not onedrive-review; Flags: postinstall nowait skipifsilent
-Filename: "{app}\WritDrive.exe"; Parameters: "--onedrive-review"; Description: "Open the OneDrive review in Writ Drive"; Tasks: onedrive-review; Flags: postinstall nowait skipifsilent
+Filename: "{app}\WritDrive.exe"; Description: "Open Writ Drive"; Tasks: not onedrive_review; Flags: postinstall nowait skipifsilent
+Filename: "{app}\WritDrive.exe"; Parameters: "--onedrive-review"; Description: "Open the OneDrive review in Writ Drive"; Tasks: onedrive_review; Flags: postinstall nowait skipifsilent
 
 [Code]
 function StopDrive(): Boolean;

@@ -35,7 +35,7 @@ function powershell(script, input) {
     const deadline = setTimeout(() => child.kill(), 30000);
     child.stdout.on('data', bytes => { size += bytes.length; if (size > 1048576) child.kill(); else output.push(bytes); });
     child.stderr.resume(); child.on('error', reject);
-    child.on('exit', code => { clearTimeout(deadline); code === 0 ? resolve(Buffer.concat(output)) : reject(Error('Windows credential protection failed.')); });
+    child.on('close', code => { clearTimeout(deadline); code === 0 ? resolve(Buffer.concat(output)) : reject(Error('Windows system operation failed.')); });
     child.stdin.on('error', () => {}); child.stdin.end(input);
   });
 }
@@ -55,6 +55,26 @@ export async function openNative(path) {
       child.on('error', reject); child.once('spawn', () => { child.unref(); resolve(); });
     });
   }
+}
+// Windows supplies configured locations even for missing or network folders.
+// The review neither opens the paths nor uses them as sync or authority facts.
+export async function windowsFolderLocations() {
+  const script = `
+    $ErrorActionPreference = 'Stop'
+    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+    $option = [Environment+SpecialFolderOption]::DoNotVerify
+    [ordered]@{
+      desktop = [Environment]::GetFolderPath('DesktopDirectory', $option)
+      documents = [Environment]::GetFolderPath('MyDocuments', $option)
+      pictures = [Environment]::GetFolderPath('MyPictures', $option)
+    } | ConvertTo-Json -Compress
+  `;
+  const locations = JSON.parse((await powershell(script)).toString('utf8'));
+  if (['desktop', 'documents', 'pictures'].some(key =>
+    typeof locations[key] !== 'string' || locations[key].length > 32767)) {
+    throw Error('Windows folder locations could not be read.');
+  }
+  return locations;
 }
 function binding(c) { return sha256(JSON.stringify([c.endpoint, c.region, c.bucket, c.prefix])); }
 function payloadKey(s3, file) { return s3.key(`objects/${file.id}-${file.version}-${file.digest}`); }

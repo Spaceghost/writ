@@ -26,6 +26,13 @@ try {
       (await review.locator('#onedrive-sign-in').isVisible() || await review.locator('#onedrive-unavailable').isVisible()) &&
       new URL(page.url()).hash === '');
     check('opening the review does not start sign-in', !await review.locator('#onedrive-status').isVisible());
+    const local = review.locator('#onedrive-local');
+    await local.waitFor();
+    check('review reads the current user’s Windows folder locations',
+      (await local.locator('dt').allTextContents()).join(',') === 'Desktop,Documents,Pictures' &&
+      (await local.locator('dd').allTextContents()).every(location => location.length > 0));
+    check('Windows folder locations require the private app session',
+      (await fetch(new URL('/api/windows-folder-locations', session.url))).status === 401);
     await page.screenshot({ path: join(evidence, 'onedrive-review.png'), fullPage: true });
     await page.keyboard.press('Escape');
     await review.waitFor({ state: 'hidden' });
@@ -49,6 +56,7 @@ try {
     check('configured review waits for an explicit Microsoft sign-in', requests === 0);
     await signIn.click();
     await review.getByText('3 files and 2 folders found. No files were downloaded.', { exact: true }).waitFor();
+    await local.waitFor();
     check('review shows successful counts and treats folder names as text', requests === 1 &&
       await review.getByText('Ideas <draft>', { exact: true }).isVisible());
     await page.screenshot({ path: join(evidence, 'onedrive-inventory-fixture.png'), fullPage: true });

@@ -176,7 +176,30 @@ $('#import-list').onsubmit = async event => {
   } catch (error) { $('#import-dialog .form-error').textContent = error.message; }
 };
 const oneDriveDialog = $('#onedrive-dialog');
-let oneDriveRequest;
+let oneDriveRequest, localFoldersRequest;
+async function showWindowsFolders(signal) {
+  const list = $('#onedrive-local'), status = $('#onedrive-local-status');
+  list.hidden = true;
+  status.textContent = 'Reading Windows folder locations…';
+  status.hidden = false;
+  try {
+    const response = await fetch('/api/windows-folder-locations', { signal });
+    if (!response.ok) throw Error();
+    const locations = await response.json();
+    if (signal.aborted) return;
+    list.replaceChildren(...Object.entries({ desktop: 'Desktop', documents: 'Documents', pictures: 'Pictures' })
+      .flatMap(([key, label]) => {
+        const name = document.createElement('dt'), path = document.createElement('dd');
+        name.textContent = label;
+        path.textContent = locations[key] || 'Location unavailable';
+        return [name, path];
+      }));
+    status.hidden = true;
+    list.hidden = false;
+  } catch {
+    if (!signal.aborted) status.textContent = 'Windows didn’t return the folder locations. Reopen the review to try again.';
+  }
+}
 function reviewOneDrive() {
   if (oneDriveDialog.open) return;
   $('#onedrive-sign-in').hidden = !state.oneDriveReady;
@@ -186,11 +209,15 @@ function reviewOneDrive() {
   $('#onedrive-folders').replaceChildren();
   $('#onedrive-error').textContent = '';
   oneDriveDialog.showModal();
+  localFoldersRequest = new AbortController();
+  showWindowsFolders(localFoldersRequest.signal);
 }
 $('#review-onedrive').onclick = reviewOneDrive;
 oneDriveDialog.addEventListener('close', () => {
   oneDriveRequest?.abort();
   oneDriveRequest = undefined;
+  localFoldersRequest?.abort();
+  $('#onedrive-local').replaceChildren();
   $('#onedrive-sign-in').disabled = false;
   $('#onedrive-folders').replaceChildren();
   $('#onedrive-status').textContent = '';

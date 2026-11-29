@@ -19,11 +19,19 @@
 <dialog id="import-dialog"><div class="dialog-head"><div class="eyebrow">EXISTING BUCKET OBJECTS</div><button class="close" data-close>×</button></div><h2>Bring files into Writ</h2><form id="import-list"><label>Storage<select id="import-storage"></select></label><label>Object prefix<input id="import-prefix" placeholder="Documents/"></label><button type="submit">Browse metadata</button></form><p class="muted">Imports read the exact listed version and create a managed copy. Original objects are retained.</p><div id="import-results"></div><p class="form-error" role="alert"></p></dialog>
 <dialog id="onedrive-dialog" aria-labelledby="onedrive-title">
 <div class="dialog-head"><h2 id="onedrive-title">Review a move from OneDrive</h2><button type="button" class="close" aria-label="Close OneDrive review" data-close>×</button></div>
-<p>This preview reads the list of files and folders in your OneDrive. OneDrive keeps syncing as usual. Moving folders is still in development.</p>
-<p id="onedrive-unavailable" class="muted" hidden>Microsoft sign-in hasn’t been configured for this build. You can close this review and continue using Writ Drive.</p>
+<p>Review where your files are before moving them. OneDrive keeps syncing as usual. Moving folders is still in development.</p>
+<section class="review-section" aria-labelledby="onedrive-local-title">
+<h3 id="onedrive-local-title">On this PC</h3>
+<p id="onedrive-local-status" class="muted" role="status"></p>
+<dl id="onedrive-local" hidden></dl>
+</section>
+<section class="review-section" aria-labelledby="onedrive-cloud-title">
+<h3 id="onedrive-cloud-title">In OneDrive</h3>
+<p id="onedrive-unavailable" class="muted" hidden>Microsoft sign-in hasn’t been configured for this build.</p>
 <button type="button" id="onedrive-sign-in" class="primary" hidden>Sign in with Microsoft</button>
 <p id="onedrive-status" role="status" hidden></p>
 <div id="onedrive-results" hidden><h3>Folders at the top level</h3><ul id="onedrive-folders"></ul><p id="onedrive-more" class="muted" hidden>Showing the first 100 folders.</p></div>
 <p id="onedrive-error" class="form-error" role="alert"></p>
+</section>
 </dialog>
 <script type="module" src="/app.js"></script></body></html>
