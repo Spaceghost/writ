@@ -44,3 +44,19 @@ folder locations. It exercised native current-user lookup and refused
 an API request that did not have the private local session. The configured
 paths are for display. This probe does not establish file presence, sync
 health or whether it is safe to redirect a folder.
+
+The [corrected package from GitHub](https://github.com/Spaceghost/writ/actions/runs/46316105607)
+passed its Windows and Linux release checks. On OPTIPLEX3000, the same
+checksummed Setup skipped launch in silent mode with the review task
+selected. The installed app hydrated one real S3 object and left another
+online-only. Uninstall removed the active registration and the clean
+placeholder, preserved the hydrated object and ordinary work, and left the
+running OneDrive process in the console session. The disposable account was
+disabled and its test task removed afterward.
+
+An interactive wizard probe in the disposable account's noninteractive
+session reached Setup but could not access its controls through Windows UI
+Automation or top-level window enumeration. The wizard was stopped before
+installation. The release test now checks actual task selection in the
+installer log and checks that a reinstall defaults to unselected after
+an explicit earlier selection. Physical wizard interaction remains open.

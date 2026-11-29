@@ -17,6 +17,13 @@ const folder = resolve(option('--folder', join(homedir(), 'Writ Drive')));
 const policyDir = resolve(option('--policy', here));
 const { default: policy } = await import(pathToFileURL(join(policyDir, 'drive.mjs')).href);
 const { default: sync } = await import(pathToFileURL(join(policyDir, 'directory-sync.mjs')).href);
+if (args.includes('--stop')) {
+  try { await access(data); }
+  catch (error) {
+    if (error.code === 'ENOENT') process.exit(0);
+    throw error;
+  }
+}
 await privateDirectory(data);
 const explorerExecutable = join(here, '..', 'writ-explorer.exe');
 const explorer = process.platform === 'win32'

@@ -49,11 +49,16 @@ try {
     $installer = (Get-Item (Join-Path $dist '*-setup.exe')).FullName
     $install = Start-Process -FilePath $installer -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /TASKS=onedrive_review /DIR=`"$installed`" /LOG=`"$logs\install.txt`"" -Wait -PassThru
     Assert ($install.ExitCode -eq 0) 'installer succeeds'
+    Assert ((Get-Content -LiteralPath (Join-Path $logs 'install.txt') -Raw).Contains('OneDrive review task selected')) 'opt-in task actually selected during the silent-install test'
     Assert (-not (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'WritDrive\session.json'))) 'silent setup skips the OneDrive review even when selected'
     $writShortcuts = @(Get-ChildItem -LiteralPath $writGroup -Filter '*.lnk' | ForEach-Object Name)
     Assert ($writShortcuts.Count -eq 2 -and $writShortcuts -ccontains 'Writ.lnk' -and $writShortcuts -ccontains 'Writ Drive.lnk') 'Start menu replaces old helper shortcuts with the two Writ apps'
     Assert ($oldProvider.WaitForExit(10000)) 'upgrade stops actual preview.2 provider'
     Assert ([Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $defaultRoot 'hello.txt'))) -ceq [Convert]::ToBase64String($oldBytes)) 'upgrade retains hydrated data'
+    $reinstall = Start-Process -FilePath $installer -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR=`"$installed`" /LOG=`"$logs\reinstall.txt`"" -Wait -PassThru
+    Assert ($reinstall.ExitCode -eq 0) 'same-version reinstall succeeds after opting into the review'
+    Assert ((Get-Content -LiteralPath (Join-Path $logs 'reinstall.txt') -Raw).Contains('OneDrive review task unselected')) 'reinstall never carries forward a previous OneDrive opt-in'
+    Assert (-not (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'WritDrive'))) 'reinstall leaves an unused Writ Drive profile empty'
     Check-Payload $installed
     $exe = Join-Path $installed 'writ-cloud.exe'
     & $exe version

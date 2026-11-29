@@ -89,6 +89,10 @@ var
   Stopped: Boolean;
 begin
   Result := '';
+  if WizardIsTaskSelected('onedrive_review') then
+    Log('OneDrive review task selected')
+  else
+    Log('OneDrive review task unselected');
   if not StopDrive() then begin
     Result := 'Writ files and rules is still finishing a storage operation. Retry when it has finished.';
     exit;
