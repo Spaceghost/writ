@@ -62,6 +62,111 @@ void inspect_folder(const fs::path& root) {
               << links << ' ' << (complete ? 1 : 0) << '\n';
 }
 
+FILE_ATTRIBUTE_TAG_INFO file_attributes(HANDLE file) {
+    FILE_ATTRIBUTE_TAG_INFO info{};
+    check(GetFileInformationByHandleEx(file, FileAttributeTagInfo, &info, sizeof(info)), "read recovery attributes");
+    return info;
+}
+
+void require_local_data(const FILE_ATTRIBUTE_TAG_INFO& info) {
+    auto state = CfGetPlaceholderStateFromAttributeTag(info.FileAttributes, info.ReparseTag);
+    if (state == CF_PLACEHOLDER_STATE_INVALID ||
+        ((info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && !(state & CF_PLACEHOLDER_STATE_PLACEHOLDER)))
+        throw Error("recovery path includes an unsupported link", ERROR_REPARSE_TAG_MISMATCH);
+    if ((state & CF_PLACEHOLDER_STATE_PARTIAL) || (info.FileAttributes & FILE_ATTRIBUTE_OFFLINE))
+        throw Error("recovery source is not fully available locally", ERROR_CLOUD_FILE_NOT_IN_SYNC);
+}
+
+// Hold ancestors open without share-delete while using paths for the file
+// open and the stream check. The final object is also held without share-write.
+std::vector<Handle> pin_ancestors(const fs::path& path) {
+    std::vector<fs::path> names;
+    for (auto part = path.parent_path(); part.has_relative_path(); part = part.parent_path()) names.push_back(part);
+    std::vector<Handle> pins;
+    for (auto part = names.rbegin(); part != names.rend(); ++part) {
+        auto dir = open(*part, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
+            OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL | FILE_FLAG_BACKUP_SEMANTICS);
+        auto info = file_attributes(dir);
+        require_local_data(info);
+        if (!(info.FileAttributes & FILE_ATTRIBUTE_DIRECTORY)) throw Error("invalid recovery parent", ERROR_DIRECTORY);
+        pins.push_back(std::move(dir));
+    }
+    return pins;
+}
+
+void require_default_stream(const fs::path& path) {
+    WIN32_FIND_STREAM_DATA stream{};
+    FindHandle streams{FindFirstStreamW(path.c_str(), FindStreamInfoStandard, &stream, 0)};
+    check(streams.value != INVALID_HANDLE_VALUE, "read recovery stream list");
+    if (wcscmp(stream.cStreamName, L"::$DATA") || FindNextStreamW(streams.value, &stream))
+        throw Error("recovery source has an alternate data stream", ERROR_NOT_SUPPORTED);
+    if (GetLastError() != ERROR_HANDLE_EOF) check(false, "check recovery stream list");
+}
+
+// Capture exactly one locally present byte stream. A successful byte copy is
+// a native observation for future folder staging, never a Bend backup receipt.
+void stage_recovery_file(const fs::path& source, const fs::path& destination) {
+    PlaceholderVisibility visible;
+    wchar_t profile[MAX_PATH];
+    hr(SHGetFolderPathW(nullptr, CSIDL_PROFILE, nullptr, SHGFP_TYPE_CURRENT, profile), "read recovery profile");
+    if (!inside(source, canonical(profile)) || GetDriveTypeW(source.root_path().c_str()) != DRIVE_FIXED ||
+        source.native().find_first_of(L"*?") != std::wstring::npos ||
+        destination.native().find_first_of(L"*?") != std::wstring::npos)
+        throw Error("recovery requires local user paths", ERROR_ACCESS_DENIED);
+    auto source_pins = pin_ancestors(source);
+    auto meta = open(source, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, OPEN_EXISTING,
+        FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL | FILE_FLAG_BACKUP_SEMANTICS);
+    auto info = file_attributes(meta);
+    require_local_data(info);
+    if (info.FileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_ENCRYPTED))
+        throw Error("recovery requires a regular unencrypted file", ERROR_NOT_SUPPORTED);
+    require_default_stream(source);
+    FILE_ID_INFO id{};
+    check(GetFileInformationByHandleEx(meta, FileIdInfo, &id, sizeof(id)), "read recovery file identity");
+    auto input = open(source, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING,
+        FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL);
+    FILE_ID_INFO reader{};
+    check(GetFileInformationByHandleEx(input, FileIdInfo, &reader, sizeof(reader)), "read recovery stream identity");
+    if (reader.VolumeSerialNumber != id.VolumeSerialNumber ||
+        memcmp(reader.FileId.Identifier, id.FileId.Identifier, sizeof(id.FileId.Identifier)))
+        throw Error("recovery source identity changed", ERROR_FILE_INVALID);
+    LARGE_INTEGER length{};
+    check(GetFileSizeEx(input, &length), "read recovery length");
+    if (length.QuadPart < 0 || length.QuadPart > explorer_limit)
+        throw Error("recovery file exceeds 64 MiB", ERROR_FILE_TOO_LARGE);
+    auto count = static_cast<DWORD>(length.QuadPart);
+    Bytes bytes(std::max<DWORD>(count, 1));
+    if (count) read_exact(input, bytes.data(), count);
+    auto destination_pins = pin_ancestors(destination);
+    local_user_path(destination);
+    private_directory(destination, false);
+    auto destination_pin = open(destination, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
+        OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS);
+    auto payload = destination / L"payload";
+    auto expected = digest(bytes.data(), count);
+    durable_file(payload, bytes.data(), count);
+    auto copy = open(payload, GENERIC_READ, FILE_SHARE_READ);
+    LARGE_INTEGER copied{};
+    check(GetFileSizeEx(copy, &copied), "read recovery copy length");
+    if (copied.QuadPart != count) throw Error("recovery payload length changed", ERROR_WRITE_FAULT);
+    if (count) read_exact(copy, bytes.data(), count);
+    if (digest(bytes.data(), count) != expected)
+        throw Error("recovery payload readback mismatch", ERROR_WRITE_FAULT);
+    LARGE_INTEGER start{}, current{};
+    check(GetFileSizeEx(input, &current), "recheck recovery source length");
+    check(SetFilePointerEx(input, start, nullptr, FILE_BEGIN), "rewind recovery source");
+    if (current.QuadPart != count) throw Error("recovery source length changed", ERROR_WRITE_FAULT);
+    if (count) read_exact(input, bytes.data(), count);
+    if (digest(bytes.data(), count) != expected)
+        throw Error("recovery source changed during staging", ERROR_WRITE_FAULT);
+    std::string line = "WRRF1 " + std::to_string(id.VolumeSerialNumber) + " " +
+        hex(id.FileId.Identifier, sizeof(id.FileId.Identifier)) + " " + std::to_string(count) + " " + expected + "\n";
+    auto pending = destination / L"pending";
+    durable_file(pending, line.data(), static_cast<DWORD>(line.size()));
+    check(MoveFileExW(pending.c_str(), (destination / L"observed").c_str(), MOVEFILE_WRITE_THROUGH), "publish recovery observation");
+    std::cout << line;
+}
+
 std::string registration_identity(const std::wstring& nonce) {
     if (nonce.size() != 32 ||
         !std::all_of(nonce.begin(), nonce.end(), [](wchar_t c) { return (c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'f'); }))
@@ -332,6 +437,7 @@ int wmain(int argc, wchar_t** argv) {
         if (argc == 3 && !wcscmp(argv[1], L"inspect-folder")) inspect_folder(canonical(argv[2]));
         else if (argc == 3) Explorer(canonical(argv[1]), registration_identity(argv[2])).run();
         else if (argc == 4 && !wcscmp(argv[1], L"cleanup")) cleanup(canonical(argv[2]), registration_identity(argv[3]));
+        else if (argc == 4 && !wcscmp(argv[1], L"stage-recovery-file")) stage_recovery_file(canonical(argv[2]), canonical(argv[3]));
         else throw Error("expected an Explorer root and registration identity", ERROR_INVALID_PARAMETER);
         return 0;
     } catch (const std::exception& error) {

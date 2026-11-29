@@ -68,6 +68,15 @@ Recovery reports original, target or diverged state. It cannot make an OS
 change. Authentication and construction of the scoped observations, the
 durable journal, and a final native compare at the effect remain host work.
 
+The Windows host now has a single-file recovery primitive. For example, a
+locally available draft can be copied to a new private directory, flushed,
+and checked against both the staged bytes and a reread of the source.
+The observation records the local volume, file identity, length and SHA-256.
+It is published after verification, and an existing copy is never replaced.
+Incomplete placeholders and unsupported links or additional data streams
+are refused. The primitive is tested through the native executable. It does
+not capture a whole folder, restore Windows metadata, or issue a Bend receipt.
+
 ## Evidence
 
 Exercise the read and write adapters with dedicated, non-production personal

@@ -81,3 +81,12 @@ partially available placeholder without requesting its payload and counted a
 junction without entering it. The browser displayed counts only after the
 explicit check. The running OneDrive process stayed present. These are
 bounded current metadata observations and cannot establish backup coverage.
+
+The OptiPlex passed 39 native and 28 browser checks with the new one-file
+recovery helper. The first copy attempt exposed a Windows reopen failure.
+The passing helper opens the pinned path and compares the data handle's
+volume and file ID with the metadata handle. A test copied a hydrated
+placeholder without a download and independently verified the staged bytes.
+Negative checks preserved an earlier copy and refused incomplete placeholders
+and alternate data streams before producing an observation. The native helper
+ran with test data, with no settings or OneDrive account changes.

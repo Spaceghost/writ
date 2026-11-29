@@ -7,7 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { Broker, privateDirectory } from './broker.mjs';
 import { load } from './policy.mjs';
 const [policyDir, connectionFile, output, child] = process.argv.slice(2);
@@ -137,6 +137,30 @@ if (process.platform === 'win32') {
   let ready;
   const online = new Promise(resolve => { ready = resolve; });
   const executable = join(resolve(policyDir), '..', 'writ-explorer.exe');
+  const stageRecovery = (source, output) => promisify(execFile)(executable,
+    ['stage-recovery-file', source, output], { windowsHide: true, timeout: 30000 });
+  const ordinary = join(parent, 'Local draft.txt'), recovery = join(parent, 'Recovery fixture');
+  await writeFile(ordinary, stored);
+  const { stdout: observation } = await stageRecovery(ordinary, recovery);
+  const expectedHash = createHash('sha256').update(stored).digest('hex');
+  check('native recovery persists original bytes and a matching verified readback',
+    observation.trim().endsWith(` ${stored.length} ${expectedHash}`) &&
+    (await readFile(join(recovery, 'observed'), 'utf8')).trim() === observation.trim() &&
+    (await readFile(join(recovery, 'payload'))).equals(stored));
+  await writeFile(ordinary, Buffer.from('Newer work'));
+  await assert.rejects(stageRecovery(ordinary, recovery), { code: 1 });
+  check('native recovery never replaces an earlier staged copy',
+    (await readFile(join(recovery, 'payload'))).equals(stored) &&
+    (await readFile(ordinary, 'utf8')) === 'Newer work');
+  const empty = join(parent, 'Empty'), emptyRecovery = join(parent, 'Empty recovery');
+  await writeFile(empty, '');
+  await stageRecovery(empty, emptyRecovery);
+  check('native recovery preserves an empty file', (await lstat(join(emptyRecovery, 'payload'))).size === 0);
+  await writeFile(ordinary + ':fixture-stream', 'alternate stream');
+  const unsupported = join(parent, 'Unsupported recovery');
+  await assert.rejects(stageRecovery(ordinary, unsupported), { code: 1 });
+  await assert.rejects(lstat(unsupported), { code: 'ENOENT' });
+  check('native recovery refuses an alternate stream before creating output');
   const scanFolder = join(parent, 'Check');
   const linkedFolder = join(scanFolder, 'Linked');
   await mkdir(scanFolder);
@@ -153,8 +177,18 @@ if (process.platform === 'win32') {
     const scan = await inspectWindowsFolder(executable, dirname(first));
     check('native folder check sees a partial placeholder without opening its payload',
       scan?.complete && scan.partial > 0 && recovered.fetched === beforeList && requestedVersions.length === 0);
+    const offlineRecovery = join(parent, 'Offline recovery');
+    await assert.rejects(stageRecovery(first, offlineRecovery), { code: 1 });
+    await assert.rejects(lstat(offlineRecovery), { code: 'ENOENT' });
+    check('native recovery refuses an incomplete placeholder without hydration',
+      recovered.fetched === beforeList && requestedVersions.length === 0);
     check('an ordinary Windows file open hydrates the exact S3 payload',
       (await readPlaceholder(first)).equals(stored) && recovered.fetched === beforeList + stored.length);
+    const readyRecovery = join(parent, 'Hydrated recovery');
+    const readCount = requestedVersions.length;
+    await stageRecovery(first, readyRecovery);
+    check('native recovery can copy a hydrated placeholder from local bytes',
+      (await readFile(join(readyRecovery, 'payload'))).equals(stored) && requestedVersions.length === readCount);
     await second.transfer({ connection: stale.connection, path: stale.path, source: 0, expected: stale.version, extra: 1, kind: 'save' },
       Buffer.from('Changed after the Explorer listing'));
     const beforeStale = recovered.fetched;
