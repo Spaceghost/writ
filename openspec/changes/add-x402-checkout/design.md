@@ -16,6 +16,13 @@ counters. An agreement creates an exact quote for that buyer. An auction
 uses a disclosed deadline, reserve and tie rule. A durable award creates the
 winner's exact quote. The initial design collects no funds at bid submission.
 
+The Bend auction model uses a trusted clock and the monitor's admitted event
+order. Bidding ends at the deadline. The highest bid at or above the reserve
+wins, and the first admitted bid wins a tie. The monitor must persist closure
+and its single optional quote atomically. If closure misses the checkout
+window, it produces no quote. A changed offer or folder invalidates the award.
+The model has no bid transport, persistent journal or payment integration.
+
 Writ Drive now saves local file and folder price drafts. A file draft names
 its connection, identity, revision and verified content digest. A folder
 draft covers its exact connection, relative path and current member manifest.

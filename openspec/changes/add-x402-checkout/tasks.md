@@ -37,3 +37,10 @@ The folder draft includes an exact manifest of current file revisions.
 isolation. `BrowserSmoke.mjs` reviews and saves a two-file folder, then checks
 that adding a third file makes the old draft inapplicable.
 The OptiPlex passed 34 browser and 45 native checks with these changes.
+
+`AuctionTests.bend` exercises the Bend auction transitions with synthetic
+monitor inputs. It covers the deadline, reserve, tie order, replayed events,
+closing once, the exact snapshot and the winner's checkout identity. All 19
+checks ran with Bend 2.0.39, generated C on Linux, and generated JavaScript on
+OPTIPLEX3000. An authenticated bid endpoint, durable awards and seller and
+buyer controls remain open.

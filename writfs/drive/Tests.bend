@@ -3,6 +3,7 @@ import ./AuthorityTests.bend as Authority
 import ./ModelTests.bend as Model
 import ./OneDriveMigrationTests.bend as Migration
 import ./CheckoutTests.bend as Checkout
+import ./AuctionTests.bend as Auction
 import ../DirectorySyncTests.bend as Directory
 import ../../lib/Sha256StreamTests.bend as Stream
 
@@ -12,6 +13,7 @@ def main() -> IO(Unit):
     Model.main()
     Migration.main()
     Checkout.main()
+    Auction.main()
     Directory.main()
     Stream.main()
     IO.print("ALL DRIVE AND STORAGE TESTS PASSED")
