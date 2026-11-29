@@ -162,6 +162,24 @@ try {
   await page.screenshot({ path: join(evidence, 'price-draft.png'), fullPage: true });
   await page.keyboard.press('Escape');
   await price.waitFor({ state: 'hidden' });
+  const folderPrice = page.getByRole('button', { name: 'Set folder price…', exact: true });
+  const folderDraft = page.waitForResponse(response => new URL(response.url()).pathname === '/api/folder-price-draft');
+  await folderPrice.click();
+  const reviewedFolder = await (await folderDraft).json();
+  await price.getByText('2 files in this snapshot', { exact: true }).click();
+  check('folder price draft displays each reviewed file revision',
+    reviewedFolder.members.length === 2 &&
+    await price.getByText(/Examples\/project-notes.txt · version/).isVisible());
+  await price.getByLabel('Price (USDC)').fill('2.50');
+  await price.getByRole('button', { name: 'Save draft' }).click();
+  await price.waitFor({ state: 'hidden' });
+  await folderPrice.click();
+  await page.waitForFunction(() => document.querySelector('#price-form [name=price]').value === '2.50');
+  await price.getByText('2 files in this snapshot', { exact: true }).click();
+  check('folder price draft saves and reloads its exact reviewed snapshot');
+  await page.screenshot({ path: join(evidence, 'folder-price-draft.png'), fullPage: true });
+  await page.keyboard.press('Escape');
+  await price.waitFor({ state: 'hidden' });
   check('file browsing keeps transfer counters in Activity', !await page.locator('#downloaded').isVisible());
   await page.locator('#copy').click(); await page.locator('#copy-destination').selectOption('2');
   await page.locator('#copy-form [type=submit]').click();
@@ -173,6 +191,17 @@ try {
   await page.locator('#copy-form [type=submit]').click();
   await page.locator('#copy-dialog').waitFor({ state: 'hidden', timeout: 60000 });
   check('same copy control persists an approved destination copy');
+  const afterCopy = await page.evaluate(async snapshot => {
+    const params = new URLSearchParams({ connection: 1, path: 'Examples' });
+    const current = await fetch('/api/folder-price-draft?' + params).then(response => response.json());
+    const attempted = await fetch('/api/folder-price-draft', { method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ connection: 1, path: 'Examples', snapshot, price: '2.60' }) });
+    return { current, status: attempted.status, code: (await attempted.json()).code };
+  }, reviewedFolder.snapshot);
+  check('adding a folder member withdraws the draft from the new snapshot and refuses the old snapshot',
+    afterCopy.current.members.length === 3 && afterCopy.current.cents === null &&
+    afterCopy.current.snapshot !== reviewedFolder.snapshot && afterCopy.status === 400 && afterCopy.code === 'STALE_PRICE_DRAFT');
   await page.locator('#keep-local').click();
   await page.waitForFunction(() => document.querySelector('#notice').textContent.includes('available in your working folder'));
   const status = await page.evaluate(() => fetch('/api/status').then(r => r.json()));

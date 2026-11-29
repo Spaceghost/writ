@@ -38,6 +38,16 @@ def main() -> IO(Unit):
       "price draft scope binds storage, identity, version and content")
     Test.check(String.eq(M.price_draft_scope(tightened(), 1), ""),
       "a stale revision cannot be priced after the file was edited")
+    Test.check(String.contains(M.folder_price_draft_scope(seeded(), 1, "Documents"), "\n1\t1\t") &&
+      String.eq(M.folder_price_draft_scope(seeded(), 1, "Doc"), ""),
+      "folder scope includes its own descendants and excludes sibling prefixes")
+    Test.check(Bool.not(String.eq(M.folder_price_draft_scope(seeded(), 1, "Documents"),
+      M.folder_price_draft_scope(tightened(), 1, "Documents"))) &&
+      Bool.not(String.contains(M.folder_price_draft_scope(tightened(), 1, "Documents"), "\n1\t1\t")),
+      "new file revision replaces the old folder member and changes the snapshot")
+    Test.check(String.contains(M.folder_price_draft_scope(seeded(), 1, ""), "\n1\t1\t") &&
+      String.eq(M.folder_price_draft_scope(seeded(), 2, ""), ""),
+      "connection root scope is isolated to its own files")
     Test.check(String.eq(M.workspace_read_status(M.next(save(seeded(), 1, 1)), 2), "VERSION_NOT_FOUND"),
       "pending publication cannot materialize before confirmation")
     Test.check(String.eq(M.workspace_read_status(M.next(M.configure(seeded(), 1, "Private", binding(), 3, False{})), 1), "READ_NOT_ALLOWED"),

@@ -128,6 +128,10 @@ const server = createServer(async (request, response) => {
       const version = typed({ version: Number(url.searchParams.get('version')) }).version;
       return json(200, await broker.exclusive(() => broker.priceDraft(version)));
     }
+    if (request.method === 'GET' && url.pathname === '/api/folder-price-draft') {
+      const target = typed({ connection: Number(url.searchParams.get('connection')), path: url.searchParams.get('path') });
+      return json(200, await broker.exclusive(() => broker.folderPriceDraft(target.connection, target.path)));
+    }
     if (request.method === 'GET' && url.pathname === '/api/windows-folder-locations' && oneDriveAuth) {
       try { return json(200, await windowsFolderLocations()); }
       catch { return json(503, { error: 'Windows didn’t return the folder locations.' }); }
@@ -249,6 +253,10 @@ const server = createServer(async (request, response) => {
         case '/api/price-draft':
           if (typeof input.price !== 'string' || input.price.length > 20 || !input.version) throw Error('Enter a price.');
           return broker.priceDraft(input.version, input.price);
+        case '/api/folder-price-draft':
+          if (typeof input.price !== 'string' || input.price.length > 20 || !input.connection ||
+              typeof input.path !== 'string' || typeof input.snapshot !== 'string') throw Error('Choose a folder and enter a price.');
+          return broker.folderPriceDraft(input.connection, input.path, input.price, input.snapshot);
         case '/api/connect': return broker.connect(input);
         case '/api/configure': return broker.configure(input.id, input.clearance, input.enabled);
         case '/api/transfer': return broker.transfer(input);

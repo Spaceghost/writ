@@ -15,8 +15,10 @@ The separate Windows tray/folder-sync app and local Cloud Files/FUSE canaries
 remain included. Their storage formats and qualification are separate.
 
 Select a file and choose **Set price** to save a private USDC draft against
-that exact version on this device. Saving the draft leaves the file rules
-and publication settings in place. The
+that exact version on this device. **Set folder price** shows the enclosing
+folder's files and revisions before saving. Adding a file or changing a
+member's revision creates a different snapshot. Saving a draft leaves the
+file rules and publication settings in place. The
 [x402 proposal](../../../openspec/changes/add-x402-checkout/proposal.md)
 describes the pending paid workflow.
 

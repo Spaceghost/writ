@@ -134,26 +134,40 @@ export class Broker {
   }
   async saveConfig() { await atomic(join(this.directory, 'connections'), await protect(Buffer.from(JSON.stringify(this.config)))); }
   async priceDraft(version, price) {
-    const scope = this.policy.price_draft_scope(this.state, version);
-    if (!scope) throw new DecisionError('STALE_PRICE_DRAFT');
+    const { cents } = await this.scopedPriceDraft(() => this.policy.price_draft_scope(this.state, version), price);
+    return { cents };
+  }
+  async folderPriceDraft(connection, folder, price, expected) {
+    const { cents, scope, snapshot } = await this.scopedPriceDraft(
+      () => this.policy.folder_price_draft_scope(this.state, connection, folder), price, expected);
+    const members = scope.trimEnd().split('\n').slice(1).map(row => {
+      const [, version, , name] = row.split('\t');
+      return { version: Number(version), path: Buffer.from(name, 'hex').toString('ascii') };
+    });
+    return { cents, snapshot, members };
+  }
+  async scopedPriceDraft(currentScope, price, expected) {
+    const scope = currentScope();
+    const snapshot = sha256(scope);
+    if (!scope || (expected !== undefined && expected !== snapshot)) throw new DecisionError('STALE_PRICE_DRAFT');
     const directory = join(this.directory, 'price-drafts');
-    const path = join(directory, sha256(scope));
+    const path = join(directory, snapshot);
     if (price !== undefined) {
       const cents = this.policy.price_draft_amount(price);
       if (!cents) throw new DecisionError('INVALID_DRAFT_PRICE');
       await this.refresh();
-      if (this.policy.price_draft_scope(this.state, version) !== scope) throw new DecisionError('STALE_PRICE_DRAFT');
+      if (currentScope() !== scope) throw new DecisionError('STALE_PRICE_DRAFT');
       await privateDirectory(directory);
       await atomic(path, cents + '\n');
-      return { cents };
+      return { cents, scope, snapshot };
     }
     try {
       if ((await lstat(path)).size > 10) throw Error('Invalid price draft.');
       const stored = await readFile(path, 'utf8');
       if (!/^[1-9][0-9]{0,7}\n$/.test(stored)) throw Error('Invalid price draft.');
-      return { cents: stored.trim() };
+      return { cents: stored.trim(), scope, snapshot };
     } catch (error) {
-      if (missing(error)) return { cents: null };
+      if (missing(error)) return { cents: null, scope, snapshot };
       throw error;
     }
   }

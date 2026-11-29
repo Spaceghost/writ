@@ -31,3 +31,9 @@ The OptiPlex passed 31 browser and 45 native checks against real fixture
 storage, including a saved draft reopened at 1.05 USDC and an older draft
 refused after a confirmed desktop edit. The initial probe did not await the
 actual version transition. The corrected probe polls for the newer revision.
+
+The folder draft includes an exact manifest of current file revisions.
+`ModelTests.bend` checks path boundaries, revised members and connection root
+isolation. `BrowserSmoke.mjs` reviews and saves a two-file folder, then checks
+that adding a third file makes the old draft inapplicable.
+The OptiPlex passed 34 browser and 45 native checks with these changes.

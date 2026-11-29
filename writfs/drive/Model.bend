@@ -333,6 +333,42 @@ def price_draft_scope(+state: State, +wanted: U32) -> String:
 def price_draft_amount(input: String) -> String:
   Checkout.canonical_price(input)
 
+def folder_member(current: Bool, id: U32, serial: U32, digest: String, path: String) -> String:
+  match current:
+    case False{}: ""
+    case True{}: String.join([U32.show(id), U32.show(serial), digest, W.hex_ascii(path)], "\t") ++ "\n"
+
+def folder_members(files: Records, +all: Records, +conn: U32, +prefix: String) -> String:
+  match files:
+    case NoRecords{}: ""
+    case Records{Record{id, +serial, +owner, +path, _, hash, _, _, _, _, _}, rest}:
+      folder_member(U32.is_eq(owner, conn) && String.starts_with(path, prefix) &&
+        U32.is_eq(prior_version(at(all, owner, path)), serial), id, serial, hash, path) ++
+        folder_members(rest, all, conn, prefix)
+
+def folder_prefix(empty: Bool, path: String) -> String:
+  match empty:
+    case True{}: ""
+    case False{}: path ++ "/"
+
+def folder_frame(nonempty: Bool, binding: String, conn: U32, path: String, rows: String) -> String:
+  match nonempty:
+    case False{}: ""
+    case True{}: String.join(["WRIT-FOLDER-DRAFT1", binding, U32.show(conn), W.hex_ascii(path)], "\t") ++ "\n" ++ rows
+
+def folder_draft(current: Bool, found: Maybe<&2, Connection>, +files: Records, +path: String) -> String:
+  match current found:
+    case True{} Some{Connection{+conn, _, binding, _, True{}}}:
+      +rows = folder_members(files, files, conn, folder_prefix(String.eq(path, ""), path))
+      folder_frame(Bool.not(String.eq(rows, "")), binding, conn, path, rows)
+    case _ _: ""
+
+# Each member is the current confirmed revision of a path in this connection.
+# The immutable frame uses catalog revision order and complete relative paths.
+def folder_price_draft_scope(state: State, conn: U32, +path: String) -> String:
+  State{connections, files, _, _, _} = state
+  folder_draft(String.eq(path, "") || path_ok(path), connection(connections, conn), files, path)
+
 def admitted_connection(found: Maybe<&2, Connection>, sealed: Maybe<&2, B.ArtifactId>,
     +state: State, +file: Record) -> Change:
   match found sealed:

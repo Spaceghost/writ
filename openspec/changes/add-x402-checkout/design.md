@@ -16,13 +16,14 @@ counters. An agreement creates an exact quote for that buyer. An auction
 uses a disclosed deadline, reserve and tie rule. A durable award creates the
 winner's exact quote. The initial design collects no funds at bid submission.
 
-Writ Drive now has a local **Set price** draft for files. It saves a decimal
-USDC amount as integer hundredths on this device, keyed by the connection,
-file identity, revision and verified content digest. Saving checks the
-scope against both the app's current catalog and a fresh storage read.
-The saved draft gives no payout address
-or public listing. Folder pricing, other seller surfaces and publication are
-still open.
+Writ Drive now saves local file and folder price drafts. A file draft names
+its connection, identity, revision and verified content digest. A folder
+draft covers its exact connection, relative path and current member manifest.
+The dialog shows the included paths and revisions. Saving checks the
+requested scope against the app's current catalog and a fresh storage read.
+The decimal USDC amount is stored as integer hundredths on this device.
+Drafts carry no payout address or public listing. Explorer and web seller
+controls and publication remain open.
 
 ## HTTP and authority
 

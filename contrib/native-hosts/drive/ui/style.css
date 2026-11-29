@@ -28,6 +28,9 @@
 #onedrive-recovery-list { list-style: none; padding: 0; margin: 0 0 8px; }
 #onedrive-recovery-list li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 12px; }
 #onedrive-recovery button { font-size: 12px; }
+#price-members { font-size: 13px; }
+#price-members summary { cursor: pointer; }
+#price-members ul { max-height: 180px; overflow: auto; padding-inline-start: 24px; overflow-wrap: anywhere; }
 #onedrive-results { margin-top: 18px; }
 #onedrive-folders {
   max-height: 260px;
