@@ -49,10 +49,26 @@ check('opening an exact working copy reuses local bytes', b.fetched === afterDow
 await writeFile(path, 'Edited in an ordinary desktop file\n'); await b.syncWorking();
 let current = b.status().files.find(f => f.id === initial.id);
 check('normal filesystem save syncs a new verified version', current.version > initial.version && (await b.fetch(current)).toString().startsWith('Edited'));
+await assert.rejects(b.keep(initial.version), { code: 'STALE_VERSION_OR_INVALID_FILE' });
+check('stale workspace open is refused while the history copy stays available', (await readFile(await b.historyCopy(initial.version))).equals(content));
 const secondDir = directory + '-second'; await privateDirectory(secondDir);
 await copyFile(join(directory, 'connections'), join(secondDir, 'connections'));
 const second = await new Broker(policy, sync, secondDir, directory + '-second-files').initialize();
 check('fresh instance reconstructs full policy and history without fetching bytes', second.fetched === 0 && policy.dump(second.state) === policy.dump(b.state));
+const duringOpen = await b.transfer({ connection: 1, path: 'changed-during-open.txt', source: 0, expected: 0, extra: 1, kind: 'save' }, content);
+const fetch = b.fetch.bind(b);
+b.fetch = async file => {
+  const downloaded = await fetch(file);
+  if (file.version === duringOpen.version) {
+    await second.transfer({ connection: 1, path: duringOpen.path, source: 0, expected: duringOpen.version, extra: 1, kind: 'save' }, Buffer.from('Newer remote bytes'));
+  }
+  return downloaded;
+};
+try {
+  await assert.rejects(b.keep(duringOpen.version), { code: 'STALE_VERSION_OR_INVALID_FILE' });
+} finally { b.fetch = fetch; }
+await assert.rejects(lstat(join(folder, '1', duringOpen.path)), { code: 'ENOENT' });
+check('a competing revision during download does not materialize stale bytes');
 const secondPath = await second.keep(current.version);
 await writeFile(path, 'First client won\n'); await b.syncWorking();
 await writeFile(secondPath, 'Second client edit must survive\n'); await second.syncWorking();

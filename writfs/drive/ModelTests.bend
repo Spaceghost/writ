@@ -31,6 +31,13 @@ def main() -> IO(Unit):
     Test.check(denied(copy(seeded(), 2, 1)), "public destination is refused before any native effect")
     Test.check(denied(copy(M.next(M.configure(seeded(), 1, "Private", binding(), 3, False{})), 2, 1)), "source revocation is checked at commit")
     Test.check(denied(save(seeded(), 0, 1)), "stale edit cannot silently rebase")
+    Test.check(String.eq(M.workspace_read_status(seeded(), 1), "OK"), "confirmed current revision can materialize in the workspace")
+    Test.check(String.eq(M.workspace_read_status(tightened(), 1), "STALE_VERSION_OR_INVALID_FILE") && M.readable(tightened(), 1),
+      "stale workspace revision is refused while history stays readable")
+    Test.check(String.eq(M.workspace_read_status(M.next(save(seeded(), 1, 1)), 2), "VERSION_NOT_FOUND"),
+      "pending publication cannot materialize before confirmation")
+    Test.check(String.eq(M.workspace_read_status(M.next(M.configure(seeded(), 1, "Private", binding(), 3, False{})), 1), "READ_NOT_ALLOWED"),
+      "workspace materialization rechecks the enabled connection")
     Test.check(denied(M.reserve(seeded(), 1, "documents/notes.txt", 3, hash(), 0, 0, 1, "save")), "cross-platform case aliases rejected")
     Test.check(denied(M.reserve(seeded(), 1, "Documents/notes.txt/child", 3, hash(), 0, 0, 1, "save")), "file and directory ancestry collision rejected")
     Test.check(Bool.not(M.path_ok("../escape")) && Bool.not(M.path_ok("CON.txt")), "path traversal and Windows device aliases rejected")

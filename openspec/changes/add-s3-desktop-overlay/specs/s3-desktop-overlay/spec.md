@@ -14,6 +14,13 @@ fetches. Edits SHALL persist to the configured storage only after authorization.
 - **THEN** metadata browsing fetches no file payload, opening hydrates its exact
   version, and an admitted save can be read through a fresh instance
 
+#### Scenario: Current revision changes during a workspace open
+
+- **WHEN** a new version of a file becomes current while Writ is downloading the
+  old version for the live working path
+- **THEN** Writ refuses to materialize the old version at that path and keeps
+  historical copies available through their separate action
+
 ### Requirement: SDO002 Writ decisions govern managed transfers
 
 Managed transfers SHALL use the existing Bend capability-to-commit checks with

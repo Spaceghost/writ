@@ -291,6 +291,23 @@ def readable(state: State, wanted: U32) -> Bool:
   State{connections, files, _, _, _} = state
   readable_found(version(files, wanted), connections)
 
+# A live workspace path can only materialize its current confirmed revision.
+# Historical bytes use the separate readable route and a separate local path.
+def workspace_read_verdict(current: Bool, enabled: Bool) -> String:
+  match current enabled:
+    case False{} _: "STALE_VERSION_OR_INVALID_FILE"
+    case True{} False{}: "READ_NOT_ALLOWED"
+    case True{} True{}: "OK"
+def workspace_read_found(found: Maybe<&2, Record>, files: Records, connections: Connections) -> String:
+  match found:
+    case None{}: "VERSION_NOT_FOUND"
+    case Some{Record{_, serial, +conn, path, _, _, _, _, _, _, _}}:
+      workspace_read_verdict(U32.is_eq(prior_version(at(files, conn, path)), serial),
+        connection_enabled(connection(connections, conn)))
+def workspace_read_status(state: State, wanted: U32) -> String:
+  State{connections, +files, _, _, _} = state
+  workspace_read_found(version(files, wanted), files, connections)
+
 def admitted_connection(found: Maybe<&2, Connection>, sealed: Maybe<&2, B.ArtifactId>,
     +state: State, +file: Record) -> Change:
   match found sealed:

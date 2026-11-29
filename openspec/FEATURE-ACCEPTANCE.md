@@ -15,6 +15,11 @@ gate. [SDO traceability](traceability/s3-desktop-overlay.md) separates local mod
 native S3, browser and package checks from unimplemented remote shell placeholders
 and protected-host qualification.
 
+The [OneDrive migration contract](changes/add-native-onedrive-migration/specs/native-onedrive-migration/spec.md)
+requires live Graph accounts and a native Windows cutover, rollback and
+uninstall run. The [acceptance tasks](changes/add-native-onedrive-migration/tasks.md)
+remain open.
+
 The separate [public Windows sync milestone](changes/add-windows-public-sync/proposal.md)
 has [WPS traceability](traceability/windows-public-sync.md) and a runnable native
 smoke test. Its [native evidence record](../verification/windows-release/README.md)

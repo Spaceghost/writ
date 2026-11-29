@@ -1,0 +1,18 @@
+## 1. Native OneDrive connection
+
+- [ ] 1.1 Establish a Microsoft public-client registration for desktop delegated sign-in and store tokens privately.
+- [ ] 1.2 Add bounded Graph inventory, versioned reads and durable delta application.
+- [ ] 1.3 Present selected files through Cloud Files without downloading on listing.
+- [ ] 1.4 Add conditional upload and content confirmation through the existing Bend publication gate.
+
+## 2. Windows setup and recovery
+
+- [ ] 2.1 Add the unchecked setup option and migration review.
+- [ ] 2.2 Implement inventory comparison, durable recovery staging and Bend cutover admission.
+- [ ] 2.3 Exercise interrupted cutover, rollback and uninstall without losing local edits.
+
+## 3. Acceptance
+
+- [ ] 3.1 Run Graph read, competing save and credential-isolation checks with dedicated personal and work/school test drives.
+- [ ] 3.2 Exercise silent install, intentional cutover, Explorer and Notepad, and uninstall on native Windows with OneDrive available.
+- [ ] 3.3 Record exact source, executable tests and remaining qualification gaps.

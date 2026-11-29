@@ -255,11 +255,15 @@ export class Broker {
       return { bytes, digest: streamDigest(this.sync, bytes), size: bytes.length, ino: after.ino, dev: after.dev };
     } finally { await fd.close(); }
   }
+  requireWorkspaceRead(version) {
+    const result = this.policy.workspace_read_status(this.state, version);
+    if (result !== 'OK') throw new DecisionError(result);
+  }
   async keep(version, launch = false) {
     await this.refresh();
+    this.requireWorkspaceRead(version);
     const file = this.view().files.find(f => f.version === version);
     if (!file) throw Error('Version not found.');
-    if (!this.policy.readable(this.state, version)) throw new DecisionError('READ_NOT_ALLOWED');
     const path = await this.localPath(file), key = `${file.connection}/${file.path}`;
     let downloaded = false;
     try {
@@ -268,6 +272,10 @@ export class Broker {
     } catch (error) {
       if (!missing(error)) throw error;
       const bytes = await this.fetch(file);
+      // A fetch can outlive the catalog revision that admitted it. Check that
+      // version again before making downloaded bytes visible in the live path.
+      await this.refresh();
+      this.requireWorkspaceRead(version);
       const fd = await open(path, 'wx', 0o600);
       try { await fd.writeFile(bytes); await fd.sync(); } finally { await fd.close(); }
       downloaded = true;

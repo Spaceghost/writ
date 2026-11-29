@@ -20,6 +20,11 @@ gate. Its [contract and remaining shell integration](../openspec/changes/add-s3-
 and [qualification record](../verification/s3-desktop-overlay/README.md) are
 separate from the seven proposed protected-data features below.
 
+The [Windows OneDrive proposal](../openspec/changes/add-native-onedrive-migration/proposal.md)
+follows a user who wants to connect their existing drive, preview it in
+Explorer, and optionally switch selected folders with a way back. Its account
+connector, shell integration and cutover remain proposed.
+
 ## A summary without downloading the records
 
 A client mounts a scoped Writ session. It can see a view named

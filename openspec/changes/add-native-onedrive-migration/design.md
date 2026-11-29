@@ -1,0 +1,57 @@
+## Example
+
+Jules chooses **Use Writ instead of OneDrive** during setup. Writ opens a review
+after installation. Jules signs in with Microsoft and selects Documents. The
+review shows that Desktop has unsynced changes and leaves it under OneDrive.
+Jules opens a cloud-only document from the separate Writ root in Explorer. A
+later confirmation switches only the reviewed folder if its inventory and
+settings still match the review.
+
+## Account and content identity
+
+Use Microsoft-supported desktop authorization code flow with PKCE and a
+delegated public-client registration. Begin preview with the permissions needed
+for reads. Enable writes only after the owner grants them separately. Keep
+credentials in account-private native storage. The dashboard receives account
+labels, readiness and errors without receiving credentials.
+
+Bind Graph operations to drive and item IDs. Paths are display and placement
+names. Capture the item revision and a verified content identity for each
+materialized version. Persist a delta cursor after applying the complete batch
+it represents. Keep the last complete inventory and rescan if the cursor expires.
+A placeholder opens the exact approved version or reports a retryable error.
+Disable writeback unless the selected Graph operation can enforce the reviewed
+base revision and the adapter can confirm the exact resulting item and bytes.
+
+## Cutover and recovery
+
+Use a separately registered Writ root until cutover. Compare local file and
+sync-root identities, relevant known-folder settings, and the remote inventory.
+Include offline-only, local-only, conflicted, pending and unsupported items in
+the review. Stage any required local bytes durably before switching ownership.
+Present the folder, account, pending work and exact settings to be changed.
+
+Bend admits a cutover only for the current confirmed plan. An intervening change
+requires another review. Keep a durable, bounded record of the admitted plan,
+expected previous and next settings, and confirmed native outcomes. After
+interruption, compare current observations to that record before resuming or
+rolling back. If a setting changed independently, present the discrepancy and
+leave it in place. Preserve hydrated files, unsynced edits and recovery during
+uninstall, and stop Writ before unregistering its roots.
+
+## Evidence
+
+Exercise the read and write adapters with dedicated, non-production personal
+and work/school OneDrive accounts. Record provider differences per account type.
+Run upgrade, file open, interrupted transition, rollback and uninstall on a
+real Windows desktop with disposable roots. Keep mocked protocol fixtures,
+native setup smoke tests and live provider acceptance distinct.
+
+References: [Microsoft desktop authorization code flow][auth],
+[Graph drive changes][delta], [Graph conditional upload sessions][upload],
+and [Windows Cloud Files placeholders][cfapi].
+
+[auth]: https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow
+[delta]: https://learn.microsoft.com/en-us/graph/api/driveitem-delta
+[upload]: https://learn.microsoft.com/en-us/graph/api/driveitem-createuploadsession
+[cfapi]: https://learn.microsoft.com/en-us/windows/win32/cfapi/build-a-cloud-file-sync-engine

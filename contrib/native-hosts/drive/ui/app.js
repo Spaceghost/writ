@@ -5,6 +5,7 @@ const rules = mask => mask === 0 ? 'Public' : mask === 1 ? 'Private' : mask === 
 const reasons = { DESTINATION_POLICY: 'This destination is not approved for all of the file’s restrictions. No file contents were uploaded.',
   ORIGIN_RESTRICTION: 'An original source restriction prevents this transfer. No file contents were uploaded.',
   AUTHORITY_CHANGED: 'Access is no longer active. The transfer was refused.', READ_NOT_ALLOWED: 'Reading from this connection is disabled.',
+  VERSION_NOT_FOUND: 'This version is no longer available. Refresh the file list.',
   STALE_VERSION_OR_INVALID_FILE: 'The source or destination changed, or the path is unavailable. Refresh and review the current version.',
   PENDING_TRANSFER: 'A transfer is waiting for storage confirmation. Resolve it before making another change.',
   INVALID_CONNECTION_OR_PENDING: 'Finish the pending transfer before changing connection approvals.',
