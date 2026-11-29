@@ -31,8 +31,13 @@
 <div class="recovery-controls"><select id="onedrive-copy-folder" required></select><button type="submit">Create recovery copy</button></div>
 <p class="muted">Your original files stay in place. Keep this review open until the copy finishes.</p>
 <p id="onedrive-copy-status" role="status" hidden></p>
-<button id="onedrive-open-copy" type="button" hidden>Open recovery copy ↗</button>
 </form>
+<div id="onedrive-recovery" hidden>
+<h3>Recent recovery copies</h3>
+<ul id="onedrive-recovery-list"></ul>
+<button id="onedrive-open-recovery" type="button">Open Recovery folder ↗</button>
+<p id="onedrive-recovery-status" role="status" hidden></p>
+</div>
 </section>
 <section class="review-section" aria-labelledby="onedrive-cloud-title">
 <h3 id="onedrive-cloud-title">In OneDrive</h3>

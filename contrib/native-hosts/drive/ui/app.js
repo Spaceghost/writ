@@ -180,6 +180,41 @@ let oneDriveRequest, localFoldersRequest;
 const reviewFolders = { desktop: 'Desktop', documents: 'Documents', pictures: 'Pictures' };
 const counted = (number, noun) => `${number.toLocaleString()} ${noun}${number === 1 ? '' : 's'}`;
 let reviewLocations;
+let recoveryListVersion = 0;
+async function showRecoveryCopies(signal) {
+  const version = ++recoveryListVersion;
+  const group = $('#onedrive-recovery'), status = $('#onedrive-recovery-status');
+  try {
+    const response = await fetch('/api/recovery-copies', { signal });
+    if (!response.ok) throw Error();
+    const { copies } = await response.json();
+    if (signal.aborted || version !== recoveryListVersion) return;
+    const format = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+    $('#onedrive-recovery-list').replaceChildren(...copies.map(copy => {
+      const row = document.createElement('li'), label = document.createElement('span'), button = document.createElement('button');
+      const name = reviewFolders[copy.folder], date = format.format(new Date(copy.created));
+      label.textContent = `${name} · ${date}`;
+      button.type = 'button';
+      button.textContent = 'Open ↗';
+      button.setAttribute('aria-label', `Open ${name} recovery copy, ${date}`);
+      button.onclick = () => openRecovery('open-recovery-copy', { name: copy.name }, status);
+      row.append(label, button);
+      return row;
+    }));
+    group.hidden = copies.length === 0;
+    status.hidden = true;
+  } catch {
+    if (signal.aborted || version !== recoveryListVersion) return;
+    group.hidden = false;
+    status.hidden = false;
+    status.textContent = 'Writ couldn’t list the recovery copies. Open the Recovery folder to look for them.';
+  }
+}
+async function openRecovery(action, input, status) {
+  try { await api(action, input); status.hidden = true; }
+  catch (error) { status.textContent = error.message; status.hidden = false; }
+}
+$('#onedrive-open-recovery').onclick = () => openRecovery('open-folder', { recovery: true }, $('#onedrive-recovery-status'));
 async function showWindowsFolders(signal) {
   const list = $('#onedrive-local'), status = $('#onedrive-local-status');
   list.hidden = true;
@@ -229,13 +264,15 @@ function reviewOneDrive() {
   $('#onedrive-check-status').hidden = true;
   $('#onedrive-copy-form').hidden = true;
   $('#onedrive-copy-status').hidden = true;
-  $('#onedrive-open-copy').hidden = true;
+  $('#onedrive-recovery').hidden = true;
+  $('#onedrive-recovery-list').replaceChildren();
   $('#onedrive-copy-form button[type="submit"]').disabled = false;
   $('#onedrive-folders').replaceChildren();
   $('#onedrive-error').textContent = '';
   oneDriveDialog.showModal();
   localFoldersRequest = new AbortController();
   showWindowsFolders(localFoldersRequest.signal);
+  showRecoveryCopies(localFoldersRequest.signal);
 }
 $('#review-onedrive').onclick = reviewOneDrive;
 $('#onedrive-check-local').onclick = async event => {
@@ -274,20 +311,15 @@ $('#onedrive-copy-form').onsubmit = async event => {
   const form = event.currentTarget, button = form.querySelector('button[type="submit"]');
   const signal = localFoldersRequest.signal;
   const folder = $('#onedrive-copy-folder').value;
-  const status = $('#onedrive-copy-status'), open = $('#onedrive-open-copy');
+  const status = $('#onedrive-copy-status');
   button.disabled = true;
-  open.hidden = true;
   status.hidden = false;
   status.textContent = `Creating a recovery copy of ${reviewFolders[folder]}…`;
   try {
-    const { name } = await api('create-recovery-copy', { folder, expectedPath: reviewLocations[folder] }, { signal });
+    await api('create-recovery-copy', { folder, expectedPath: reviewLocations[folder] }, { signal });
     if (signal.aborted) return;
     status.textContent = `${reviewFolders[folder]} recovery copy verified and saved.`;
-    open.onclick = async () => {
-      try { await api('open-recovery-copy', { name }); }
-      catch (error) { status.textContent = error.message; }
-    };
-    open.hidden = false;
+    await showRecoveryCopies(signal);
   } catch (error) {
     if (!signal.aborted) status.textContent = error.message;
   } finally {

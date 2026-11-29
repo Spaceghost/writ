@@ -1,6 +1,6 @@
 // Native package probe. Uses only a fresh account/data home supplied by CI.
 import assert from 'node:assert/strict';
-import { readFile, writeFile, access, unlink } from 'node:fs/promises';
+import { readFile, writeFile, access, mkdir, unlink } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { execFile, spawn } from 'node:child_process';
@@ -14,6 +14,9 @@ const retained = join(folder, 'uninstall-preservation.txt');
 const bytes = 'Ordinary local work must survive application removal.\n';
 const hydratedBytes = 'Downloaded online content must also survive removal.\n';
 const onlineMarker = join(data, 'install-probe-online.json');
+const recoveryName = 'OneDrive-documents-2020-01-01-00-00-00-0000000000';
+const recovery = join(data, 'Recovery', recoveryName);
+const recoveryBytes = 'Verified recovery bytes survive application removal.\n';
 async function exists(path) { try { await access(path); return true; } catch (error) { if (error.code === 'ENOENT') return false; throw error; } }
 async function mountInstallerFixture(origin, cookie) {
   const config = JSON.parse(await readFile(fixture, 'utf8'));
@@ -27,6 +30,15 @@ async function mountInstallerFixture(origin, cookie) {
   const connection = await post('connect', JSON.stringify({
     ...config, prefix: config.prefix + '/installed-lifecycle', name: 'Installer fixture', clearance: 0
   }));
+  const source = join(folder, 'Recovery fixture');
+  await mkdir(source);
+  await writeFile(join(source, 'draft.txt'), recoveryBytes);
+  await promisify(execFile)(join(resolve(packagePath), 'writ-explorer.exe'),
+    ['stage-recovery-tree', source, recovery], { windowsHide: true, timeout: 30000 });
+  const copies = await fetch(origin + '/api/recovery-copies', { headers: { Cookie: cookie } });
+  assert.equal(copies.status, 200);
+  assert.deepEqual((await copies.json()).copies.map(copy => copy.name), [recoveryName]);
+  console.log('PASS installed app lists a completed native recovery copy');
   for (const name of ['hydrated.txt', 'online-only.txt']) {
     await post('upload', hydratedBytes, {
       'Content-Type': 'application/octet-stream',
@@ -80,5 +92,8 @@ if (action === 'start') {
     assert(!await exists(onlineOnly), 'Uninstall removes the clean online-only placeholder.');
     await unlink(onlineMarker);
     console.log('PASS uninstall unregisters the active online view and retains the hydrated file');
+    assert.equal(await readFile(join(recovery, 'files', 'draft.txt'), 'utf8'), recoveryBytes);
+    assert((await readFile(join(recovery, 'observed'), 'utf8')).startsWith('WRRT1\n'));
+    console.log('PASS uninstall preserves the completed recovery bundle and inventory');
   }
 }

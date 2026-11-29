@@ -1,7 +1,7 @@
 // Native browser/control-channel probe. Credentials stay in local variables;
 // screenshots are captured only after the connection form has been cleared.
 import assert from 'node:assert/strict';
-import { lstat, readFile, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { randomBytes } from 'node:crypto';
@@ -57,9 +57,21 @@ try {
       const reply = await recovered;
       const { name } = await reply.json();
       const copy = join(data, 'Recovery', name, 'files', 'Recovery draft.txt');
+      const openCopy = review.getByRole('button', { name: /Open Documents recovery copy/ });
+      await openCopy.waitFor();
       check('actual recovery action copies the selected Windows folder and preserves the original',
-        reply.ok() && await review.getByRole('button', { name: /Open recovery copy/ }).isVisible() &&
+        reply.ok() &&
         (await readFile(copy, 'utf8')) === (await readFile(join(observed.documents, 'Recovery draft.txt'), 'utf8')));
+      const incomplete = 'OneDrive-pictures-2020-01-01-00-00-00-0000000000';
+      await mkdir(join(data, 'Recovery', incomplete, 'files'), { recursive: true });
+      await page.keyboard.press('Escape');
+      await review.waitFor({ state: 'hidden' });
+      await page.getByRole('button', { name: 'Review OneDrive', exact: true }).click();
+      await openCopy.waitFor();
+      await local.waitFor();
+      check('reopening the review finds the saved copy and hides interrupted copies',
+        (await review.locator('#onedrive-recovery-list li').count()) === 1 &&
+        !await review.getByRole('button', { name: /Open Pictures recovery copy/ }).isVisible());
     }
     await page.screenshot({ path: join(evidence, 'onedrive-review.png'), fullPage: true });
     await page.keyboard.press('Escape');

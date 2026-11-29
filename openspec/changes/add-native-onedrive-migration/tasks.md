@@ -48,3 +48,6 @@ issuing a verified recovery receipt and restoring native settings remain open.
 The dashboard recovery action now calls that native staging primitive after
 rechecking the Windows setting. `BrowserSmoke.mjs` verifies stale-location
 refusal and exercises the copy with an explicitly prepared disposable folder.
+It also rediscovers a completed copy and hides an interrupted attempt.
+The Windows release lifecycle probe checks recovery-bundle retention on
+uninstall alongside the active Explorer view.

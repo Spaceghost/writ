@@ -82,8 +82,10 @@ prove an atomic filesystem snapshot, or issue a Bend receipt.
 The local dashboard starts staging only after the owner selects a known
 folder and requests a copy. It rereads the Windows location and refuses a
 stale selection. Each attempt uses a new private recovery directory. Closing
-the review cancels an active copy. A completed copy can be opened immediately
-from the review, and the private recovery directory remains across uninstall.
+the review cancels an active copy. The review rediscovers completed copies
+from their native completion markers, including after app restart. Incomplete
+copies are not offered for opening. The private recovery directory remains
+across uninstall.
 
 ## Evidence
 

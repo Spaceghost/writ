@@ -3,7 +3,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { open, unlink } from 'node:fs/promises';
+import { lstat, open, readdir, unlink } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { atomic, privateDirectory } from './broker.mjs';
@@ -113,6 +113,43 @@ export async function stageWindowsRecovery(executable, source, destination, sign
   }
   if (!/^WRRT1 [a-f0-9]{64}\r?\n$/.test(stdout))
     throw Error('Writ couldn’t verify the recovery copy.');
+}
+
+const recoveryName = /^OneDrive-(desktop|documents|pictures)-(\d{4}-\d{2}-\d{2})-(\d{2})-(\d{2})-(\d{2})-[0-9a-f]{10}$/;
+function recoveryDetails(name) {
+  const match = recoveryName.exec(name);
+  if (!match) return null;
+  const [, folder, day, hours, minutes, seconds] = match;
+  const created = `${day}T${hours}:${minutes}:${seconds}Z`;
+  return Number.isFinite(Date.parse(created)) ? { name, folder, created } : null;
+}
+
+// The native helper publishes this marker only after a verified copy.
+// Discovery is local presentation and never issues a migration receipt.
+export async function completedWindowsRecovery(root, name) {
+  if (typeof name !== 'string' || !recoveryDetails(name)) return null;
+  const directory = join(root, name), files = join(directory, 'files'), marker = join(directory, 'observed');
+  try {
+    if (!(await lstat(directory)).isDirectory() || !(await lstat(files)).isDirectory() ||
+        !(await lstat(marker)).isFile()) return null;
+    const handle = await open(marker, 'r');
+    try {
+      const header = Buffer.alloc(6);
+      const { bytesRead } = await handle.read(header, 0, header.length, 0);
+      return bytesRead === header.length && header.toString('ascii') === 'WRRT1\n' ? files : null;
+    } finally { await handle.close(); }
+  } catch { return null; }
+}
+
+export async function listWindowsRecovery(root) {
+  const candidates = (await readdir(root)).map(recoveryDetails).filter(Boolean);
+  candidates.sort((a, b) => b.created.localeCompare(a.created) || b.name.localeCompare(a.name));
+  const copies = [];
+  for (const candidate of candidates) {
+    if (await completedWindowsRecovery(root, candidate.name)) copies.push(candidate);
+    if (copies.length === 20) break;
+  }
+  return copies;
 }
 
 const leaseName = /^\d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2} [a-f0-9]{8}$/;

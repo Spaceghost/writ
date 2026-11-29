@@ -108,3 +108,16 @@ account's Documents setting, and the runner removed the temporary scheduled
 task and disabled the account. The active OneDrive process stayed running.
 Opening the copied files in an interactive Explorer window, a verified
 cutover receipt, and live Microsoft sign-in remain separate acceptance work.
+
+The recovery history build passed 45 native and 31 browser checks on the
+OptiPlex. The review reopened a completed bundle from disk and omitted a
+fixture directory without a completion marker. A separate app process
+started after shutdown listed the completed copy, read its preserved test
+bytes, and refused to open the incomplete bundle. The updated package
+lifecycle probe also checks bundle and inventory retention after uninstall.
+
+On the OptiPlex, the [checksummed Windows package from 715bb182](https://github.com/Spaceghost/writ/actions/runs/46319250249)
+was installed, then given the updated recovery-history JavaScript in the
+disposable profile. The installed app listed a real native bundle. The
+uninstaller removed Writ with an Explorer view mounted and preserved that
+bundle's payload and inventory. The active OneDrive process stayed present.

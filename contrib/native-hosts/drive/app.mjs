@@ -35,7 +35,8 @@ const explorerAvailable = explorer !== null && await access(explorerExecutable).
 const oneDriveAuth = process.platform === 'win32' ? await import('./onedrive-auth.mjs') : null;
 const oneDriveClient = process.env.WRIT_ONEDRIVE_CLIENT_ID;
 const oneDriveReady = oneDriveAuth?.validOneDriveClientId(oneDriveClient) ?? false;
-let oneDriveReview, recoveryJob, completedRecovery;
+let oneDriveReview, recoveryJob;
+const recoveryRoot = join(data, 'Recovery');
 function launchUrl(sessionUrl) {
   if (!oneDriveAuth || !args.includes('--onedrive-review')) return sessionUrl;
   const url = new URL(sessionUrl);
@@ -127,6 +128,8 @@ const server = createServer(async (request, response) => {
       try { return json(200, await windowsFolderLocations()); }
       catch { return json(503, { error: 'Windows didn’t return the folder locations.' }); }
     }
+    if (request.method === 'GET' && url.pathname === '/api/recovery-copies' && explorerModule)
+      return json(200, { copies: await explorerModule.listWindowsRecovery(recoveryRoot) });
     if (request.method === 'GET' && url.pathname === '/api/provenance') return json(200, { origins: policy.provenance(broker.state, typed({ version: Number(url.searchParams.get('version')) }).version) });
     if (request.method !== 'POST') return json(404, { error: 'Unknown app action.' });
     if (closing) return json(409, { error: 'Writ is closing.' });
@@ -166,16 +169,13 @@ const server = createServer(async (request, response) => {
         controller.signal.throwIfAborted();
         const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
         const name = `OneDrive-${input.folder}-${stamp}-${randomBytes(5).toString('hex')}`;
-        await explorerModule.stageWindowsRecovery(explorerExecutable, source, join(data, 'Recovery', name), controller.signal);
+        await explorerModule.stageWindowsRecovery(explorerExecutable, source, join(recoveryRoot, name), controller.signal);
         return name;
       })();
       recoveryJob = { controller, done };
       try {
         const name = await done;
-        if (!controller.signal.aborted) {
-          completedRecovery = name;
-          return json(200, { name });
-        }
+        if (!controller.signal.aborted) return json(200, { name });
       } catch (error) {
         if (!controller.signal.aborted) return json(409, { error: error.message });
       } finally {
@@ -186,9 +186,10 @@ const server = createServer(async (request, response) => {
       return;
     }
     if (url.pathname === '/api/open-recovery-copy') {
-      if (!completedRecovery || input.name !== completedRecovery)
+      const files = await explorerModule?.completedWindowsRecovery(recoveryRoot, input.name);
+      if (!files)
         return json(404, { error: 'Find this copy in the Recovery folder.' });
-      await openNative(join(data, 'Recovery', completedRecovery, 'files'));
+      await openNative(files);
       return json(200, { ok: true });
     }
     if (url.pathname === '/api/onedrive-review') {
