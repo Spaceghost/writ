@@ -1,0 +1,131 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import test from 'node:test';
+import { authorizeOneDrive } from './onedrive-auth.mjs';
+import { OneDriveGraph } from './onedrive.mjs';
+
+const fixtureClient = '01234567-89ab-cdef-0123-456789abcdef';
+const fixtureToken = 'synthetic-graph-token';
+const tokenProvider = () => fixtureToken;
+const base = 'https://graph.microsoft.com/v1.0/drives/b!Fixture';
+const firstPage = base + '/root/delta';
+const secondPage = base + "/delta(token='encoded%2Fcontinuation')";
+const later = base + '/root/delta?token=fixture-cursor';
+
+test('desktop sign-in binds the callback and exchanges only the matching PKCE code', async () => {
+  let authorization;
+  const token = await authorizeOneDrive(fixtureClient, async url => {
+    authorization = new URL(url);
+    assert.equal(authorization.origin, 'https://login.microsoftonline.com');
+    assert.equal(authorization.searchParams.get('scope'), 'https://graph.microsoft.com/Files.Read');
+    assert.equal(authorization.searchParams.get('code_challenge_method'), 'S256');
+    const callback = new URL(authorization.searchParams.get('redirect_uri'));
+    assert.equal(callback.hostname, 'localhost');
+    assert.equal(callback.pathname, '/onedrive/callback');
+    callback.searchParams.set('code', 'synthetic-code');
+    callback.searchParams.set('state', 'wrong-callback');
+    assert.equal((await fetch(callback)).status, 400);
+    callback.searchParams.set('state', authorization.searchParams.get('state'));
+    const reply = await fetch(callback);
+    assert.equal(reply.status, 200);
+    assert.equal(reply.headers.get('cache-control'), 'no-store');
+    assert(!((await reply.text()).includes('synthetic-code')));
+    assert.equal((await fetch(callback)).status, 400);
+  }, { request: async (url, options) => {
+    assert.equal(url.href, 'https://login.microsoftonline.com/common/oauth2/v2.0/token');
+    assert.equal(options.method, 'POST');
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.body.get('code'), 'synthetic-code');
+    assert.equal(options.body.get('redirect_uri'), authorization.searchParams.get('redirect_uri'));
+    assert.equal(createHash('sha256').update(options.body.get('code_verifier')).digest('base64url'),
+      authorization.searchParams.get('code_challenge'));
+    assert(!options.body.has('client_secret'));
+    return Response.json({ access_token: fixtureToken, token_type: 'Bearer', scope: 'Files.Read' });
+  }});
+  assert.equal(token, fixtureToken);
+});
+
+test('a cancelled or expired sign-in has no token exchange', async () => {
+  const forbidden = async () => { assert.fail('unexpected token exchange'); };
+  await assert.rejects(authorizeOneDrive(fixtureClient, async url => {
+    const authorize = new URL(url);
+    const callback = new URL(authorize.searchParams.get('redirect_uri'));
+    callback.searchParams.set('error', 'access_denied');
+    callback.searchParams.set('state', authorize.searchParams.get('state'));
+    assert.equal((await fetch(callback)).status, 200);
+  }, { request: forbidden }), { code: 'GRAPH_SIGN_IN_NOT_COMPLETED' });
+  await assert.rejects(authorizeOneDrive(fixtureClient, () => {}, { request: forbidden, timeout: 25 }),
+    { code: 'GRAPH_SIGN_IN_NOT_COMPLETED' });
+});
+
+test('drive discovery and a complete delta expose only bounded observations and the final cursor', async () => {
+  const requests = [];
+  const client = new OneDriveGraph(tokenProvider, async (url, options) => {
+    requests.push(url.href);
+    assert.equal(options.headers.Authorization, 'Bearer ' + fixtureToken);
+    assert.equal(options.redirect, 'manual');
+    if (url.pathname === '/v1.0/me/drive') return Response.json({ id: 'b!Fixture', name: 'Fixture', driveType: 'personal' });
+    if (url.href === secondPage) return Response.json({
+      value: [{ id: 'file2', deleted: {} }], '@odata.deltaLink': later
+    });
+    assert.equal(url.href.split('?')[0], firstPage);
+    return Response.json({
+      value: [
+        { id: 'file1', name: 'Notes.txt', size: 12, eTag: 'fixture-version', file: {},
+          '@microsoft.graph.downloadUrl': 'https://fixture.1drv.com/private' }
+      ], '@odata.nextLink': secondPage
+    });
+  });
+  const drive = await client.drive();
+  const batch = await client.delta(drive.id);
+  assert.deepEqual(batch.observations.map(item => [item.id, item.deleted]), [['file1', false], ['file2', true]]);
+  assert.equal(batch.observations[0].revision, 'fixture-version');
+  assert(!JSON.stringify(batch).includes('fixture.1drv.com'));
+  assert.equal(batch.cursor, later);
+  assert.equal(requests.length, 3);
+  assert(requests.every(url => !url.endsWith('/content')));
+});
+
+test('foreign, cross-drive, repeated and expired continuations cannot commit a batch', async () => {
+  for (const next of ['https://foreign.example/v1.0/drives/b!Fixture/root/delta',
+    'https://graph.microsoft.com/v1.0/drives/b!Other/root/delta']) {
+    let requests = 0;
+    const client = new OneDriveGraph(tokenProvider, async () => {
+      ++requests;
+      return Response.json({ value: [{ id: 'file1' }], '@odata.nextLink': next });
+    });
+    await assert.rejects(client.delta('b!Fixture'), { code: 'GRAPH_UNTRUSTED_CONTINUATION' });
+    assert.equal(requests, 1);
+  }
+  const repeating = new OneDriveGraph(tokenProvider,
+    async url => Response.json({ value: [], '@odata.nextLink': url.href }));
+  await assert.rejects(repeating.delta('b!Fixture'), { code: 'GRAPH_REPEATED_CONTINUATION' });
+  const expired = new OneDriveGraph(tokenProvider, async () => new Response(null, { status: 410 }));
+  await assert.rejects(expired.delta('b!Fixture', later), { code: 'GRAPH_RESYNC_REQUIRED' });
+  const incomplete = new OneDriveGraph(tokenProvider, async () => Response.json({ value: [{ id: 'file1' }] }));
+  await assert.rejects(incomplete.delta('b!Fixture'), { code: 'GRAPH_INCOMPLETE_INVENTORY' });
+});
+
+test('an immutable historical candidate uses a credential-free signed download', async () => {
+  const signed = 'https://fixture.sharepoint.com/download?signed=fixture';
+  const client = new OneDriveGraph(tokenProvider, async (url, options) => {
+    if (url.origin === 'https://graph.microsoft.com') {
+      assert.equal(url.href, base + '/items/file1/versions/1.0/content');
+      assert.equal(options.headers.Authorization, 'Bearer ' + fixtureToken);
+      return Response.redirect(signed, 302);
+    }
+    assert.equal(url.href, signed);
+    assert.deepEqual(options.headers, {});
+    assert.equal(options.redirect, 'manual');
+    return new Response('exact payload');
+  });
+  assert.equal((await client.historicalCandidate('b!Fixture', 'file1', '1.0', 13)).toString(), 'exact payload');
+  await assert.rejects(client.historicalCandidate('b!Fixture', 'file1', '1.0', 12), { code: 'GRAPH_RESPONSE_LIMIT' });
+  let calls = 0;
+  const untrusted = new OneDriveGraph(tokenProvider, async () => {
+    ++calls;
+    return Response.redirect('https://sharepoint.com.foreign.example/download', 302);
+  });
+  await assert.rejects(untrusted.historicalCandidate('b!Fixture', 'file1', '1.0', 13), { code: 'GRAPH_UNTRUSTED_DOWNLOAD' });
+  assert.equal(calls, 1);
+});

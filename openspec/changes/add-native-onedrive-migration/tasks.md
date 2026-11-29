@@ -16,3 +16,8 @@
 - [ ] 3.1 Run Graph read, competing save and credential-isolation checks with dedicated personal and work/school test drives.
 - [ ] 3.2 Exercise silent install, intentional cutover, Explorer and Notepad, and uninstall on native Windows with OneDrive available.
 - [ ] 3.3 Record exact source, executable tests and remaining qualification gaps.
+
+The packaged metadata probe and fixture suite now cover PKCE, callback binding,
+bounded delta batching and credential-free historical downloads. The fixture
+does not establish a live Microsoft account, durable catalog application,
+current-revision hydration or migration acceptance.

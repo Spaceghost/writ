@@ -1,0 +1,177 @@
+// Microsoft Graph I/O for the OneDrive adapter. The caller owns its delegated
+// session. A completed inventory batch is an observation, never a Writ grant.
+const graph = 'https://graph.microsoft.com';
+const maximumPages = 64;
+const maximumItems = 16384;
+const maximumMetadataBytes = 2 * 1024 * 1024;
+const maximumContentBytes = 64 * 1024 * 1024;
+const downloadDomains = ['sharepoint.com', '1drv.com', 'onedrive.com', 'livefilestore.com', 'storage.live.com'];
+
+export class GraphError extends Error {
+  constructor(code, status = 0) {
+    super(code);
+    this.code = code;
+    this.status = status;
+  }
+}
+
+function fail(code) { throw new GraphError(code); }
+function segment(value) {
+  if (typeof value !== 'string' || !/^[A-Za-z0-9!_~.-]{1,256}$/.test(value) ||
+      value === '.' || value === '..') fail('GRAPH_INVALID_IDENTITY');
+  return encodeURIComponent(value);
+}
+function urlFrom(value) {
+  if (typeof value !== 'string' || value.length > 8192) fail('GRAPH_INVALID_URL');
+  try { return new URL(value); }
+  catch { return fail('GRAPH_INVALID_URL'); }
+}
+function deltaUrl(value, drive) {
+  const url = urlFrom(value);
+  if (url.origin !== graph || url.username || url.password || url.hash) fail('GRAPH_UNTRUSTED_CONTINUATION');
+  const parts = url.pathname.split('/');
+  const [, version, prefix, id, first, second] = parts;
+  let decoded;
+  try { decoded = decodeURIComponent(id || ''); }
+  catch { return fail('GRAPH_UNTRUSTED_CONTINUATION'); }
+  const action = first === 'root' && parts.length === 6 ? second : parts.length === 5 ? first : '';
+  if (version !== 'v1.0' || prefix !== 'drives' || decoded !== drive ||
+      !/^delta(?:\(token=(?:'[A-Za-z0-9_%+.=-]+'|[A-Za-z0-9_%+.=-]+)\))?$/.test(action))
+    fail('GRAPH_UNTRUSTED_CONTINUATION');
+  return url;
+}
+function downloadUrl(value) {
+  const url = urlFrom(value);
+  const trusted = downloadDomains.some(domain => url.hostname === domain || url.hostname.endsWith('.' + domain));
+  if (url.protocol !== 'https:' || url.port || url.username || url.password || url.hash || !trusted)
+    fail('GRAPH_UNTRUSTED_DOWNLOAD');
+  return url;
+}
+async function boundedBody(response, maximum) {
+  if (!response.body) fail('GRAPH_EMPTY_RESPONSE');
+  const declared = response.headers.get('content-length');
+  if (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > maximum)) {
+    await response.body.cancel().catch(() => {});
+    fail('GRAPH_RESPONSE_LIMIT');
+  }
+  const reader = response.body.getReader(), chunks = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > maximum) fail('GRAPH_RESPONSE_LIMIT');
+      chunks.push(value);
+    }
+    return Buffer.concat(chunks, size);
+  } catch (error) {
+    await reader.cancel().catch(() => {});
+    if (error instanceof GraphError) throw error;
+    return fail('GRAPH_TRANSFER_INTERRUPTED');
+  } finally { reader.releaseLock(); }
+}
+async function requireStatus(response, expected, code) {
+  if (response.status === expected) return;
+  await response.body?.cancel().catch(() => {});
+  throw new GraphError(code, response.status);
+}
+async function json(response) {
+  const bytes = await boundedBody(response, maximumMetadataBytes);
+  try { return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); }
+  catch { return fail('GRAPH_INVALID_METADATA'); }
+}
+function optionalText(value, limit) {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'string' || value.length > limit || /[\u0000-\u001f\u007f]/.test(value))
+    fail('GRAPH_INVALID_METADATA');
+  return value;
+}
+function observation(item) {
+  segment(item?.id);
+  const size = item.size ?? null;
+  if (size !== null && (!Number.isSafeInteger(size) || size < 0)) fail('GRAPH_INVALID_METADATA');
+  return {
+    id: item.id,
+    name: optionalText(item.name, 512),
+    revision: optionalText(item.eTag, 1024),
+    contentRevision: optionalText(item.cTag, 1024),
+    parent: optionalText(item.parentReference?.id, 256),
+    parentDrive: optionalText(item.parentReference?.driveId, 256),
+    size,
+    root: !!item.root,
+    folder: !!item.folder,
+    file: !!item.file,
+    deleted: !!item.deleted,
+    quickXorHash: optionalText(item.file?.hashes?.quickXorHash, 64)
+  };
+}
+
+export class OneDriveGraph {
+  constructor(accessToken, request = fetch) {
+    this.accessToken = accessToken;
+    this.request = request;
+  }
+  async #get(url, headers = {}) {
+    try {
+      return await this.request(url, { method: 'GET', headers, redirect: 'manual', signal: AbortSignal.timeout(20000) });
+    } catch { return fail('GRAPH_UNAVAILABLE'); }
+  }
+  async #authorization() {
+    const token = await this.accessToken();
+    if (typeof token !== 'string' || !/^[\x21-\x7e]{1,16384}$/.test(token))
+      fail('GRAPH_SIGN_IN_REQUIRED');
+    return { Authorization: 'Bearer ' + token };
+  }
+  async #authorized(url) {
+    return this.#get(url, await this.#authorization());
+  }
+  async drive() {
+    const response = await this.#authorized(new URL(graph + '/v1.0/me/drive?$select=id,name,driveType'));
+    await requireStatus(response, 200, 'GRAPH_DRIVE_UNAVAILABLE');
+    const result = await json(response);
+    segment(result?.id);
+    return { id: result.id, name: optionalText(result.name, 512), type: optionalText(result.driveType, 32) };
+  }
+  async delta(drive, cursor = null) {
+    const path = '/v1.0/drives/' + segment(drive) + '/root/delta';
+    let page = cursor === null
+      ? new URL(graph + path + '?$select=id,name,eTag,cTag,size,parentReference,root,file,folder,deleted')
+      : deltaUrl(cursor, drive);
+    const authorization = await this.#authorization();
+    const observations = [], seen = new Set();
+    for (let count = 0; count < maximumPages; count++) {
+      if (seen.has(page.href)) fail('GRAPH_REPEATED_CONTINUATION');
+      seen.add(page.href);
+      const response = await this.#get(page, authorization);
+      await requireStatus(response, 200, response.status === 410 ? 'GRAPH_RESYNC_REQUIRED' : 'GRAPH_INVENTORY_UNAVAILABLE');
+      const result = await json(response);
+      if (!Array.isArray(result?.value) || result.value.length + observations.length > maximumItems)
+        fail('GRAPH_INVENTORY_LIMIT');
+      for (const item of result.value) observations.push(observation(item));
+      const more = result['@odata.nextLink'], nextCursor = result['@odata.deltaLink'];
+      if (more !== undefined && nextCursor === undefined) {
+        page = deltaUrl(more, drive);
+      } else if (nextCursor !== undefined && more === undefined) {
+        return { drive, observations, cursor: deltaUrl(nextCursor, drive).href };
+      } else fail('GRAPH_INCOMPLETE_INVENTORY');
+    }
+    return fail('GRAPH_INVENTORY_LIMIT');
+  }
+  // A historical version download is a private candidate. The caller must
+  // still bind verified bytes to an admitted Writ revision before release.
+  async historicalCandidate(drive, item, version, size) {
+    if (!Number.isInteger(size) || size < 0 || size > maximumContentBytes) fail('GRAPH_RESPONSE_LIMIT');
+    const path = '/v1.0/drives/' + segment(drive) + '/items/' + segment(item) + '/versions/' + segment(version) + '/content';
+    const response = await this.#authorized(new URL(graph + path));
+    await requireStatus(response, 302, 'GRAPH_VERSION_UNAVAILABLE');
+    const location = response.headers.get('location');
+    await response.body?.cancel().catch(() => {});
+    // The signed URL is short lived and receives no Graph bearer.
+    const content = await this.#get(downloadUrl(location));
+    await requireStatus(content, 200, 'GRAPH_CONTENT_UNAVAILABLE');
+    const bytes = await boundedBody(content, size);
+    if (bytes.length !== size) fail('GRAPH_CONTENT_LENGTH_CHANGED');
+    return bytes;
+  }
+}

@@ -23,6 +23,14 @@ A placeholder opens the exact approved version or reports a retryable error.
 Disable writeback unless the selected Graph operation can enforce the reviewed
 base revision and the adapter can confirm the exact resulting item and bytes.
 
+Graph's historical-version content route does not serve the current version.
+Graph also does not supply a supported SHA-256 item hash. The S3 projection
+requires a SHA-256 before creating a placeholder, so a Graph listing must not
+be inserted into that projection with a substitute digest. Establish a
+separately qualified current-version read binding before opening Graph files
+through Cloud Files. The transport probe's historical bytes are candidates,
+and carry no release authority.
+
 ## Cutover and recovery
 
 Use a separately registered Writ root until cutover. Compare local file and
@@ -49,9 +57,12 @@ native setup smoke tests and live provider acceptance distinct.
 
 References: [Microsoft desktop authorization code flow][auth],
 [Graph drive changes][delta], [Graph conditional upload sessions][upload],
-and [Windows Cloud Files placeholders][cfapi].
+[Graph version content][version], [Graph hashes][hashes], and
+[Windows Cloud Files placeholders][cfapi].
 
 [auth]: https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow
 [delta]: https://learn.microsoft.com/en-us/graph/api/driveitem-delta
 [upload]: https://learn.microsoft.com/en-us/graph/api/driveitem-createuploadsession
+[version]: https://learn.microsoft.com/en-us/graph/api/driveitemversion-get-contents
+[hashes]: https://learn.microsoft.com/en-us/graph/api/resources/hashes
 [cfapi]: https://learn.microsoft.com/en-us/windows/win32/cfapi/build-a-cloud-file-sync-engine

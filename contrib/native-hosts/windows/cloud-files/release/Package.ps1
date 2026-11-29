@@ -52,10 +52,14 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\DesktopSmoke.ps1') -Destinat
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'README.txt') -Destination $payload
 $drive = New-Item -ItemType Directory -Path (Join-Path $payload 'drive')
 $driveSource = Join-Path $repo 'contrib\native-hosts\drive'
-foreach ($name in 'app.mjs', 'broker.mjs', 'policy.mjs', 's3.mjs', 'Smoke.mjs', 'Lifecycle.mjs', 'explorer.mjs') {
+foreach ($name in 'app.mjs', 'broker.mjs', 'policy.mjs', 's3.mjs', 'Smoke.mjs', 'Lifecycle.mjs', 'explorer.mjs', 'OneDriveProbe.mjs', 'onedrive-auth.mjs', 'onedrive.mjs') {
     Copy-Item -LiteralPath (Join-Path $driveSource $name) -Destination $drive
 }
 Copy-Item -LiteralPath (Join-Path $driveSource 'ui') -Destination $drive -Recurse
+Copy-Item -LiteralPath (Join-Path $driveSource 'OneDriveTests.mjs') -Destination $drive
+& (Join-Path $payload 'node.exe') --test (Join-Path $drive 'OneDriveTests.mjs') 2>&1 | Tee-Object -FilePath (Join-Path $logs 'windows-onedrive-fixtures.txt')
+if ($LASTEXITCODE) { throw 'OneDrive fixture suite failed on bundled Windows Node.' }
+Remove-Item -LiteralPath (Join-Path $drive 'OneDriveTests.mjs')
 foreach ($name in 'drive.mjs', 'directory-sync.mjs') { Copy-Item -LiteralPath (Join-Path $PolicyDir $name) -Destination $drive }
 & (Join-Path $payload 'node.exe') (Join-Path $PolicyDir 'drive-tests.js') 2>&1 | Tee-Object -FilePath (Join-Path $logs 'windows-drive-model.txt')
 if ($LASTEXITCODE) { throw 'Drive model failed on bundled Windows Node.' }
