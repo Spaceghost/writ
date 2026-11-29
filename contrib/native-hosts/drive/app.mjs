@@ -35,7 +35,7 @@ const explorerAvailable = explorer !== null && await access(explorerExecutable).
 const oneDriveAuth = process.platform === 'win32' ? await import('./onedrive-auth.mjs') : null;
 const oneDriveClient = process.env.WRIT_ONEDRIVE_CLIENT_ID;
 const oneDriveReady = oneDriveAuth?.validOneDriveClientId(oneDriveClient) ?? false;
-let oneDriveReview;
+let oneDriveReview, recoveryJob, completedRecovery;
 function launchUrl(sessionUrl) {
   if (!oneDriveAuth || !args.includes('--onedrive-review')) return sessionUrl;
   const url = new URL(sessionUrl);
@@ -151,6 +151,46 @@ const server = createServer(async (request, response) => {
       } finally { response.removeListener('close', cancel); }
       return;
     }
+    if (url.pathname === '/api/create-recovery-copy') {
+      if (!explorerAvailable) return json(404, { error: 'Recovery copies are unavailable in this installation.' });
+      if (recoveryJob) return json(409, { error: 'A recovery copy is already running.' });
+      if (!['desktop', 'documents', 'pictures'].includes(input.folder) || typeof input.expectedPath !== 'string')
+        return json(400, { error: 'Choose a Windows folder to copy.' });
+      const controller = new AbortController();
+      const cancel = () => controller.abort();
+      response.once('close', cancel);
+      const done = (async () => {
+        const locations = await windowsFolderLocations();
+        const source = locations[input.folder];
+        if (!source || source !== input.expectedPath) throw Error('The Windows folder moved. Reopen the review before copying it.');
+        controller.signal.throwIfAborted();
+        const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+        const name = `OneDrive-${input.folder}-${stamp}-${randomBytes(5).toString('hex')}`;
+        await explorerModule.stageWindowsRecovery(explorerExecutable, source, join(data, 'Recovery', name), controller.signal);
+        return name;
+      })();
+      recoveryJob = { controller, done };
+      try {
+        const name = await done;
+        if (!controller.signal.aborted) {
+          completedRecovery = name;
+          return json(200, { name });
+        }
+      } catch (error) {
+        if (!controller.signal.aborted) return json(409, { error: error.message });
+      } finally {
+        response.removeListener('close', cancel);
+        recoveryJob = undefined;
+        if (!response.writableEnded && !response.destroyed) response.destroy();
+      }
+      return;
+    }
+    if (url.pathname === '/api/open-recovery-copy') {
+      if (!completedRecovery || input.name !== completedRecovery)
+        return json(404, { error: 'Find this copy in the Recovery folder.' });
+      await openNative(join(data, 'Recovery', completedRecovery, 'files'));
+      return json(200, { ok: true });
+    }
     if (url.pathname === '/api/onedrive-review') {
       if (!oneDriveReady) return json(409, { error: 'Microsoft sign-in is unavailable in this build.' });
       if (oneDriveReview) return json(409, { error: 'A OneDrive review is already open. Return to that window to finish.' });
@@ -186,6 +226,9 @@ const server = createServer(async (request, response) => {
     if (url.pathname === '/api/quit') {
       closing = true;
       oneDriveReview?.abort();
+      const job = recoveryJob;
+      job?.controller.abort();
+      await job?.done.catch(() => {});
       try { await explorer?.close(); }
       catch (error) { closing = false; throw error; }
       setTimeout(stop, 100);
@@ -239,8 +282,10 @@ async function stop() {
   stopping = true;
   closing = true;
   oneDriveReview?.abort();
+  recoveryJob?.controller.abort();
   clearInterval(timer);
   server.close(); await broker.queue;
+  await recoveryJob?.done.catch(() => {});
   try { await explorer?.close(); }
   catch (error) { process.stderr.write(safeMessage(error) + '\n'); }
   await unlink(sessionPath).catch(() => {});

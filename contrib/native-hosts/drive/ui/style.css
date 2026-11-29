@@ -18,6 +18,13 @@
 #onedrive-local dd small { display: block; font-size: 12px; color: var(--ink); }
 #onedrive-check-local { margin-top: 12px; font-size: 12px; }
 #onedrive-check-status { margin-bottom: 0; }
+#onedrive-copy-form { margin-top: 16px; }
+#onedrive-copy-form label { font-weight: 600; margin: 0 0 5px; }
+#onedrive-copy-form p { margin: 6px 0 0; }
+.recovery-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.recovery-controls select { width: auto; margin: 0; }
+#onedrive-copy-form button { font-size: 12px; }
+#onedrive-open-copy { margin-top: 8px; }
 #onedrive-results { margin-top: 18px; }
 #onedrive-folders {
   max-height: 260px;

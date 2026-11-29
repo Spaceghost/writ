@@ -30,6 +30,12 @@ lists, including placeholders whose contents are incomplete, placeholders
 that Windows has not marked in sync, and skipped links. The check does not
 open file contents, descend into subfolders, or verify a backup.
 
+Choose a folder under **Back up a folder from this PC** and select
+**Create recovery copy**. After verification, **Open recovery copy** opens the
+copied files. Writ saves these copies under `%LOCALAPPDATA%\WritDrive\Recovery`
+and leaves the original folder in place. The preview can copy locally
+available files, up to 4,096 entries and 1 GiB in total.
+
 To enable sign-in for a development build, launch Writ Drive with
 `WRIT_ONEDRIVE_CLIENT_ID` in its environment. Restart Writ Drive if it is
 already running so it can read the new setting.

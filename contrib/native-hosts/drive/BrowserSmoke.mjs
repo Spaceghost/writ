@@ -35,9 +35,32 @@ try {
       (await fetch(new URL('/api/windows-folder-locations', session.url))).status === 401);
     const folderScan = page.waitForResponse(response => new URL(response.url()).pathname === '/api/inspect-windows-folders');
     await review.getByRole('button', { name: 'Check top-level files' }).click();
-    await review.getByText('Checked top-level names and attributes. No file contents were read.', { exact: true }).waitFor();
+    await review.getByText('The top-level check used filenames and attributes only.', { exact: true }).waitFor();
     check('the review checks local metadata only after the explicit action',
       (await folderScan).ok() && (await review.locator('[data-folder-check]:visible').count()) === 3);
+    const staleCopy = await page.evaluate(async () => {
+      const request = await fetch('/api/create-recovery-copy', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ folder: 'documents', expectedPath: 'C:\\old-documents-path' })
+      });
+      return { status: request.status, result: await request.json() };
+    });
+    check('recovery refuses a changed Windows folder location',
+      staleCopy.status === 409 && staleCopy.result.error.includes('folder moved'));
+    if (process.env.WRIT_RECOVERY_FIXTURE) {
+      const observed = await page.evaluate(() => fetch('/api/windows-folder-locations').then(response => response.json()));
+      assert.equal(observed.documents, process.env.WRIT_RECOVERY_FIXTURE, 'copy only the disposable test folder');
+      const recovered = page.waitForResponse(response => new URL(response.url()).pathname === '/api/create-recovery-copy');
+      await review.getByLabel('Back up a folder from this PC').selectOption('documents');
+      await review.getByRole('button', { name: 'Create recovery copy', exact: true }).click();
+      await review.getByText('Documents recovery copy verified and saved.', { exact: true }).waitFor();
+      const reply = await recovered;
+      const { name } = await reply.json();
+      const copy = join(data, 'Recovery', name, 'files', 'Recovery draft.txt');
+      check('actual recovery action copies the selected Windows folder and preserves the original',
+        reply.ok() && await review.getByRole('button', { name: /Open recovery copy/ }).isVisible() &&
+        (await readFile(copy, 'utf8')) === (await readFile(join(observed.documents, 'Recovery draft.txt'), 'utf8')));
+    }
     await page.screenshot({ path: join(evidence, 'onedrive-review.png'), fullPage: true });
     await page.keyboard.press('Escape');
     await review.waitFor({ state: 'hidden' });

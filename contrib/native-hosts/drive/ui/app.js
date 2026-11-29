@@ -177,6 +177,9 @@ $('#import-list').onsubmit = async event => {
 };
 const oneDriveDialog = $('#onedrive-dialog');
 let oneDriveRequest, localFoldersRequest;
+const reviewFolders = { desktop: 'Desktop', documents: 'Documents', pictures: 'Pictures' };
+const counted = (number, noun) => `${number.toLocaleString()} ${noun}${number === 1 ? '' : 's'}`;
+let reviewLocations;
 async function showWindowsFolders(signal) {
   const list = $('#onedrive-local'), status = $('#onedrive-local-status');
   list.hidden = true;
@@ -187,7 +190,8 @@ async function showWindowsFolders(signal) {
     if (!response.ok) throw Error();
     const locations = await response.json();
     if (signal.aborted) return;
-    list.replaceChildren(...Object.entries({ desktop: 'Desktop', documents: 'Documents', pictures: 'Pictures' })
+    reviewLocations = locations;
+    list.replaceChildren(...Object.entries(reviewFolders)
       .flatMap(([key, label]) => {
         const name = document.createElement('dt'), path = document.createElement('dd');
         name.textContent = label;
@@ -202,6 +206,14 @@ async function showWindowsFolders(signal) {
     status.hidden = true;
     list.hidden = false;
     $('#onedrive-check-local').hidden = !state.explorerAvailable;
+    const chooser = $('#onedrive-copy-folder');
+    chooser.replaceChildren(new Option('Choose a folder', '', true, true));
+    for (const [key, label] of Object.entries(reviewFolders)) {
+      const option = new Option(label, key);
+      option.disabled = !locations[key];
+      chooser.append(option);
+    }
+    $('#onedrive-copy-form').hidden = !state.explorerAvailable;
   } catch {
     if (!signal.aborted) status.textContent = 'Windows didn’t return the folder locations. Reopen the review to try again.';
   }
@@ -215,6 +227,10 @@ function reviewOneDrive() {
   $('#onedrive-check-local').hidden = true;
   $('#onedrive-check-local').disabled = false;
   $('#onedrive-check-status').hidden = true;
+  $('#onedrive-copy-form').hidden = true;
+  $('#onedrive-copy-status').hidden = true;
+  $('#onedrive-open-copy').hidden = true;
+  $('#onedrive-copy-form button[type="submit"]').disabled = false;
   $('#onedrive-folders').replaceChildren();
   $('#onedrive-error').textContent = '';
   oneDriveDialog.showModal();
@@ -234,8 +250,11 @@ $('#onedrive-check-local').onclick = async event => {
     for (const row of document.querySelectorAll('[data-folder-check]')) {
       const scan = scans[row.dataset.folderCheck];
       const info = scan.summary;
+      reviewLocations[row.dataset.folderCheck] = scan.folder;
+      for (const option of $('#onedrive-copy-folder').options)
+        if (option.value === row.dataset.folderCheck) option.disabled = !scan.folder;
       row.previousElementSibling.textContent = scan.folder || 'Location unavailable';
-      const parts = info ? [`${info.files.toLocaleString()} files`, `${info.directories.toLocaleString()} folders`] : [];
+      const parts = info ? [counted(info.files, 'file'), counted(info.directories, 'folder')] : [];
       if (info?.partial) parts.push(`${info.partial.toLocaleString()} online or incomplete`);
       if (info?.notInSync) parts.push(`${info.notInSync.toLocaleString()} not marked in sync`);
       if (info?.links) parts.push(`${info.links.toLocaleString()} links or unknown entries skipped`);
@@ -243,9 +262,34 @@ $('#onedrive-check-local').onclick = async event => {
       row.textContent = info ? parts.join(' · ') : 'Could not check this folder';
       row.hidden = false;
     }
-    status.textContent = 'Checked top-level names and attributes. No file contents were read.';
+    status.textContent = 'The top-level check used filenames and attributes only.';
   } catch {
     if (!signal.aborted) status.textContent = 'Writ couldn’t check these folders. Try again.';
+  } finally {
+    if (!signal.aborted) button.disabled = false;
+  }
+};
+$('#onedrive-copy-form').onsubmit = async event => {
+  event.preventDefault();
+  const form = event.currentTarget, button = form.querySelector('button[type="submit"]');
+  const signal = localFoldersRequest.signal;
+  const folder = $('#onedrive-copy-folder').value;
+  const status = $('#onedrive-copy-status'), open = $('#onedrive-open-copy');
+  button.disabled = true;
+  open.hidden = true;
+  status.hidden = false;
+  status.textContent = `Creating a recovery copy of ${reviewFolders[folder]}…`;
+  try {
+    const { name } = await api('create-recovery-copy', { folder, expectedPath: reviewLocations[folder] }, { signal });
+    if (signal.aborted) return;
+    status.textContent = `${reviewFolders[folder]} recovery copy verified and saved.`;
+    open.onclick = async () => {
+      try { await api('open-recovery-copy', { name }); }
+      catch (error) { status.textContent = error.message; }
+    };
+    open.hidden = false;
+  } catch (error) {
+    if (!signal.aborted) status.textContent = error.message;
   } finally {
     if (!signal.aborted) button.disabled = false;
   }

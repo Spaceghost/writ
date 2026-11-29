@@ -45,3 +45,6 @@ trees. It covers exact readback, repeat attempts, empty and nested entries,
 unsupported links, incomplete placeholders and a missing completion marker
 after a failed write. Binding the staged folder to an authenticated review,
 issuing a verified recovery receipt and restoring native settings remain open.
+The dashboard recovery action now calls that native staging primitive after
+rechecking the Windows setting. `BrowserSmoke.mjs` verifies stale-location
+refusal and exercises the copy with an explicitly prepared disposable folder.

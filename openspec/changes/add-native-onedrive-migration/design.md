@@ -79,6 +79,12 @@ refused. The preview is limited to 4,096 entries, 32 levels, 64 MiB per file
 and 1 GiB total. The probe does not duplicate Windows security metadata,
 prove an atomic filesystem snapshot, or issue a Bend receipt.
 
+The local dashboard starts staging only after the owner selects a known
+folder and requests a copy. It rereads the Windows location and refuses a
+stale selection. Each attempt uses a new private recovery directory. Closing
+the review cancels an active copy. A completed copy can be opened immediately
+from the review, and the private recovery directory remains across uninstall.
+
 ## Evidence
 
 Exercise the read and write adapters with dedicated, non-production personal

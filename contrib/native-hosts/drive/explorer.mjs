@@ -97,6 +97,24 @@ export async function inspectWindowsFolder(executable, folder, signal) {
   } catch { return null; }
 }
 
+export async function stageWindowsRecovery(executable, source, destination, signal) {
+  let stdout;
+  try {
+    ({ stdout } = await run(executable, ['stage-recovery-tree', source, destination], {
+      windowsHide: true, timeout: 300000, maxBuffer: 2048, signal
+    }));
+  } catch (error) {
+    const hint = {
+      'recovery source is not fully available locally': 'Some items are online only or incomplete. In OneDrive, use Always keep on this device and try again once the download finishes.',
+      'recovery path includes an unsupported link': 'The folder contains a link that Writ can’t include in this recovery copy.',
+      'recovery source has an alternate data stream': 'A file has additional Windows data that this preview can’t back up.'
+    }[error.stderr?.trim()];
+    throw Error(hint || 'Writ couldn’t finish the recovery copy. Your original files are still in place.');
+  }
+  if (!/^WRRT1 [a-f0-9]{64}\r?\n$/.test(stdout))
+    throw Error('Writ couldn’t verify the recovery copy.');
+}
+
 const leaseName = /^\d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2} [a-f0-9]{8}$/;
 
 // A lease is written before the native child can register a root. The token

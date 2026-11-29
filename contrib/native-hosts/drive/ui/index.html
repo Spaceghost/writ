@@ -26,6 +26,13 @@
 <dl id="onedrive-local" hidden></dl>
 <button id="onedrive-check-local" type="button" hidden>Check top-level files</button>
 <p id="onedrive-check-status" class="muted" role="status" hidden></p>
+<form id="onedrive-copy-form" hidden>
+<label for="onedrive-copy-folder">Back up a folder from this PC</label>
+<div class="recovery-controls"><select id="onedrive-copy-folder" required></select><button type="submit">Create recovery copy</button></div>
+<p class="muted">Your original files stay in place. Keep this review open until the copy finishes.</p>
+<p id="onedrive-copy-status" role="status" hidden></p>
+<button id="onedrive-open-copy" type="button" hidden>Open recovery copy ↗</button>
+</form>
 </section>
 <section class="review-section" aria-labelledby="onedrive-cloud-title">
 <h3 id="onedrive-cloud-title">In OneDrive</h3>

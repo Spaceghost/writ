@@ -99,3 +99,12 @@ marker. Junctions and incomplete placeholders were refused before creating
 a bundle. The Windows helper was cross-compiled and run natively with
 bundled Node and real S3 fixture storage. This is a local byte-tree staging
 probe with no Windows cutover or restore step.
+
+Writ Drive's **Create recovery copy** action was exercised on OPTIPLEX3000
+under a disposable account. The browser called the real native helper for
+a temporary Documents location and verified the resulting file against the
+original. An earlier location was refused. The test restored the disposable
+account's Documents setting, and the runner removed the temporary scheduled
+task and disabled the account. The active OneDrive process stayed running.
+Opening the copied files in an interactive Explorer window, a verified
+cutover receipt, and live Microsoft sign-in remain separate acceptance work.
