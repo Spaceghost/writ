@@ -161,6 +161,11 @@ figure {
 .download-footnote p { flex: 1; font-size: 12px; color: var(--muted); line-height: 1.7; }
 .download-footnote > div { display: grid; gap: 12px; flex-shrink: 0; font-size: 12px; }
 .download-footnote a:hover { text-decoration: underline; }
+.download-development { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 14px 24px; margin-top: 28px; padding: 20px 24px; background: #eef1e8; border-radius: 10px; }
+.download-development > div { flex: 1 1 420px; }
+.download-development h3 { margin: 0 0 6px; font-size: 15px; font-weight: 600; }
+.download-development p { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.65; }
+.download-development a { font-size: 13px; }
 @media (max-width: 800px) {
   .download-heading, .download-grid { grid-template-columns: 1fr; gap: 24px; }
   .download-main { padding: 28px 0; }
