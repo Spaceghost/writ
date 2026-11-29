@@ -28,3 +28,9 @@ and reopening the review, and the normal launch. The browser probe also checks
 reading local Windows settings with the private session and refusing requests
 without it. `OneDriveTests.mjs` covers the metadata summary and cancellation.
 Folder selection, live sign-in and the final confirmation flow remain open.
+
+ODW-003 has a synthetic one-folder Bend model exercised by
+`OneDriveMigrationTests.bend`: exact confirmation, stale snapshots, pending
+work, receipt scope and conservative interrupted recovery. Native evidence
+for manifest construction, staging, journaling and applying or rolling back
+Windows settings is still required.

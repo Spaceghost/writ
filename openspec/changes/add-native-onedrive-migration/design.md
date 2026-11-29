@@ -57,6 +57,14 @@ rolling back. If a setting changed independently, present the discrepancy and
 leave it in place. Preserve hydrated files, unsynced edits and recovery during
 uninstall, and stop Writ before unregistering its roots.
 
+The [Bend cutover model](../../../writfs/drive/OneDriveMigration.bend) compares
+one folder at a time. The confirmed observation must retain the same proposed
+settings, scope, host generation and local and remote inventories. Admission
+requires a verified backup receipt covering that exact local inventory.
+Recovery reports original, target or diverged state. It cannot make an OS
+change. Authentication and construction of the scoped observations, the
+durable journal, and a final native compare at the effect remain host work.
+
 ## Evidence
 
 Exercise the read and write adapters with dedicated, non-production personal

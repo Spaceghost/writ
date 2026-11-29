@@ -66,3 +66,10 @@ checks for expandable folder previews. The fixtures cover the display limits
 and refuse to include entries from another drive or a removed item. The
 browser opened a folder with the keyboard and made no follow-up inventory
 request. The cloud folder names in this run were synthetic.
+
+The one-folder cutover model passed 17 synthetic checks on Bend 2.0.39. The
+desktop suite matched across Bend, generated native CPU code and generated
+JavaScript. The isolated migration suite also matched on the OptiPlex's
+bundled Node runtime. The core suite passed 3,136 checks and
+`bend PROOF.bend` checked the existing proof driver. These results do not
+exercise Windows cutover, a real backup receipt, or a durable journal.
