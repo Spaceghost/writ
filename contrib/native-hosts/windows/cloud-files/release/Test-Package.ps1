@@ -42,9 +42,15 @@ try {
     } while (-not $oldReady -and -not $oldProvider.HasExited -and [DateTime]::UtcNow -lt $deadline)
     Assert $oldReady 'preview.2 provider is running during upgrade'
     $oldBytes = [IO.File]::ReadAllBytes((Join-Path $defaultRoot 'hello.txt'))
+    $programs = [Environment]::GetFolderPath('Programs')
+    $writGroup = Join-Path $programs 'Writ Public Preview'
+    Assert (Test-Path -LiteralPath (Join-Path $writGroup 'Start Writ.lnk')) 'published preview.2 Start menu group exists before upgrade'
+    New-Item -ItemType File -Path (Join-Path $writGroup 'Stop Writ files and rules.lnk') -Force | Out-Null
     $installer = (Get-Item (Join-Path $dist '*-setup.exe')).FullName
     $install = Start-Process -FilePath $installer -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR=`"$installed`" /LOG=`"$logs\install.txt`"" -Wait -PassThru
     Assert ($install.ExitCode -eq 0) 'installer succeeds'
+    $writShortcuts = @(Get-ChildItem -LiteralPath $writGroup -Filter '*.lnk' | ForEach-Object Name)
+    Assert ($writShortcuts.Count -eq 2 -and $writShortcuts -ccontains 'Writ.lnk' -and $writShortcuts -ccontains 'Writ Drive.lnk') 'Start menu replaces old helper shortcuts with the two Writ apps'
     Assert ($oldProvider.WaitForExit(10000)) 'upgrade stops actual preview.2 provider'
     Assert ([Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $defaultRoot 'hello.txt'))) -ceq [Convert]::ToBase64String($oldBytes)) 'upgrade retains hydrated data'
     Check-Payload $installed
@@ -80,6 +86,8 @@ try {
     Assert ($uninstall.ExitCode -eq 0) 'uninstaller succeeds while provider is running'
     & (Join-Path $extract 'node.exe') (Join-Path $extract 'drive\Lifecycle.mjs') $extract 'stopped'
     Assert ($LASTEXITCODE -eq 0) 'shared app stops and retains working files through uninstall'
+    $stopAgain = Start-Process -FilePath (Join-Path $extract 'WritDrive.exe') -ArgumentList '"--stop"' -Wait -PassThru
+    Assert ($stopAgain.ExitCode -eq 0) 'quoted Writ Drive stop is safe after shutdown'
     Assert ($provider.WaitForExit(10000)) 'uninstaller stops provider'
     Assert ($desktop.WaitForExit(10000)) 'uninstaller stops desktop application'
     Assert (-not (Test-Path -LiteralPath $exe)) 'application removed'

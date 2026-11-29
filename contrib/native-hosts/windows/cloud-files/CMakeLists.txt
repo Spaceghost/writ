@@ -46,6 +46,6 @@ add_executable(WritDrive WIN32 ../../drive/launcher.cpp)
 target_compile_definitions(WritDrive PRIVATE UNICODE _UNICODE _WIN32_WINNT=0x0A00)
 target_compile_options(WritDrive PRIVATE /W4 /WX /sdl /guard:cf /Brepro /EHsc)
 target_link_options(WritDrive PRIVATE /guard:cf /DYNAMICBASE /NXCOMPAT /Brepro /INCREMENTAL:NO)
-target_link_libraries(WritDrive PRIVATE user32)
+target_link_libraries(WritDrive PRIVATE user32 shell32)
 file(WRITE "${CMAKE_BINARY_DIR}/writ-toolchain.txt"
   "MSVC=${CMAKE_CXX_COMPILER_VERSION}\nCompiler=${CMAKE_CXX_COMPILER}\nToolset=${CMAKE_VS_PLATFORM_TOOLSET_VERSION}\nSDK=${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}\nCMake=${CMAKE_VERSION}\n")

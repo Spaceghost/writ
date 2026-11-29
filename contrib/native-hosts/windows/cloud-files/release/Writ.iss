@@ -41,14 +41,19 @@ Source: "{#Payload}\writ-cloud.exe"; DestName: "writ-provider-upgrade.exe"; Flag
 
 [Icons]
 Name: "{group}\Writ"; Filename: "{app}\Writ.exe"; WorkingDir: "{app}"
-Name: "{group}\Quit Writ"; Filename: "{app}\Writ.exe"; Parameters: "--quit"
-Name: "{group}\Open Writ folder"; Filename: "{app}\Writ.exe"; Parameters: "--open-folder"
-Name: "{group}\Writ files and rules"; Filename: "{app}\WritDrive.exe"; WorkingDir: "{app}"
-Name: "{group}\Stop Writ files and rules"; Filename: "{app}\WritDrive.exe"; Parameters: "--stop"
-Name: "{group}\Read me"; Filename: "{app}\README.txt"
+Name: "{group}\Writ Drive"; Filename: "{app}\WritDrive.exe"; WorkingDir: "{app}"
+
+[InstallDelete]
+Type: files; Name: "{group}\Start Writ.lnk"
+Type: files; Name: "{group}\Stop Writ.lnk"
+Type: files; Name: "{group}\Quit Writ.lnk"
+Type: files; Name: "{group}\Open Writ folder.lnk"
+Type: files; Name: "{group}\Writ files and rules.lnk"
+Type: files; Name: "{group}\Stop Writ files and rules.lnk"
+Type: files; Name: "{group}\Read me.lnk"
 
 [Run]
-Filename: "{app}\Writ.exe"; Description: "Start Writ public preview"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\Writ.exe"; Description: "Open Writ"; Flags: postinstall nowait skipifsilent
 
 [Code]
 function StopDrive(): Boolean;

@@ -5,7 +5,7 @@ Writ from the Start menu. Or extract the ENTIRE portable ZIP and double-click
 Writ.exe. The provider, Node and Bend policy runtime are included.
 
 FILES AND RULES — SHARED WITH LINUX
-Open "Writ files and rules" from the Start menu, or run WritDrive.exe. Its local
+Open "Writ Drive" from the Start menu, or run WritDrive.exe. Its local
 browser interface connects multiple S3-compatible destinations and keeps rules
 and provenance attached to managed copies. Connect your storage, then select
 "Try with sample files" to exercise allowed/refused copies with public sample

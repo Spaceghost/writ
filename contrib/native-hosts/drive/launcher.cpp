@@ -2,11 +2,16 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <shellapi.h>
 #include <string>
 
-int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR arguments, int) {
-    std::wstring option = arguments ? arguments : L"";
-    if (!option.empty() && option != L"--stop" && option != L"--no-open") return 2;
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+    int count = 0;
+    auto arguments = CommandLineToArgvW(GetCommandLineW(), &count);
+    if (!arguments) return 2;
+    std::wstring option = count == 2 ? arguments[1] : L"";
+    LocalFree(arguments);
+    if (count != 1 && (count != 2 || (option != L"--stop" && option != L"--no-open"))) return 2;
     wchar_t path[32768]; DWORD length = GetModuleFileNameW(nullptr, path, 32768);
     if (!length || length >= 32768) return 2;
     std::wstring directory(path, length); directory.resize(directory.find_last_of(L"\\/"));

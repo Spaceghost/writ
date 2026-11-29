@@ -15,7 +15,7 @@ remain included. Their storage formats and qualification are separate.
 
 ## Try the actual workflow
 
-Launch `WritDrive.exe` on Windows (Start menu: **Writ files and rules**) or
+Launch `WritDrive.exe` on Windows (Start menu: **Writ Drive**) or
 `./writ-linux` on Linux. The installer adds a Linux application launcher. The
 complete portable package includes Node and the generated Bend modules.
 
