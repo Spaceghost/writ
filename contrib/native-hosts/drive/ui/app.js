@@ -222,6 +222,29 @@ oneDriveDialog.addEventListener('close', () => {
   $('#onedrive-folders').replaceChildren();
   $('#onedrive-status').textContent = '';
 });
+function renderOneDriveFolder(folder) {
+  const item = document.createElement('li'), details = document.createElement('details');
+  const summary = document.createElement('summary'), count = document.createElement('span');
+  count.textContent = `${folder.count.toLocaleString()} ${folder.count === 1 ? 'item' : 'items'}`;
+  summary.append(folder.name, count);
+  details.append(summary);
+  if (folder.entries.length) {
+    const entries = document.createElement('ul');
+    for (const entry of folder.entries) {
+      const row = document.createElement('li');
+      row.textContent = entry.folder ? entry.name + '/' : entry.name;
+      entries.append(row);
+    }
+    details.append(entries);
+  }
+  if (folder.entries.length < folder.count || !folder.count) {
+    const hint = document.createElement('p');
+    hint.textContent = folder.count ? `Showing the first ${folder.entries.length} items.` : 'This folder is empty.';
+    details.append(hint);
+  }
+  item.append(details);
+  return item;
+}
 $('#onedrive-sign-in').onclick = async event => {
   const button = event.currentTarget, status = $('#onedrive-status');
   const controller = new AbortController();
@@ -235,12 +258,9 @@ $('#onedrive-sign-in').onclick = async event => {
     const inventory = await api('onedrive-review', {}, { signal: controller.signal });
     if (controller.signal.aborted) return;
     status.textContent = `${inventory.files.toLocaleString()} ${inventory.files === 1 ? 'file' : 'files'} and ${inventory.folders.toLocaleString()} ${inventory.folders === 1 ? 'folder' : 'folders'} found. No files were downloaded.`;
-    $('#onedrive-folders').replaceChildren(...inventory.topFolders.map(name => {
-      const item = document.createElement('li');
-      item.textContent = name;
-      return item;
-    }));
-    $('#onedrive-results').hidden = inventory.topFolders.length === 0;
+    $('#onedrive-folders').replaceChildren(...inventory.topFolders.map(renderOneDriveFolder));
+    $('#onedrive-results').hidden = false;
+    $('#onedrive-no-folders').hidden = inventory.topFolders.length > 0;
     $('#onedrive-more').hidden = !inventory.moreFolders;
   } catch (error) {
     if (!controller.signal.aborted) {

@@ -116,23 +116,56 @@ test('foreign, cross-drive, repeated and expired continuations cannot commit a b
 test('review only shows surviving folders, uses the final name and makes no content requests', async () => {
   const folder = (id, name, parent = 'root', driveId = 'b!Fixture') =>
     ({ id, name, folder: {}, parentReference: { id: parent, driveId } });
+  const file = (id, name, parent = 'docs', driveId = 'b!Fixture') =>
+    ({ id, name, file: {}, parentReference: { id: parent, driveId } });
   const requests = [];
   const client = new OneDriveGraph(tokenProvider, async url => {
     requests.push(url.pathname);
     if (url.pathname === '/v1.0/me/drive') return Response.json({ id: 'b!Fixture' });
     if (url.pathname === '/v1.0/drives/b!Fixture/root') return Response.json({ id: 'root', folder: {} });
     if (url.href === secondPage) return Response.json({
-      value: [folder('docs', 'Documents'), { id: 'gone', deleted: {} }], '@odata.deltaLink': later
+      value: [folder('docs', 'Documents'), { id: 'gone', deleted: {} }, { id: 'removed-file', deleted: {} }],
+      '@odata.deltaLink': later
     });
     assert.equal(url.href.split('?')[0], firstPage);
     return Response.json({
       value: [folder('docs', 'Old name'), folder('gone', 'Removed'), folder('nested', 'Nested', 'docs'),
-        folder('foreign', 'Other drive', 'root', 'b!Another'), { id: 'file1', file: {} }],
+        folder('foreign', 'Other drive', 'root', 'b!Another'), file('file1', 'Notes.txt'),
+        file('removed-file', 'Removed.txt'), file('inside-nested', 'Deeper.txt', 'nested'),
+        file('foreign-file', 'Other.txt', 'docs', 'b!Another')],
       '@odata.nextLink': secondPage
     });
   });
-  assert.deepEqual(await client.review(), { files: 1, folders: 2, topFolders: ['Documents'], moreFolders: false });
+  assert.deepEqual(await client.review(), {
+    files: 2, folders: 2, moreFolders: false, topFolders: [{
+      name: 'Documents', count: 2, entries: [{ name: 'Nested', folder: true }, { name: 'Notes.txt', folder: false }]
+    }]
+  });
   assert.equal(requests.length, 4);
+});
+
+test('folder previews keep their full counts and send a bounded list of names', async () => {
+  const folders = Array.from({ length: 101 }, (_, index) => ({
+    id: 'folder' + index, name: 'Folder ' + String(index).padStart(3, '0'),
+    folder: {}, parentReference: { id: 'root' }
+  }));
+  const files = Array.from({ length: 21 }, (_, index) => ({
+    id: 'file' + index, name: 'File ' + String(index).padStart(3, '0'),
+    file: {}, parentReference: { id: 'folder0' }
+  }));
+  const client = new OneDriveGraph(tokenProvider, async url => {
+    if (url.pathname === '/v1.0/me/drive') return Response.json({ id: 'b!Fixture' });
+    if (url.pathname === '/v1.0/drives/b!Fixture/root') return Response.json({ id: 'root', folder: {} });
+    assert.equal(url.href.split('?')[0], firstPage);
+    return Response.json({ value: [...folders, ...files], '@odata.deltaLink': later });
+  });
+  const summary = await client.review();
+  assert.equal(summary.topFolders.length, 100);
+  assert.equal(summary.moreFolders, true);
+  assert.equal(summary.folders, 101);
+  assert.equal(summary.files, 21);
+  assert.equal(summary.topFolders[0].count, 21);
+  assert.equal(summary.topFolders[0].entries.length, 20);
 });
 
 test('an immutable historical candidate uses a credential-free signed download', async () => {

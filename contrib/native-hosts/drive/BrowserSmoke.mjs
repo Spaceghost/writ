@@ -48,7 +48,10 @@ try {
     let requests = 0;
     await page.route('**/api/onedrive-review', route => {
       requests++;
-      return route.fulfill({ json: { files: 3, folders: 2, topFolders: ['Documents', 'Ideas <draft>'], moreFolders: false } });
+      return route.fulfill({ json: { files: 3, folders: 2, moreFolders: false, topFolders: [
+        { name: 'Documents', count: 1, entries: [{ name: 'Meeting notes.txt', folder: false }] },
+        { name: 'Ideas <draft>', count: 0, entries: [] }
+      ] } });
     });
     await page.goto(reviewUrl.href);
     const signIn = review.getByRole('button', { name: 'Sign in with Microsoft' });
@@ -58,7 +61,12 @@ try {
     await review.getByText('3 files and 2 folders found. No files were downloaded.', { exact: true }).waitFor();
     await local.waitFor();
     check('review shows successful counts and treats folder names as text', requests === 1 &&
-      await review.getByText('Ideas <draft>', { exact: true }).isVisible());
+      await review.locator('summary').filter({ hasText: 'Ideas <draft>' }).isVisible());
+    const documents = review.locator('summary').filter({ hasText: 'Documents' });
+    await documents.focus();
+    await documents.press('Enter');
+    check('keyboard opens a folder metadata preview without another request',
+      await review.getByText('Meeting notes.txt', { exact: true }).isVisible() && requests === 1);
     await page.screenshot({ path: join(evidence, 'onedrive-inventory-fixture.png'), fullPage: true });
     await page.goto('about:blank');
     await page.unroute('**/api/status');

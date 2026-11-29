@@ -9,8 +9,10 @@ settings still match the review.
 
 The setup preview now opens a separate metadata review. Writ Drive also opens
 it on demand. Sign-in is a distinct action and requires a configured public
-client. The review holds only the current session's display summary and makes
-no cutover decision. It shows the current Windows locations of Desktop,
+client. The review holds only the current session's display summary.
+It previews up to 20 immediate children per top-level folder from the same
+completed metadata scan. Expanding a folder requests no additional data.
+The review makes no cutover decision. It shows the current Windows locations of Desktop,
 Documents and Pictures using the Windows known-folder API without accessing
 the directories. These are display-only settings. Existence, sync status,
 identity, selection, inventory comparison and cutover remain pending.

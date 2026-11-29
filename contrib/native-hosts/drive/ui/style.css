@@ -17,12 +17,19 @@
 #onedrive-local dd { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
 #onedrive-results { margin-top: 18px; }
 #onedrive-folders {
-  max-height: 210px;
+  max-height: 260px;
   overflow: auto;
   overflow-wrap: anywhere;
-  padding-inline-start: 22px;
+  padding: 0;
   margin: 0;
+  list-style: none;
 }
+#onedrive-folders > li { border-top: 1px solid var(--line); }
+#onedrive-folders summary { cursor: pointer; padding: 8px 4px; overflow-wrap: anywhere; }
+#onedrive-folders summary:focus-visible { outline: 2px solid var(--green); outline-offset: -2px; }
+#onedrive-folders summary span { margin-inline-start: 10px; color: var(--muted); font-size: 12px; }
+#onedrive-folders ul { margin: 0 0 8px; padding-inline-start: 28px; font-size: 13px; }
+#onedrive-folders p { margin: 0 0 8px 14px; }
 @media (max-width: 760px) {
   .toolbar { flex-wrap: wrap; justify-content: flex-start; }
   .file-list { width: 100%; overflow-x: auto; }

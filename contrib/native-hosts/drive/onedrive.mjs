@@ -5,6 +5,8 @@ const maximumPages = 64;
 const maximumItems = 16384;
 const maximumMetadataBytes = 2 * 1024 * 1024;
 const maximumContentBytes = 64 * 1024 * 1024;
+const previewFolderLimit = 100;
+const previewEntryLimit = 20;
 const downloadDomains = ['sharepoint.com', '1drv.com', 'onedrive.com', 'livefilestore.com', 'storage.live.com'];
 
 export class GraphError extends Error {
@@ -175,10 +177,20 @@ export class OneDriveGraph {
     const current = [...new Map(observations.map(item => [item.id, item])).values()].filter(item =>
       !item.deleted && !item.root && item.id !== root.id && (item.parentDrive === null || item.parentDrive === drive.id));
     const folders = current.filter(item => item.folder);
-    const top = folders.filter(item => item.name && item.parent === root.id);
-    top.sort((a, b) => a.name.localeCompare(b.name));
+    const byName = (a, b) => a.name.localeCompare(b.name);
+    const top = folders.filter(item => item.name && item.parent === root.id).sort(byName);
+    const shown = top.slice(0, previewFolderLimit);
+    const previews = new Map(shown.map(item => [item.id, []]));
+    for (const item of current) {
+      if (item.name && (item.folder || item.file)) previews.get(item.parent)?.push(item);
+    }
+    const topFolders = shown.map(item => {
+      const children = previews.get(item.id).sort(byName);
+      return { name: item.name, count: children.length, entries: children.slice(0, previewEntryLimit)
+        .map(child => ({ name: child.name, folder: child.folder })) };
+    });
     return { files: current.filter(item => item.file).length, folders: folders.length,
-      topFolders: top.slice(0, 100).map(item => item.name), moreFolders: top.length > 100 };
+      topFolders, moreFolders: top.length > previewFolderLimit };
   }
   // A historical version download is a private candidate. The caller must
   // still bind verified bytes to an admitted Writ revision before release.

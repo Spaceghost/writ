@@ -60,3 +60,9 @@ Automation or top-level window enumeration. The wizard was stopped before
 installation. The release test now checks actual task selection in the
 installer log and checks that a reinstall defaults to unselected after
 an explicit earlier selection. Physical wizard interaction remains open.
+
+The OptiPlex then passed seven OneDrive protocol fixtures and 27 browser
+checks for expandable folder previews. The fixtures cover the display limits
+and refuse to include entries from another drive or a removed item. The
+browser opened a folder with the keyboard and made no follow-up inventory
+request. The cloud folder names in this run were synthetic.
