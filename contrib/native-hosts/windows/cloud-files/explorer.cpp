@@ -10,6 +10,58 @@ constexpr DWORD refused = std::numeric_limits<DWORD>::max();
 constexpr NTSTATUS cloud_unavailable = static_cast<NTSTATUS>(0xC000CF12L);
 constexpr auto not_registered = HRESULT_FROM_WIN32(ERROR_CLOUD_FILE_NOT_UNDER_SYNC_ROOT);
 
+struct FindHandle {
+    HANDLE value;
+    ~FindHandle() { if (value != INVALID_HANDLE_VALUE) FindClose(value); }
+};
+
+// Read only a directory's immediate names and attributes. Never traverse a
+// listed child, open a file body, or treat the result as a backup inventory.
+void inspect_folder(const fs::path& root) {
+    constexpr unsigned limit = 4096;
+    PlaceholderVisibility visible;
+    if (root.native().find_first_of(L"*?") != std::wstring::npos)
+        throw Error("folder preview requires an exact path", ERROR_BAD_PATHNAME);
+    if (GetDriveTypeW(root.root_path().c_str()) != DRIVE_FIXED)
+        throw Error("folder preview requires a local drive", ERROR_NOT_SUPPORTED);
+    std::vector<fs::path> ancestors;
+    for (auto part = root; part.has_relative_path(); part = part.parent_path()) ancestors.push_back(part);
+    for (auto part = ancestors.rbegin(); part != ancestors.rend(); ++part) {
+        WIN32_FIND_DATAW info{};
+        FindHandle found{FindFirstFileW(part->c_str(), &info)};
+        check(found.value != INVALID_HANDLE_VALUE, "read folder attributes");
+        auto state = CfGetPlaceholderStateFromFindData(&info);
+        if (!(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || state == CF_PLACEHOLDER_STATE_INVALID ||
+            ((info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && !(state & CF_PLACEHOLDER_STATE_PLACEHOLDER)))
+            throw Error("linked folder cannot be checked", ERROR_REPARSE_TAG_MISMATCH);
+        if (state & CF_PLACEHOLDER_STATE_PARTIAL)
+            throw Error("folder metadata is incomplete", ERROR_CLOUD_FILE_NOT_IN_SYNC);
+    }
+    unsigned files = 0, directories = 0, partial = 0, not_in_sync = 0, links = 0;
+    bool complete = true;
+    WIN32_FIND_DATAW entry{};
+    FindHandle list{FindFirstFileW((root / L"*").c_str(), &entry)};
+    if (list.value == INVALID_HANDLE_VALUE) {
+        if (GetLastError() != ERROR_FILE_NOT_FOUND) check(false, "list folder attributes");
+    } else {
+        do {
+            if (!wcscmp(entry.cFileName, L".") || !wcscmp(entry.cFileName, L"..")) continue;
+            if (files + directories + links == limit) { complete = false; break; }
+            auto state = CfGetPlaceholderStateFromFindData(&entry);
+            bool placeholder = state != CF_PLACEHOLDER_STATE_INVALID && (state & CF_PLACEHOLDER_STATE_PLACEHOLDER);
+            if (state == CF_PLACEHOLDER_STATE_INVALID ||
+                (!placeholder && (entry.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))) { ++links; continue; }
+            if (entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ++directories;
+            else ++files;
+            if (placeholder && (state & CF_PLACEHOLDER_STATE_PARTIAL)) ++partial;
+            if (placeholder && !(state & CF_PLACEHOLDER_STATE_IN_SYNC)) ++not_in_sync;
+        } while (FindNextFileW(list.value, &entry));
+        if (complete && GetLastError() != ERROR_NO_MORE_FILES) check(false, "enumerate folder attributes");
+    }
+    std::cout << files << ' ' << directories << ' ' << partial << ' ' << not_in_sync << ' '
+              << links << ' ' << (complete ? 1 : 0) << '\n';
+}
+
 std::string registration_identity(const std::wstring& nonce) {
     if (nonce.size() != 32 ||
         !std::all_of(nonce.begin(), nonce.end(), [](wchar_t c) { return (c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'f'); }))
@@ -277,7 +329,8 @@ public:
 int wmain(int argc, wchar_t** argv) {
     using namespace writ;
     try {
-        if (argc == 3) Explorer(canonical(argv[1]), registration_identity(argv[2])).run();
+        if (argc == 3 && !wcscmp(argv[1], L"inspect-folder")) inspect_folder(canonical(argv[2]));
+        else if (argc == 3) Explorer(canonical(argv[1]), registration_identity(argv[2])).run();
         else if (argc == 4 && !wcscmp(argv[1], L"cleanup")) cleanup(canonical(argv[2]), registration_identity(argv[3]));
         else throw Error("expected an Explorer root and registration identity", ERROR_INVALID_PARAMETER);
         return 0;

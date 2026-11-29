@@ -83,6 +83,20 @@ export async function serveExplorer(broker, executable, root, onReady = () => {}
 }
 
 const run = promisify(execFile);
+export async function inspectWindowsFolder(executable, folder, signal) {
+  if (!folder) return null;
+  try {
+    const { stdout } = await run(executable, ['inspect-folder', folder], {
+      windowsHide: true, timeout: 12000, maxBuffer: 1024, signal
+    });
+    const match = /^([0-9]{1,4}) ([0-9]{1,4}) ([0-9]{1,4}) ([0-9]{1,4}) ([0-9]{1,4}) ([01])\r?\n$/.exec(stdout);
+    if (!match) return null;
+    const [files, directories, partial, notInSync, links, complete] = match.slice(1).map(Number);
+    if (files + directories + links > 4096 || partial > files + directories || notInSync > files + directories) return null;
+    return { files, directories, partial, notInSync, links, complete: complete === 1 };
+  } catch { return null; }
+}
+
 const leaseName = /^\d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2} [a-f0-9]{8}$/;
 
 // A lease is written before the native child can register a root. The token

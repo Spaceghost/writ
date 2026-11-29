@@ -1,9 +1,9 @@
 // Native acceptance: actual signed S3 requests, disk files, process termination
 // and recovery. Pure policy scenarios live in writfs/drive/*Tests.bend.
 import assert from 'node:assert/strict';
-import { readFile, writeFile, mkdir, copyFile, lstat, unlink, mkdtemp, rm } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, copyFile, lstat, unlink, mkdtemp, rm, symlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -113,7 +113,7 @@ const status = JSON.stringify(recovered.status());
 check('UI status and activity contain no storage credentials', !status.includes(config.accessKey) && !status.includes(config.secretKey));
 if (process.platform === 'win32') {
   check('Windows config uses account-bound DPAPI protection', !(await readFile(join(directory, 'connections'))).includes(Buffer.from(config.secretKey)));
-  const { ExplorerProjection, serveExplorer } = await import('./explorer.mjs');
+  const { ExplorerProjection, serveExplorer, inspectWindowsFolder } = await import('./explorer.mjs');
   const parent = await mkdtemp(join(homedir(), 'WritExplorerTest-'));
   const root = join(parent, 'Online');
   const first = join(root, String(imported.connection), imported.path);
@@ -137,11 +137,22 @@ if (process.platform === 'win32') {
   let ready;
   const online = new Promise(resolve => { ready = resolve; });
   const executable = join(resolve(policyDir), '..', 'writ-explorer.exe');
+  const scanFolder = join(parent, 'Check');
+  const linkedFolder = join(scanFolder, 'Linked');
+  await mkdir(scanFolder);
+  await symlink(folder, linkedFolder, 'junction');
+  const linked = await inspectWindowsFolder(executable, scanFolder);
+  check('native folder check counts a junction without following it',
+    linked?.complete && linked.links === 1 && linked.files === 0 && linked.directories === 0 &&
+    await inspectWindowsFolder(executable, linkedFolder) === null);
   const explorer = await serveExplorer(recovered, executable, root, ready);
   try {
     await Promise.race([online, explorer.done.then(() => { throw Error('Explorer closed before ready.'); })]);
     check('Windows projects S3 metadata as a placeholder without a payload fetch',
       (await lstat(first)).size === stored.length && recovered.fetched === beforeList);
+    const scan = await inspectWindowsFolder(executable, dirname(first));
+    check('native folder check sees a partial placeholder without opening its payload',
+      scan?.complete && scan.partial > 0 && recovered.fetched === beforeList && requestedVersions.length === 0);
     check('an ordinary Windows file open hydrates the exact S3 payload',
       (await readPlaceholder(first)).equals(stored) && recovered.fetched === beforeList + stored.length);
     await second.transfer({ connection: stale.connection, path: stale.path, source: 0, expected: stale.version, extra: 1, kind: 'save' },

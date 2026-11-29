@@ -26,8 +26,9 @@ if (args.includes('--stop')) {
 }
 await privateDirectory(data);
 const explorerExecutable = join(here, '..', 'writ-explorer.exe');
-const explorer = process.platform === 'win32'
-  ? new (await import('./explorer.mjs')).ExplorerProjection(explorerExecutable, data,
+const explorerModule = process.platform === 'win32' ? await import('./explorer.mjs') : null;
+const explorer = explorerModule
+  ? new explorerModule.ExplorerProjection(explorerExecutable, data,
     resolve(option('--explorer-parent', join(homedir(), 'Writ Online'))))
   : null;
 const explorerAvailable = explorer !== null && await access(explorerExecutable).then(() => true, () => false);
@@ -137,6 +138,19 @@ const server = createServer(async (request, response) => {
     }
     const input = typed(JSON.parse((await body(request, 32768)).toString()));
     if (closing) return json(409, { error: 'Writ is closing.' });
+    if (url.pathname === '/api/inspect-windows-folders') {
+      if (!explorerAvailable) return json(404, { error: 'The Windows folder check is unavailable.' });
+      const controller = new AbortController();
+      const cancel = () => controller.abort();
+      response.once('close', cancel);
+      try {
+        const locations = await windowsFolderLocations();
+        const rows = await Promise.all(Object.entries(locations).map(async ([key, folder]) =>
+          [key, { folder, summary: await explorerModule.inspectWindowsFolder(explorerExecutable, folder, controller.signal) }]));
+        if (!controller.signal.aborted) return json(200, Object.fromEntries(rows));
+      } finally { response.removeListener('close', cancel); }
+      return;
+    }
     if (url.pathname === '/api/onedrive-review') {
       if (!oneDriveReady) return json(409, { error: 'Microsoft sign-in is unavailable in this build.' });
       if (oneDriveReview) return json(409, { error: 'A OneDrive review is already open. Return to that window to finish.' });

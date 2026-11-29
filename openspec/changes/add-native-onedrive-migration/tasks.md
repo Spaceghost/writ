@@ -34,3 +34,8 @@ ODW-003 has a synthetic one-folder Bend model exercised by
 work, receipt scope and conservative interrupted recovery. Native evidence
 for manifest construction, staging, journaling and applying or rolling back
 Windows settings is still required.
+
+`Smoke.mjs` exercises the local review probe against a real Windows
+placeholder and a junction. The dashboard displays the bounded observations
+on request. This is a top-level check, with complete comparison and backup
+coverage still open.

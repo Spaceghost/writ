@@ -33,6 +33,11 @@ try {
       (await local.locator('dd').allTextContents()).every(location => location.length > 0));
     check('Windows folder locations require the private app session',
       (await fetch(new URL('/api/windows-folder-locations', session.url))).status === 401);
+    const folderScan = page.waitForResponse(response => new URL(response.url()).pathname === '/api/inspect-windows-folders');
+    await review.getByRole('button', { name: 'Check top-level files' }).click();
+    await review.getByText('Checked top-level names and attributes. No file contents were read.', { exact: true }).waitFor();
+    check('the review checks local metadata only after the explicit action',
+      (await folderScan).ok() && (await review.locator('[data-folder-check]:visible').count()) === 3);
     await page.screenshot({ path: join(evidence, 'onedrive-review.png'), fullPage: true });
     await page.keyboard.press('Escape');
     await review.waitFor({ state: 'hidden' });

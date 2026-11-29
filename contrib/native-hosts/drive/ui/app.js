@@ -191,11 +191,17 @@ async function showWindowsFolders(signal) {
       .flatMap(([key, label]) => {
         const name = document.createElement('dt'), path = document.createElement('dd');
         name.textContent = label;
-        path.textContent = locations[key] || 'Location unavailable';
+        const location = document.createElement('span');
+        location.textContent = locations[key] || 'Location unavailable';
+        const result = document.createElement('small');
+        result.dataset.folderCheck = key;
+        result.hidden = true;
+        path.append(location, result);
         return [name, path];
       }));
     status.hidden = true;
     list.hidden = false;
+    $('#onedrive-check-local').hidden = !state.explorerAvailable;
   } catch {
     if (!signal.aborted) status.textContent = 'Windows didn’t return the folder locations. Reopen the review to try again.';
   }
@@ -206,6 +212,9 @@ function reviewOneDrive() {
   $('#onedrive-unavailable').hidden = state.oneDriveReady;
   $('#onedrive-results').hidden = true;
   $('#onedrive-status').hidden = true;
+  $('#onedrive-check-local').hidden = true;
+  $('#onedrive-check-local').disabled = false;
+  $('#onedrive-check-status').hidden = true;
   $('#onedrive-folders').replaceChildren();
   $('#onedrive-error').textContent = '';
   oneDriveDialog.showModal();
@@ -213,6 +222,34 @@ function reviewOneDrive() {
   showWindowsFolders(localFoldersRequest.signal);
 }
 $('#review-onedrive').onclick = reviewOneDrive;
+$('#onedrive-check-local').onclick = async event => {
+  const button = event.currentTarget, status = $('#onedrive-check-status');
+  const signal = localFoldersRequest.signal;
+  button.disabled = true;
+  status.hidden = false;
+  status.textContent = 'Checking folder metadata…';
+  try {
+    const scans = await api('inspect-windows-folders', {}, { signal });
+    if (signal.aborted) return;
+    for (const row of document.querySelectorAll('[data-folder-check]')) {
+      const scan = scans[row.dataset.folderCheck];
+      const info = scan.summary;
+      row.previousElementSibling.textContent = scan.folder || 'Location unavailable';
+      const parts = info ? [`${info.files.toLocaleString()} files`, `${info.directories.toLocaleString()} folders`] : [];
+      if (info?.partial) parts.push(`${info.partial.toLocaleString()} online or incomplete`);
+      if (info?.notInSync) parts.push(`${info.notInSync.toLocaleString()} not marked in sync`);
+      if (info?.links) parts.push(`${info.links.toLocaleString()} links or unknown entries skipped`);
+      if (info && !info.complete) parts.push('scan limit reached');
+      row.textContent = info ? parts.join(' · ') : 'Could not check this folder';
+      row.hidden = false;
+    }
+    status.textContent = 'Checked top-level names and attributes. No file contents were read.';
+  } catch {
+    if (!signal.aborted) status.textContent = 'Writ couldn’t check these folders. Try again.';
+  } finally {
+    if (!signal.aborted) button.disabled = false;
+  }
+};
 oneDriveDialog.addEventListener('close', () => {
   oneDriveRequest?.abort();
   oneDriveRequest = undefined;

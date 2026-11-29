@@ -73,3 +73,11 @@ JavaScript. The isolated migration suite also matched on the OptiPlex's
 bundled Node runtime. The core suite passed 3,136 checks and
 `bend PROOF.bend` checked the existing proof driver. These results do not
 exercise Windows cutover, a real backup receipt, or a durable journal.
+
+The OptiPlex exercised the top-level folder check with a separately
+cross-compiled Windows Explorer helper, bundled Node and real S3 fixture
+storage. All 33 native and 28 browser checks passed. The native check saw a
+partially available placeholder without requesting its payload and counted a
+junction without entering it. The browser displayed counts only after the
+explicit check. The running OneDrive process stayed present. These are
+bounded current metadata observations and cannot establish backup coverage.
