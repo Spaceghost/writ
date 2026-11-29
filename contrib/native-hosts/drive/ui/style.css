@@ -41,6 +41,9 @@
 #price-members summary { cursor: pointer; }
 #price-members ul { max-height: 180px; overflow: auto; padding-inline-start: 24px; overflow-wrap: anywhere; }
 #onedrive-results { margin-top: 18px; }
+#onedrive-top-files { margin-bottom: 15px; }
+#onedrive-top-files summary { cursor: pointer; }
+#onedrive-top-files ul { max-height: 175px; overflow: auto; padding-inline-start: 24px; overflow-wrap: anywhere; }
 #onedrive-folders {
   max-height: 260px;
   overflow: auto;
@@ -58,6 +61,7 @@
 @media (max-width: 760px) {
   .toolbar { flex-wrap: wrap; justify-content: flex-start; }
   .file-list { width: 100%; overflow-x: auto; }
+  .activity-item > :last-child { min-width: 0; overflow-wrap: anywhere; }
   .sidebar #connections { display: flex; gap: 6px; overflow-x: auto; }
   .sidebar .connection { flex: 0 0 auto; width: auto; max-width: 100%; }
   .sidebar #connect { display: block; width: max-content; }

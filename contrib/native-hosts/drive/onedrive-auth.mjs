@@ -104,7 +104,8 @@ export async function authorizeOneDrive(clientId, openBrowser, {
     const authorize = new URL('authorize', signIn);
     authorize.search = new URLSearchParams({
       client_id: clientId, redirect_uri: redirect, response_type: 'code',
-      response_mode: 'query', scope: readScope, state, code_challenge: challenge, code_challenge_method: 'S256'
+      response_mode: 'query', scope: readScope, state, prompt: 'select_account',
+      code_challenge: challenge, code_challenge_method: 'S256'
     });
     timer = setTimeout(cancel, timeout);
     await openBrowser(authorize.href);

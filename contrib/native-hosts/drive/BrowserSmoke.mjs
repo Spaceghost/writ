@@ -88,7 +88,8 @@ try {
     let requests = 0;
     await page.route('**/api/onedrive-review', route => {
       requests++;
-      return route.fulfill({ json: { files: 3, folders: 2, moreFolders: false, topFolders: [
+      return route.fulfill({ json: { files: 3, folders: 2, moreFolders: false, ownerName: 'Mara <test>', driveType: 'business',
+        topFiles: { count: 2, entries: ['Inbox <draft>.txt', 'Read this.txt'] }, topFolders: [
         { name: 'Documents', count: 1, entries: [{ name: 'Meeting notes.txt', folder: false }] },
         { name: 'Ideas <draft>', count: 0, entries: [] }
       ] } });
@@ -102,12 +103,22 @@ try {
     await local.waitFor();
     check('review shows successful counts and treats folder names as text', requests === 1 &&
       await review.locator('summary').filter({ hasText: 'Ideas <draft>' }).isVisible());
+    const topFiles = review.locator('#onedrive-top-files summary');
+    await topFiles.press('Enter');
+    check('OneDrive review shows the drive owner and opens root names without another request', requests === 1 &&
+      await review.getByText('Mara <test> · Work or school OneDrive', { exact: true }).isVisible() &&
+      await review.getByText('Inbox <draft>.txt', { exact: true }).isVisible() &&
+      await review.getByRole('button', { name: 'Choose a Microsoft account', exact: true }).isVisible());
     const documents = review.locator('summary').filter({ hasText: 'Documents' });
     await documents.focus();
     await documents.press('Enter');
     check('keyboard opens a folder metadata preview without another request',
       await review.getByText('Meeting notes.txt', { exact: true }).isVisible() && requests === 1);
     await page.screenshot({ path: join(evidence, 'onedrive-inventory-fixture.png'), fullPage: true });
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('#onedrive-account').textContent &&
+      !document.querySelector('#onedrive-top-files ul').childElementCount && !document.querySelector('#onedrive-folders').childElementCount);
+    check('closing the OneDrive review removes the drive name and file preview from the page');
     await page.goto('about:blank');
     await page.unroute('**/api/status');
     await page.unroute('**/api/onedrive-review');

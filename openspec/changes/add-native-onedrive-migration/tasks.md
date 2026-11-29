@@ -30,6 +30,11 @@ Microsoft sign-in button. `BrowserSmoke.mjs` covers review launch, dismissing
 and reopening the review, and the normal launch. The browser probe also checks
 reading local Windows settings with the private session and refusing requests
 without it. `OneDriveTests.mjs` covers the metadata summary and cancellation.
+The fixtures check the displayed drive owner and type, bounded names at the
+root, and expanding the root file list without a content request. They also
+check the account-picker request and that closing the review clears the drive
+name and file preview. The OptiPlex passed 10 protocol checks, 41 browser
+checks and 45 native checks. These checks used a synthetic Graph account.
 Folder selection, live sign-in and the final confirmation flow remain open.
 
 ODW-003 has a synthetic one-folder Bend model exercised by

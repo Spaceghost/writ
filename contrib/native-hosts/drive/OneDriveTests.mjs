@@ -18,6 +18,7 @@ test('desktop sign-in binds the callback and exchanges only the matching PKCE co
     authorization = new URL(url);
     assert.equal(authorization.origin, 'https://login.microsoftonline.com');
     assert.equal(authorization.searchParams.get('scope'), 'https://graph.microsoft.com/Files.Read');
+    assert.equal(authorization.searchParams.get('prompt'), 'select_account');
     assert.equal(authorization.searchParams.get('code_challenge_method'), 'S256');
     const callback = new URL(authorization.searchParams.get('redirect_uri'));
     assert.equal(callback.hostname, 'localhost');
@@ -113,7 +114,7 @@ test('foreign, cross-drive, repeated and expired continuations cannot commit a b
   await assert.rejects(incomplete.delta('b!Fixture'), { code: 'GRAPH_INCOMPLETE_INVENTORY' });
 });
 
-test('review only shows surviving folders, uses the final name and makes no content requests', async () => {
+test('review shows surviving names from the selected drive without making content requests', async () => {
   const folder = (id, name, parent = 'root', driveId = 'b!Fixture') =>
     ({ id, name, folder: {}, parentReference: { id: parent, driveId } });
   const file = (id, name, parent = 'docs', driveId = 'b!Fixture') =>
@@ -121,7 +122,10 @@ test('review only shows surviving folders, uses the final name and makes no cont
   const requests = [];
   const client = new OneDriveGraph(tokenProvider, async url => {
     requests.push(url.pathname);
-    if (url.pathname === '/v1.0/me/drive') return Response.json({ id: 'b!Fixture' });
+    if (url.pathname === '/v1.0/me/drive') {
+      assert.match(url.searchParams.get('$select'), /\bowner\b/);
+      return Response.json({ id: 'b!Fixture', driveType: 'personal', owner: { user: { id: 'private-account-id', displayName: 'Mara <test>' } } });
+    }
     if (url.pathname === '/v1.0/drives/b!Fixture/root') return Response.json({ id: 'root', folder: {} });
     if (url.href === secondPage) return Response.json({
       value: [folder('docs', 'Documents'), { id: 'gone', deleted: {} }, { id: 'removed-file', deleted: {} }],
@@ -131,20 +135,21 @@ test('review only shows surviving folders, uses the final name and makes no cont
     return Response.json({
       value: [folder('docs', 'Old name'), folder('gone', 'Removed'), folder('nested', 'Nested', 'docs'),
         folder('foreign', 'Other drive', 'root', 'b!Another'), file('file1', 'Notes.txt'),
-        file('removed-file', 'Removed.txt'), file('inside-nested', 'Deeper.txt', 'nested'),
+        file('removed-file', 'Removed.txt', 'root'), file('inside-nested', 'Deeper.txt', 'nested'), file('root-file', 'Inbox.txt', 'root'),
         file('foreign-file', 'Other.txt', 'docs', 'b!Another')],
       '@odata.nextLink': secondPage
     });
   });
   assert.deepEqual(await client.review(), {
-    files: 2, folders: 2, moreFolders: false, topFolders: [{
+    files: 3, folders: 2, moreFolders: false, driveType: 'personal', ownerName: 'Mara <test>',
+    topFiles: { count: 1, entries: ['Inbox.txt'] }, topFolders: [{
       name: 'Documents', count: 2, entries: [{ name: 'Nested', folder: true }, { name: 'Notes.txt', folder: false }]
     }]
   });
   assert.equal(requests.length, 4);
 });
 
-test('folder previews keep their full counts and send a bounded list of names', async () => {
+test('root and folder previews keep their counts and send bounded lists of names', async () => {
   const folders = Array.from({ length: 101 }, (_, index) => ({
     id: 'folder' + index, name: 'Folder ' + String(index).padStart(3, '0'),
     folder: {}, parentReference: { id: 'root' }
@@ -153,17 +158,20 @@ test('folder previews keep their full counts and send a bounded list of names', 
     id: 'file' + index, name: 'File ' + String(index).padStart(3, '0'),
     file: {}, parentReference: { id: 'folder0' }
   }));
+  const topFiles = files.map(item => ({ ...item, id: 'top-' + item.id, parentReference: { id: 'root' } }));
   const client = new OneDriveGraph(tokenProvider, async url => {
     if (url.pathname === '/v1.0/me/drive') return Response.json({ id: 'b!Fixture' });
     if (url.pathname === '/v1.0/drives/b!Fixture/root') return Response.json({ id: 'root', folder: {} });
     assert.equal(url.href.split('?')[0], firstPage);
-    return Response.json({ value: [...folders, ...files], '@odata.deltaLink': later });
+    return Response.json({ value: [...folders, ...files, ...topFiles], '@odata.deltaLink': later });
   });
   const summary = await client.review();
   assert.equal(summary.topFolders.length, 100);
   assert.equal(summary.moreFolders, true);
   assert.equal(summary.folders, 101);
-  assert.equal(summary.files, 21);
+  assert.equal(summary.files, 42);
+  assert.equal(summary.topFiles.count, 21);
+  assert.equal(summary.topFiles.entries.length, 20);
   assert.equal(summary.topFolders[0].count, 21);
   assert.equal(summary.topFolders[0].entries.length, 20);
 });

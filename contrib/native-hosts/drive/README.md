@@ -28,9 +28,10 @@ describes the pending paid workflow.
 
 Select **Review a move from OneDrive (preview)** during setup, or choose
 **Review OneDrive** in Writ Drive. With a Microsoft registration configured,
-sign in to see the number of files and folders and the names of top-level
-folders. Expand a folder to preview the names of up to 20 immediate files and
-subfolders. The review also shows where Windows currently points Desktop,
+sign in to see the drive type and owner when Microsoft provides them, the
+number of files and folders, and the names of top-level folders. Expand the
+top-level files or a folder to preview up to 20 names. The review also shows
+where Windows currently points Desktop,
 Documents and Pictures, even before sign-in. OneDrive keeps syncing while you
 review its inventory. Moving folders and mounting OneDrive in Explorer remain
 in development.

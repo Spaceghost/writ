@@ -134,11 +134,12 @@ export class OneDriveGraph {
     return this.#get(url, await this.#authorization());
   }
   async drive() {
-    const response = await this.#authorized(new URL(graph + '/v1.0/me/drive?$select=id,name,driveType'));
+    const response = await this.#authorized(new URL(graph + '/v1.0/me/drive?$select=id,name,driveType,owner'));
     await requireStatus(response, 200, 'GRAPH_DRIVE_UNAVAILABLE');
     const result = await json(response);
     segment(result?.id);
-    return { id: result.id, name: optionalText(result.name, 512), type: optionalText(result.driveType, 32) };
+    return { id: result.id, name: optionalText(result.name, 512), type: optionalText(result.driveType, 32),
+      ownerName: optionalText(result.owner?.user?.displayName, 512) };
   }
   async delta(drive, cursor = null) {
     const path = '/v1.0/drives/' + segment(drive) + '/root/delta';
@@ -179,8 +180,10 @@ export class OneDriveGraph {
     const current = [...new Map(observations.map(item => [item.id, item])).values()].filter(item =>
       !item.deleted && !item.root && item.id !== root.id && (item.parentDrive === null || item.parentDrive === drive.id));
     const folders = current.filter(item => item.folder);
+    const files = current.filter(item => item.file);
     const byName = (a, b) => a.name.localeCompare(b.name);
     const top = folders.filter(item => item.name && item.parent === root.id).sort(byName);
+    const rootFiles = files.filter(item => item.name && item.parent === root.id).sort(byName);
     const shown = top.slice(0, previewFolderLimit);
     const previews = new Map(shown.map(item => [item.id, []]));
     for (const item of current) {
@@ -191,7 +194,8 @@ export class OneDriveGraph {
       return { name: item.name, count: children.length, entries: children.slice(0, previewEntryLimit)
         .map(child => ({ name: child.name, folder: child.folder })) };
     });
-    return { files: current.filter(item => item.file).length, folders: folders.length,
+    return { files: files.length, folders: folders.length, driveType: drive.type, ownerName: drive.ownerName,
+      topFiles: { count: rootFiles.length, entries: rootFiles.slice(0, previewEntryLimit).map(item => item.name) },
       topFolders, moreFolders: top.length > previewFolderLimit };
   }
   // These checks fence the download with Graph observations. They do not

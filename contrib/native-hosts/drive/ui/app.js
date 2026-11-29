@@ -381,7 +381,10 @@ async function showWindowsFolders(signal) {
 }
 function reviewOneDrive() {
   if (oneDriveDialog.open) return;
-  $('#onedrive-sign-in').hidden = !state.oneDriveReady;
+  const signIn = $('#onedrive-sign-in');
+  signIn.hidden = !state.oneDriveReady;
+  signIn.textContent = 'Sign in with Microsoft';
+  signIn.classList.add('primary');
   $('#onedrive-unavailable').hidden = state.oneDriveReady;
   $('#onedrive-results').hidden = true;
   $('#onedrive-status').hidden = true;
@@ -459,6 +462,9 @@ oneDriveDialog.addEventListener('close', () => {
   $('#onedrive-local').replaceChildren();
   $('#onedrive-sign-in').disabled = false;
   $('#onedrive-folders').replaceChildren();
+  $('#onedrive-account').textContent = '';
+  $('#onedrive-top-files summary').textContent = '';
+  $('#onedrive-top-files ul').replaceChildren();
   $('#onedrive-status').textContent = '';
 });
 function renderOneDriveFolder(folder) {
@@ -484,6 +490,29 @@ function renderOneDriveFolder(folder) {
   item.append(details);
   return item;
 }
+function showOneDriveInventory(inventory) {
+  const account = $('#onedrive-account');
+  const drive = { personal: 'Personal OneDrive', business: 'Work or school OneDrive', documentLibrary: 'Document library' };
+  const type = Object.hasOwn(drive, inventory.driveType) ? drive[inventory.driveType] : '';
+  account.textContent = [inventory.ownerName, type].filter(Boolean).join(' · ');
+  account.hidden = !account.textContent;
+  const root = $('#onedrive-top-files'), files = inventory.topFiles;
+  root.hidden = !files.count;
+  root.open = false;
+  root.querySelector('summary').textContent = `${counted(files.count, 'file')} at the top level`;
+  root.querySelector('ul').replaceChildren(...files.entries.map(name => {
+    const entry = document.createElement('li');
+    entry.textContent = name;
+    return entry;
+  }));
+  const limit = root.querySelector('p');
+  limit.hidden = files.entries.length === files.count;
+  limit.textContent = `Showing the first ${files.entries.length} files.`;
+  $('#onedrive-folders').replaceChildren(...inventory.topFolders.map(renderOneDriveFolder));
+  $('#onedrive-no-folders').hidden = inventory.topFolders.length > 0;
+  $('#onedrive-more').hidden = !inventory.moreFolders;
+  $('#onedrive-results').hidden = false;
+}
 $('#onedrive-sign-in').onclick = async event => {
   const button = event.currentTarget, status = $('#onedrive-status');
   const controller = new AbortController();
@@ -497,10 +526,9 @@ $('#onedrive-sign-in').onclick = async event => {
     const inventory = await api('onedrive-review', {}, { signal: controller.signal });
     if (controller.signal.aborted) return;
     status.textContent = `${inventory.files.toLocaleString()} ${inventory.files === 1 ? 'file' : 'files'} and ${inventory.folders.toLocaleString()} ${inventory.folders === 1 ? 'folder' : 'folders'} found. No files were downloaded.`;
-    $('#onedrive-folders').replaceChildren(...inventory.topFolders.map(renderOneDriveFolder));
-    $('#onedrive-results').hidden = false;
-    $('#onedrive-no-folders').hidden = inventory.topFolders.length > 0;
-    $('#onedrive-more').hidden = !inventory.moreFolders;
+    showOneDriveInventory(inventory);
+    button.textContent = 'Choose a Microsoft account';
+    button.classList.remove('primary');
   } catch (error) {
     if (!controller.signal.aborted) {
       status.hidden = true;
