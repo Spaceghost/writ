@@ -157,7 +157,16 @@ if (process.platform === 'win32') {
   }
   check('unregister leaves an already hydrated file readable', (await readFile(first)).equals(stored));
   const projection = new ExplorerProjection(executable, directory, parent);
+  const originalRoot = await projection.open(recovered);
+  const originalDownload = join(originalRoot, String(imported.connection), imported.path);
+  assert((await readPlaceholder(originalDownload)).equals(stored));
+  const added = await second.transfer({ connection: 1, path: 'refresh-example.txt', source: 0, expected: 0, extra: 0, kind: 'save' }, content);
+  await assert.rejects(lstat(join(originalRoot, '1', added.path)), { code: 'ENOENT' });
+  assert(await projection.refresh(recovered));
   const abandonedRoot = await projection.open(recovered);
+  check('refresh adds new cloud entries and keeps the previous downloaded file',
+    abandonedRoot !== originalRoot && (await lstat(join(abandonedRoot, '1', added.path))).size === content.length &&
+    (await readFile(originalDownload)).equals(stored));
   const retained = join(abandonedRoot, String(imported.connection), imported.path);
   assert((await readPlaceholder(retained)).equals(stored));
   const abandoned = projection.session;

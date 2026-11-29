@@ -89,6 +89,15 @@ let last;for(let attempt=0;attempt<60;attempt++){
         server = subprocess.Popen(command, cwd=root, stdout=server_log, stderr=subprocess.STDOUT)
         try:
             subprocess.run([node, ready, drive / "s3.mjs", connection], check=True, timeout=90)
+            if args.windows_release is not None:
+                if platform != "win32":
+                    raise RuntimeError("The install/uninstall probe requires Windows")
+                release = args.windows_release.resolve()
+                installer_probe = repo / "contrib/native-hosts/windows/cloud-files/release/Test-Package.ps1"
+                subprocess.run(["pwsh", "-NoProfile", "-File", installer_probe, "-OutputDir", release,
+                                "-StorageFixture", connection], check=True, timeout=600)
+                package = release / "portable with spaces"
+                node, drive = package / "node.exe", package / "drive"
             with (logs / "drive-native.txt").open("w") as log:
                 subprocess.run([node, drive / "Smoke.mjs", drive, connection, root / "acceptance"],
                                stdout=log, stderr=subprocess.STDOUT, check=True, timeout=300)
@@ -151,4 +160,5 @@ if __name__ == "__main__":
     parser.add_argument("--logs", type=Path, required=True)
     parser.add_argument("--archive", type=Path)
     parser.add_argument("--playwright", type=Path, help="Installed pinned Playwright index.mjs for packaged UI checks")
+    parser.add_argument("--windows-release", type=Path, help="Run the Windows installer probe while the fixture is available")
     main(parser.parse_args())

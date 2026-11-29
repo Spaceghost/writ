@@ -34,12 +34,14 @@ try {
   check('connection form verifies two real storage destinations');
   await page.locator('[data-connection="1"]').click(); await page.locator('#examples').click();
   await page.locator('#files tr').filter({ hasText: 'project-notes.txt' }).waitFor({ state: 'visible', timeout: 60000 });
+  let mount, initialOnlineRoot;
   if (process.platform === 'win32') {
-    const mount = () => page.evaluate(async () => {
+    mount = () => page.evaluate(async () => {
       const response = await fetch('/api/online-folder', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"open":false}' });
       return { status: response.status, body: await response.json() };
     });
     const { status, body } = await mount();
+    initialOnlineRoot = body.root;
     check('Windows dashboard offers an online folder and opens a native projection',
       await page.locator('#online-folder').isVisible() && status === 200 &&
       (await lstat(join(body.root, '1', 'Examples', 'project-notes.txt'))).size > 0);
@@ -74,6 +76,12 @@ try {
   }, initial, { timeout: 60000 });
   check('background watcher observes a real desktop file edit and publishes it');
   await page.locator('#refresh').click();
+  if (mount) {
+    await page.getByText('Workspace refreshed. Browse online files to open the updated view.').waitFor();
+    const updated = await mount();
+    check('refresh makes the next Explorer open use the latest workspace snapshot',
+      updated.status === 200 && updated.body.root !== initialOnlineRoot);
+  }
   await page.locator(`[data-restore="${initial.version}"]`).waitFor({ state: 'visible', timeout: 30000 });
   await page.locator('#tighten').selectOption('2'); await page.locator('#apply-rule').click();
   await page.waitForFunction(() => document.querySelector('#notice').textContent.includes('Restriction added'));

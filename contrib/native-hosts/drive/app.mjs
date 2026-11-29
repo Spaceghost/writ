@@ -128,6 +128,11 @@ const server = createServer(async (request, response) => {
       setTimeout(stop, 100);
       return json(200, { ok: true });
     }
+    if (url.pathname === '/api/refresh') {
+      await broker.exclusive(async () => { await broker.refresh(); await broker.syncWorking(); });
+      const onlineUpdated = await explorer?.refresh(broker);
+      return json(200, { onlineUpdated: onlineUpdated === true });
+    }
     const result = await broker.exclusive(async () => {
       switch (url.pathname) {
         case '/api/connect': return broker.connect(input);
@@ -135,7 +140,6 @@ const server = createServer(async (request, response) => {
         case '/api/transfer': return broker.transfer(input);
         case '/api/keep': return broker.keep(input.version, input.open === true);
         case '/api/history': return broker.historyCopy(input.version, true);
-        case '/api/refresh': await broker.refresh(); return broker.syncWorking();
         case '/api/retry': return broker.finishPending();
         case '/api/pause': broker.paused = input.paused === true; return;
         case '/api/open-folder': return openNative(input.recovery ? join(data, 'Recovery') : folder);

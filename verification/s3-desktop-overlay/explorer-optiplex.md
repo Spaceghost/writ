@@ -41,5 +41,27 @@ abandoned projection using the original lease. The hydrated file survived
 as an ordinary file. The browser fixture separately stopped Writ Drive with
 an active online view and verified that the recovery lease was removed.
 
-Live refresh in Explorer, interactive Explorer/Notepad checks, writeback,
-Linux parity, and OneDrive remain open.
+## Refresh without losing downloads
+
+The next OptiPlex fixture passed 31 native storage checks and 18 browser
+checks. It mounted a view, downloaded a file, published an additional file
+from another client, and refreshed through Writ. The new view listed the
+additional file and the earlier downloaded file remained readable in the
+previous view. The browser verified that its Refresh action changes which
+native folder the next **Browse online files** action opens.
+
+Automatic refresh within an open Explorer window, interactive
+Explorer/Notepad checks, writeback, Linux parity, and OneDrive remain open.
+
+## Installer and uninstall with an active online view
+
+The OptiPlex installed the exact Windows package from GitHub Actions
+run [46313347566](https://github.com/Spaceghost/writ/actions/runs/46313347566)
+at source `a2ee021da57c2b5d12371b713aa0c86a23782752`. Setup SHA-256 was
+`0730a27c535fd56bdfdb65a97d3b70fc175484f3cafda645f5962160626fc28b`.
+The disposable standard-user run started the installed Writ Drive, connected
+to SeaweedFS, hydrated one placeholder through Windows, and left a second
+one online only. With the projection still mounted, Uninstall removed the
+app and online-only placeholder, cleared the recovery lease, and retained
+both the hydrated S3 bytes and an ordinary working file. These install actions
+used silent Setup. The existing console session's OneDrive continued running.

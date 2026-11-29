@@ -134,7 +134,10 @@ $('#open-folder').onclick = () => run(() => api('open-folder'));
 $('#online-folder').onclick = () => run(() => api('online-folder'),
   'Opened the online preview in Explorer. To edit and sync a file, use Open in desktop app.');
 $('#recovery').onclick = () => run(() => api('open-folder', { recovery: true }));
-$('#refresh').onclick = () => run(() => api('refresh'), 'Workspace refreshed.');
+$('#refresh').onclick = () => run(async () => {
+  const result = await api('refresh');
+  notice(result.onlineUpdated ? 'Workspace refreshed. Browse online files to open the updated view.' : 'Workspace refreshed.', true);
+});
 $('#pause').onclick = () => run(() => api('pause', { paused: !state.paused }));
 $('#quit').onclick = async () => {
   const button = $('#quit');

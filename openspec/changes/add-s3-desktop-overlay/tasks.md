@@ -21,7 +21,8 @@ installers and portable packages pass anonymous download verification. Proof che
 claim a new independent Lean kernel verdict or GPU execution.
 
 The Windows dashboard opens a read-only Cloud Files snapshot of S3-backed
-entries. Repeated opens reuse it while the app runs. The app records its own
-registration before mounting so it can recover interrupted cleanup. Live
-catalog refresh in Explorer, local edits and writeback, interactive acceptance
-and matching Linux behavior remain open under task 1.4.
+entries. Repeated opens reuse it while the app runs. Refresh builds a new
+snapshot and keeps prior downloads. The app records its own registration
+before mounting so it can recover interrupted cleanup. Automatic updates in an
+open Explorer window, local edits and writeback, interactive acceptance and
+matching Linux behavior remain open under task 1.4.

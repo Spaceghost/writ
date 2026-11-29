@@ -1,6 +1,6 @@
 #requires -Version 7.4
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$OutputDir)
+param([Parameter(Mandatory)][string]$OutputDir, [string]$StorageFixture)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $OutputDir = (Resolve-Path -LiteralPath $OutputDir).Path
@@ -77,14 +77,16 @@ try {
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $installed 'DesktopSmoke.ps1') -PackageDir $installed -OutputDir $logs -ProbeExe (Join-Path $OutputDir 'build-1\Release\writ-desktop-probe.exe')
     Assert ($LASTEXITCODE -eq 0) 'installed desktop UI and provider checks pass'
     $bytes = [IO.File]::ReadAllBytes($hello)
-    & (Join-Path $installed 'node.exe') (Join-Path $installed 'drive\Lifecycle.mjs') $installed 'start'
+    $fixtureArgs = @()
+    if ($StorageFixture) { $fixtureArgs = @($StorageFixture) }
+    & (Join-Path $installed 'node.exe') (Join-Path $installed 'drive\Lifecycle.mjs') $installed 'start' @fixtureArgs
     Assert ($LASTEXITCODE -eq 0) 'shared files and rules app starts through its native launcher'
     $desktop = Start-Process -FilePath (Join-Path $installed 'Writ.exe') -ArgumentList '--background' -PassThru
     Start-Sleep -Seconds 3
     Assert (-not $desktop.HasExited) 'background app stays running for uninstall test'
     $uninstall = Start-Process -FilePath (Join-Path $installed 'unins000.exe') -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=`"$logs\uninstall.txt`"" -Wait -PassThru
     Assert ($uninstall.ExitCode -eq 0) 'uninstaller succeeds while provider is running'
-    & (Join-Path $extract 'node.exe') (Join-Path $extract 'drive\Lifecycle.mjs') $extract 'stopped'
+    & (Join-Path $extract 'node.exe') (Join-Path $extract 'drive\Lifecycle.mjs') $extract 'stopped' @fixtureArgs
     Assert ($LASTEXITCODE -eq 0) 'shared app stops and retains working files through uninstall'
     $stopAgain = Start-Process -FilePath (Join-Path $extract 'WritDrive.exe') -ArgumentList '"--stop"' -Wait -PassThru
     Assert ($stopAgain.ExitCode -eq 0) 'quoted Writ Drive stop is safe after shutdown'

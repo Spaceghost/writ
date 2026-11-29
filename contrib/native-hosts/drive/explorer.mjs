@@ -92,7 +92,7 @@ export class ExplorerProjection {
     this.executable = executable;
     this.leasePath = join(state, 'explorer.json');
     this.parent = parent;
-    this.starting = null;
+    this.operation = Promise.resolve();
     this.session = null;
     this.closing = false;
   }
@@ -129,33 +129,47 @@ export class ExplorerProjection {
     await atomic(this.leasePath, JSON.stringify({ name, identity }));
     let ready;
     const started = new Promise(resolve => { ready = resolve; });
-    const session = await serveExplorer(broker, this.executable, root, ready, identity);
+    const session = { ...await serveExplorer(broker, this.executable, root, ready, identity), root };
     this.session = session;
     const finished = () => {
       if (this.session === session) {
         this.session = null;
-        this.starting = null;
       }
     };
     session.done.then(finished, finished);
     await Promise.race([started, session.done.then(() => { throw Error('The Explorer view closed during startup.'); })]);
     return root;
   }
-  open(broker) {
-    if (this.closing) throw Error('Writ is closing the online folder.');
-    if (!this.starting) {
-      this.starting = this.start(broker).catch(error => { this.starting = null; throw error; });
-    }
-    return this.starting;
+  serialize(work) {
+    const next = this.operation.then(work);
+    this.operation = next.catch(() => {});
+    return next;
   }
-  async close() {
-    this.closing = true;
-    await this.starting?.catch(() => {});
+  open(broker) {
+    return this.serialize(() => {
+      if (this.closing) throw Error('Writ is closing the online folder.');
+      return this.session?.root ?? this.start(broker);
+    });
+  }
+  async release() {
     if (this.session) {
       const session = this.session;
       session.stop();
       await session.done.catch(() => {});
     }
     await this.recover();
+  }
+  refresh(broker) {
+    return this.serialize(async () => {
+      if (this.closing || !this.session) return false;
+      await this.release();
+      if (this.closing) return false;
+      await this.start(broker);
+      return true;
+    });
+  }
+  close() {
+    this.closing = true;
+    return this.serialize(() => this.release());
   }
 }

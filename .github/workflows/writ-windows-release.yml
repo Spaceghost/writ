@@ -89,7 +89,7 @@ jobs:
         run: |
           ./contrib/native-hosts/windows/cloud-files/release/Package.ps1 `
             -PolicyDir "$env:RUNNER_TEMP\writ-policy" -OutputDir "$env:RUNNER_TEMP\writ-release"
-      - name: Enable Cloud Files in disposable CI host and test exact packages
+      - name: Enable Cloud Files in disposable CI host
         run: |
           $ErrorActionPreference = 'Stop'
           $logs = "$env:RUNNER_TEMP\writ-release\logs"
@@ -103,7 +103,6 @@ jobs:
           if ($LASTEXITCODE) { throw 'Cannot inspect native filters.' }
           & fsutil.exe usn queryjournal "$($env:SystemDrive)" | Out-File "$logs\journal.txt"
           if ($LASTEXITCODE) { throw 'An active NTFS USN journal is required.' }
-          ./contrib/native-hosts/windows/cloud-files/release/Test-Package.ps1 -OutputDir "$env:RUNNER_TEMP\writ-release"
       - name: Exercise real HTTPS directory syncing and competing S3 clients
         run: |
           & "$env:RUNNER_TEMP\writ-release\build-1\Release\writ-directory-probe.exe" `
@@ -112,7 +111,7 @@ jobs:
           ./contrib/native-hosts/windows/directory-sync/Smoke.ps1 `
             -PackageDir "$env:RUNNER_TEMP\writ-release\payload" -OutputDir "$env:RUNNER_TEMP\writ-release\logs" `
             -ProbeExe "$env:RUNNER_TEMP\writ-release\build-1\Release\writ-desktop-probe.exe"
-      - name: Exercise shared files and rules against a real S3 service
+      - name: Test exact packages and shared files against a real S3 service
         env:
           WRIT_BROWSER_CHANNEL: msedge
         run: |
@@ -121,7 +120,8 @@ jobs:
           npm ci --prefix "$env:RUNNER_TEMP\writ-browser" --ignore-scripts --no-audit --no-fund
           if ($LASTEXITCODE) { throw 'Pinned browser probe tools could not be installed.' }
           python contrib/native-hosts/drive/S3Fixture.py `
-            --package "$env:RUNNER_TEMP\writ-release\portable with spaces" `
+            --package "$env:RUNNER_TEMP\writ-release\payload" `
+            --windows-release "$env:RUNNER_TEMP\writ-release" `
             --output "$env:RUNNER_TEMP\writ-drive-fixture" --logs "$env:RUNNER_TEMP\writ-release\logs" `
             --playwright "$env:RUNNER_TEMP\writ-browser\node_modules\playwright\index.mjs"
           if ($LASTEXITCODE) { throw 'Shared desktop S3 acceptance failed.' }

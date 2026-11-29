@@ -43,7 +43,8 @@ complete portable package includes Node and the generated Bend modules.
 On Windows, **Browse online files** opens Explorer with the current catalog
 without downloading file contents. Opening a placeholder retrieves and verifies
 the requested revision. A replacement or disabled source can make an old
-placeholder fail. Quit Writ Drive and reopen it for a new view. Writ stops the
+placeholder fail. Choose **Refresh**, then **Browse online files**, for a new
+view. Earlier downloaded files stay under `Writ Online`. Writ stops the
 provider and removes its registration on quit or uninstall. Downloaded files
 remain under `Writ Online` in your user folder. Writ retries interrupted cleanup
 only for a matching recorded registration and retains uncertain local files.

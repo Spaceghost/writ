@@ -19,7 +19,7 @@ controls and Bend rules on Linux: 64 MiB per file, 512 retained versions,
 16 connections and 128 origin rules per version. To edit and sync, open a file
 in its ordinary working folder. Browse online files opens a read-only snapshot
 in Explorer. Opening a placeholder downloads the revision shown if it is
-still current. For a stale item, reopen Writ Drive for a fresh view.
+still current. For a stale item, select Refresh, then Browse online files.
 Automatic deletion/rename and conflict-resolution choices are not yet available.
 Use Quit Writ or WritDrive.exe --stop to close the online view and watcher. The older
 Windows tray/cloud-folder app below is separate and retains its existing limits.
