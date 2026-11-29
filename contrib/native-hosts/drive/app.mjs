@@ -124,6 +124,10 @@ const server = createServer(async (request, response) => {
     if (!matches(cookie)) return json(401, { error: 'Launch Writ to open its private control session.' });
     if (request.method === 'GET' && url.pathname === '/api/status')
       return json(200, { ...broker.status(), explorerAvailable, oneDriveAvailable: !!oneDriveAuth, oneDriveReady });
+    if (request.method === 'GET' && url.pathname === '/api/price-draft') {
+      const version = typed({ version: Number(url.searchParams.get('version')) }).version;
+      return json(200, await broker.exclusive(() => broker.priceDraft(version)));
+    }
     if (request.method === 'GET' && url.pathname === '/api/windows-folder-locations' && oneDriveAuth) {
       try { return json(200, await windowsFolderLocations()); }
       catch { return json(503, { error: 'Windows didn’t return the folder locations.' }); }
@@ -242,6 +246,9 @@ const server = createServer(async (request, response) => {
     }
     const result = await broker.exclusive(async () => {
       switch (url.pathname) {
+        case '/api/price-draft':
+          if (typeof input.price !== 'string' || input.price.length > 20 || !input.version) throw Error('Enter a price.');
+          return broker.priceDraft(input.version, input.price);
         case '/api/connect': return broker.connect(input);
         case '/api/configure': return broker.configure(input.id, input.clearance, input.enabled);
         case '/api/transfer': return broker.transfer(input);

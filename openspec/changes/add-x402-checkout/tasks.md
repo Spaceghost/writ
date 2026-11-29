@@ -22,3 +22,12 @@ output. The core suite and existing proof driver also passed.
 and OPTIPLEX3000. It verifies the two Bend-backed 402 responses, refused
 payment, expiry, and an unknown route. The preview does not authenticate
 or settle payments.
+
+The Writ Drive file inspector can save and reopen a private price draft.
+`ModelTests.bend`, `CheckoutTests.bend`, and `BrowserSmoke.mjs` check
+exact decimal amounts, the file revision boundary, and refusal after edits.
+This does not publish the price or change any file rules.
+The OptiPlex passed 31 browser and 45 native checks against real fixture
+storage, including a saved draft reopened at 1.05 USDC and an older draft
+refused after a confirmed desktop edit. The initial probe did not await the
+actual version transition. The corrected probe polls for the newer revision.

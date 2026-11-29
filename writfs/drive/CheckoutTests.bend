@@ -44,4 +44,8 @@ def main() -> IO(Unit):
     Test.check(Bool.not(matching(quote(file(1n)), offer(file(1n)), 4n, 5n, 75n)), "checkout expires at its exact deadline")
     Test.check(Bool.not(issued(M.fixed_quote(offer(file(1n)), 3n, 4n, 5n, 101n, 50n))), "checkout cannot outlive current seller settings")
     Test.check(Bool.not(issued(M.fixed_quote(M.Offer{2n, file(1n), M.Price{identity(1), identity(2), 0n}, 100n}, 3n, 4n, 5n, 75n, 50n))), "zero is not a paid checkout")
+    Test.check(String.eq(M.canonical_price("1.05"), "105") && String.eq(M.canonical_price("0.5"), "50"), "draft prices preserve exact decimal hundredths")
+    Test.check(String.eq(M.canonical_price("999999.99"), "99999999"), "largest draft price remains an exact integer")
+    Test.check(String.eq(M.canonical_price("0"), "") && String.eq(M.canonical_price("-1"), "") &&
+      String.eq(M.canonical_price("1e2"), "") && String.eq(M.canonical_price("1.001"), ""), "invalid or sub-cent draft prices are refused")
     IO.print("ALL EXACT CHECKOUT MODEL TESTS PASSED")

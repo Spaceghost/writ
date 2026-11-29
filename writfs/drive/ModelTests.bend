@@ -34,6 +34,10 @@ def main() -> IO(Unit):
     Test.check(String.eq(M.workspace_read_status(seeded(), 1), "OK"), "confirmed current revision can materialize in the workspace")
     Test.check(String.eq(M.workspace_read_status(tightened(), 1), "STALE_VERSION_OR_INVALID_FILE") && M.readable(tightened(), 1),
       "stale workspace revision is refused while history stays readable")
+    Test.check(String.eq(M.price_draft_scope(seeded(), 1), binding() ++ "\t1\t1\t" ++ hash()),
+      "price draft scope binds storage, identity, version and content")
+    Test.check(String.eq(M.price_draft_scope(tightened(), 1), ""),
+      "a stale revision cannot be priced after the file was edited")
     Test.check(String.eq(M.workspace_read_status(M.next(save(seeded(), 1, 1)), 2), "VERSION_NOT_FOUND"),
       "pending publication cannot materialize before confirmation")
     Test.check(String.eq(M.workspace_read_status(M.next(M.configure(seeded(), 1, "Private", binding(), 3, False{})), 1), "READ_NOT_ALLOWED"),

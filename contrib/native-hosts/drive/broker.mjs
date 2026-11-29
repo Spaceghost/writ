@@ -133,6 +133,30 @@ export class Broker {
     await atomic(join(this.directory, 'activity.json'), JSON.stringify(this.activity));
   }
   async saveConfig() { await atomic(join(this.directory, 'connections'), await protect(Buffer.from(JSON.stringify(this.config)))); }
+  async priceDraft(version, price) {
+    const scope = this.policy.price_draft_scope(this.state, version);
+    if (!scope) throw new DecisionError('STALE_PRICE_DRAFT');
+    const directory = join(this.directory, 'price-drafts');
+    const path = join(directory, sha256(scope));
+    if (price !== undefined) {
+      const cents = this.policy.price_draft_amount(price);
+      if (!cents) throw new DecisionError('INVALID_DRAFT_PRICE');
+      await this.refresh();
+      if (this.policy.price_draft_scope(this.state, version) !== scope) throw new DecisionError('STALE_PRICE_DRAFT');
+      await privateDirectory(directory);
+      await atomic(path, cents + '\n');
+      return { cents };
+    }
+    try {
+      if ((await lstat(path)).size > 10) throw Error('Invalid price draft.');
+      const stored = await readFile(path, 'utf8');
+      if (!/^[1-9][0-9]{0,7}\n$/.test(stored)) throw Error('Invalid price draft.');
+      return { cents: stored.trim() };
+    } catch (error) {
+      if (missing(error)) return { cents: null };
+      throw error;
+    }
+  }
   async refresh() {
     const remote = await this.primary().catalog();
     if (!remote.bytes && this.view().files.length) throw Error('Established cloud catalog is missing; local files retained.');

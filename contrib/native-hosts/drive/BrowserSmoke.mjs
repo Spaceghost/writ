@@ -151,6 +151,17 @@ try {
   await fileButton.press('Enter');
   check('keyboard selection keeps file focus and exposes its details', await fileButton.evaluate(button =>
     button === document.activeElement && button.getAttribute('aria-expanded') === 'true'));
+  const price = page.getByRole('dialog', { name: 'Set a price draft' });
+  await page.getByRole('button', { name: 'Set price…', exact: true }).click();
+  await price.getByLabel('Price (USDC)').fill('1.05');
+  await price.getByRole('button', { name: 'Save draft' }).click();
+  await price.waitFor({ state: 'hidden' });
+  await page.getByRole('button', { name: 'Set price…', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('#price-form [name=price]').value === '1.05');
+  check('file price draft saves and reloads the exact decimal for the current version');
+  await page.screenshot({ path: join(evidence, 'price-draft.png'), fullPage: true });
+  await page.keyboard.press('Escape');
+  await price.waitFor({ state: 'hidden' });
   check('file browsing keeps transfer counters in Activity', !await page.locator('#downloaded').isVisible());
   await page.locator('#copy').click(); await page.locator('#copy-destination').selectOption('2');
   await page.locator('#copy-form [type=submit]').click();
@@ -168,11 +179,21 @@ try {
   const initial = status.files.find(f => f.path === 'Examples/project-notes.txt');
   const local = join(status.folder, '1', 'Examples', 'project-notes.txt');
   await writeFile(local, 'Edited through an ordinary filesystem file.\n');
-  await page.waitForFunction(async initial => {
-    const s = await fetch('/api/status').then(r => r.json());
-    return s.files.some(f => f.id === initial.id && f.version > initial.version);
-  }, initial, { timeout: 60000 });
-  check('background watcher observes a real desktop file edit and publishes it');
+  let updatedFile;
+  for (let attempt = 0; attempt < 120; attempt++) {
+    const current = await page.evaluate(() => fetch('/api/status').then(response => response.json()));
+    updatedFile = current.files.find(file => file.id === initial.id && file.version > initial.version);
+    if (updatedFile) break;
+    await new Promise(resolve => setTimeout(resolve, 500));
+  }
+  check('background watcher observes a real desktop file edit and publishes it', !!updatedFile);
+  const stalePrice = await page.evaluate(async version => {
+    const response = await fetch('/api/price-draft', { method: 'POST',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ version, price: '1.06' }) });
+    return { status: response.status, body: await response.json() };
+  }, initial.version);
+  assert.deepEqual(stalePrice, { status: 400, body: { error: 'STALE_PRICE_DRAFT', code: 'STALE_PRICE_DRAFT' } });
+  check('an edit makes the earlier file version ineligible for price drafts');
   await page.locator('#refresh').click();
   if (mount) {
     await page.getByText('Workspace refreshed. Browse online files to open the updated view.').waitFor();

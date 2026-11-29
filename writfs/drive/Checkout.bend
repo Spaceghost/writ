@@ -1,6 +1,7 @@
 import Base
 import ../../Backplane.bend as B
 import ../../Transfer.bend as T
+import ../../contrib/rclone/bend/Wire.bend as Wire
 
 # Metadata for an exact-price checkout. Folder identity includes the digest
 # of the complete ordered manifest selected by the seller. Paths and display
@@ -59,3 +60,41 @@ def current_quote(+current: Offer, quote: Quote, buyer: Nat, invocation: Nat, no
   Nat.is_lt(0n, id) && Nat.is_lt(0n, actor) && Nat.is_lt(0n, request) &&
     Nat.is_eq(actor, buyer) && Nat.is_eq(request, invocation) &&
     same_offer(current, agreed) && possible(current, until, now)
+
+# The desktop draft uses two decimal places. The amount is kept as integer
+# hundredths and never gains a payout identity or a payment authorization.
+def fraction(width: Nat, value: U32) -> Maybe<&2, U32>:
+  match width:
+    case 1n: Some{((value - 10) * 10 : U32)}
+    case 2n: Some{(value - 100 : U32)}
+    case _: None{}
+
+def parts(value: List<&2, String>) -> Maybe<&2, U32>:
+  match value:
+    case [whole]:
+      do Maybe<&2, U32>:
+        +units : U32 <- Wire.decimal(whole)
+        _ : Unit <- Wire.require(U32.is_le(units, 999999))
+        return (units * 100 : U32)
+    case [whole, +tail]:
+      do Maybe<&2, U32>:
+        +units : U32 <- Wire.decimal(whole)
+        _ : Unit <- Wire.require(U32.is_le(units, 999999))
+        digits : U32 <- Wire.decimal("1" ++ tail)
+        cents : U32 <- fraction(String.length(tail), digits)
+        return (units * 100 + cents : U32)
+    case _: None{}
+
+def parse_price(+value: String) -> Maybe<&2, U32>:
+  do Maybe<&2, U32>:
+    _ : Unit <- Wire.require(Wire.bounded(value, 9))
+    +cents : U32 <- parts(String.split(value, '.'))
+    _ : Unit <- Wire.require(U32.is_gt(cents, 0))
+    return cents
+
+def render_price(parsed: Maybe<&2, U32>) -> String:
+  match parsed:
+    case None{}: ""
+    case Some{cents}: U32.show(cents)
+def canonical_price(value: String) -> String:
+  render_price(parse_price(value))

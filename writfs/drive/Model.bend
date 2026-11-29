@@ -4,6 +4,7 @@ import ../../Backplane.bend as B
 import ../../contrib/rclone/bend/Wire.bend as W
 import ../../lib/Sha256.bend as Sha
 import ./Authority.bend as A
+import ./Checkout.bend as Checkout
 import ../../examples/drive/Samples.bend as Samples
 
 def samples() -> String:
@@ -307,6 +308,30 @@ def workspace_read_found(found: Maybe<&2, Record>, files: Records, connections: 
 def workspace_read_status(state: State, wanted: U32) -> String:
   State{connections, +files, _, _, _} = state
   workspace_read_found(version(files, wanted), files, connections)
+
+def priced_connection(found: Maybe<&2, Connection>, id: U32, serial: U32, digest: String) -> String:
+  match found:
+    case None{}: ""
+    case Some{Connection{_, _, binding, _, _}}:
+      String.join([binding, U32.show(id), U32.show(serial), digest], "\t")
+
+def price_scope(found: Maybe<&2, Record>, connections: Connections) -> String:
+  match found:
+    case None{}: ""
+    case Some{Record{id, serial, conn, _, _, digest, _, _, _, _, _}}:
+      priced_connection(connection(connections, conn), id, serial, digest)
+
+def draft_scope_if_current(current: Bool, found: Maybe<&2, Record>, connections: Connections) -> String:
+  match current:
+    case False{}: ""
+    case True{}: price_scope(found, connections)
+
+def price_draft_scope(+state: State, +wanted: U32) -> String:
+  State{connections, files, _, _, _} = state
+  draft_scope_if_current(String.eq(workspace_read_status(state, wanted), "OK"), version(files, wanted), connections)
+
+def price_draft_amount(input: String) -> String:
+  Checkout.canonical_price(input)
 
 def admitted_connection(found: Maybe<&2, Connection>, sealed: Maybe<&2, B.ArtifactId>,
     +state: State, +file: Record) -> Change:

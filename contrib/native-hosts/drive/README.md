@@ -14,6 +14,12 @@ file from the dashboard to edit and sync it. Linux uses the ordinary folder.
 The separate Windows tray/folder-sync app and local Cloud Files/FUSE canaries
 remain included. Their storage formats and qualification are separate.
 
+Select a file and choose **Set price** to save a private USDC draft against
+that exact version on this device. Saving the draft leaves the file rules
+and publication settings in place. The
+[x402 proposal](../../../openspec/changes/add-x402-checkout/proposal.md)
+describes the pending paid workflow.
+
 ## Preview a move from OneDrive on Windows
 
 Select **Review a move from OneDrive (preview)** during setup, or choose

@@ -16,6 +16,14 @@ counters. An agreement creates an exact quote for that buyer. An auction
 uses a disclosed deadline, reserve and tie rule. A durable award creates the
 winner's exact quote. The initial design collects no funds at bid submission.
 
+Writ Drive now has a local **Set price** draft for files. It saves a decimal
+USDC amount as integer hundredths on this device, keyed by the connection,
+file identity, revision and verified content digest. Saving checks the
+scope against both the app's current catalog and a fresh storage read.
+The saved draft gives no payout address
+or public listing. Folder pricing, other seller surfaces and publication are
+still open.
+
 ## HTTP and authority
 
 Return HTTP 402 with a v2 `PAYMENT-REQUIRED` header for a live exact quote.

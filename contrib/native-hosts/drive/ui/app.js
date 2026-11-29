@@ -5,6 +5,8 @@ const rules = mask => mask === 0 ? 'Public' : mask === 1 ? 'Private' : mask === 
 const reasons = { DESTINATION_POLICY: 'This destination is not approved for all of the file’s restrictions. No file contents were uploaded.',
   ORIGIN_RESTRICTION: 'An original source restriction prevents this transfer. No file contents were uploaded.',
   AUTHORITY_CHANGED: 'Access is no longer active. The transfer was refused.', READ_NOT_ALLOWED: 'Reading from this connection is disabled.',
+  INVALID_DRAFT_PRICE: 'Enter a positive price with up to two decimal places.',
+  STALE_PRICE_DRAFT: 'This file revision is no longer current or available. Refresh and review it again.',
   VERSION_NOT_FOUND: 'This version is no longer available. Refresh the file list.',
   STALE_VERSION_OR_INVALID_FILE: 'The source or destination changed, or the path is unavailable. Refresh and review the current version.',
   PENDING_TRANSFER: 'A transfer is waiting for storage confirmation. Resolve it before making another change.',
@@ -92,7 +94,7 @@ function render() {
 function inspect() {
   $('#inspector').hidden = !selected; if (!selected) return;
   const f = selected, history = state.history.filter(h => h.id === f.id).reverse();
-  $('#inspector').innerHTML = `<div class="eyebrow">FILE DETAILS</div><h2>${esc(f.path.split('/').pop())}</h2><p>${esc(connName(f.connection))} · version ${f.version} · ${bytes(f.size)}</p><button id="keep" class="primary">Open in desktop app ↗</button><button id="keep-local">Keep offline</button><button id="copy">Copy to storage…</button><h3>Rules attached</h3><span class="badge">${rules(f.restrictions)}</span><p>A copy keeps its original restrictions. A public destination must be approved for every restriction before any contents are sent.</p><select id="tighten"><option value="1">Add private restriction</option><option value="2">Add approved-region restriction</option><option value="3">Add both restrictions</option></select><button id="apply-rule">Add restriction</button><h3>Original sources</h3><div id="origins">Loading provenance…</div><h3>Verified content</h3><small>SHA-256 ${esc(f.digest)}</small><h3>Version history</h3>${history.map(h => `<div class="history-item"><b>Version ${h.version}</b> <small>${esc(h.kind)} · ${rules(h.restrictions)}</small><br><button data-history="${h.version}">Open separate copy</button>${h.version !== f.version ? `<button data-restore="${h.version}">Restore bytes</button>` : '<span class="badge">Current</span>'}</div>`).join('')}`;
+  $('#inspector').innerHTML = `<div class="eyebrow">FILE DETAILS</div><h2>${esc(f.path.split('/').pop())}</h2><p>${esc(connName(f.connection))} · version ${f.version} · ${bytes(f.size)}</p><button id="keep" class="primary">Open in desktop app ↗</button><button id="keep-local">Keep offline</button><button id="copy">Copy to storage…</button><button id="set-price">Set price…</button><h3>Rules attached</h3><span class="badge">${rules(f.restrictions)}</span><p>A copy keeps its original restrictions. A public destination must be approved for every restriction before any contents are sent.</p><select id="tighten"><option value="1">Add private restriction</option><option value="2">Add approved-region restriction</option><option value="3">Add both restrictions</option></select><button id="apply-rule">Add restriction</button><h3>Original sources</h3><div id="origins">Loading provenance…</div><h3>Verified content</h3><small>SHA-256 ${esc(f.digest)}</small><h3>Version history</h3>${history.map(h => `<div class="history-item"><b>Version ${h.version}</b> <small>${esc(h.kind)} · ${rules(h.restrictions)}</small><br><button data-history="${h.version}">Open separate copy</button>${h.version !== f.version ? `<button data-restore="${h.version}">Restore bytes</button>` : '<span class="badge">Current</span>'}</div>`).join('')}`;
   $('#keep').onclick = () => run(() => api('keep', { version: f.version, open: true }), 'Opened from your working folder. Save normally to sync edits.');
   $('#keep-local').onclick = () => run(() => api('keep', { version: f.version }), 'File is available in your working folder.');
   $('#copy').onclick = () => {
@@ -101,6 +103,7 @@ function inspect() {
     $('#copy-explanation').textContent = `${f.path} carries ${rules(f.restrictions).toLowerCase()} restrictions. Writ checks the destination before uploading and preserves its origin on the copy.`;
     $('#copy-form .form-error').textContent = ''; $('#copy-dialog').showModal();
   };
+  $('#set-price').onclick = () => showPriceDraft(f);
   $('#apply-rule').onclick = () => run(() => api('transfer', { connection: f.connection, path: f.path, source: f.version, expected: f.version, extra: Number($('#tighten').value), kind: 'restrict' }), 'Restriction added to the current version and retained in future copies.');
   $('#inspector').querySelectorAll('[data-history]').forEach(b => b.onclick = () => run(() => api('history', { version: Number(b.dataset.history) }), 'Historical bytes opened separately; current file retained.'));
   $('#inspector').querySelectorAll('[data-restore]').forEach(b => b.onclick = () => run(() => api('transfer', { connection: f.connection, path: f.path, source: Number(b.dataset.restore), expected: f.version, extra: 0, kind: 'restore' }), 'Historical bytes restored with all current restrictions retained.'));
@@ -110,6 +113,51 @@ function inspect() {
     $('#origins').innerHTML = origins.map(line => { const [id, version, mask] = line.split(':'); const source = state.history.find(h => h.id === Number(id) - 100000 && h.version === Number(version)); return `<div class="origin">${source ? esc(source.path) + '<br>' + esc(connName(source.connection)) : 'Origin ' + esc(id)} · version ${esc(version)}<br><span class="muted">${rules(Number(mask))}</span></div>`; }).join('');
   }).catch(() => { if ($('#origins')) $('#origins').textContent = 'Provenance is temporarily unavailable.'; });
 }
+let pricedFile;
+async function showPriceDraft(file) {
+  pricedFile = file;
+  const dialog = $('#price-dialog'), form = $('#price-form'), field = form.elements.price;
+  const button = form.querySelector('button[type="submit"]'), error = form.querySelector('.form-error');
+  const current = () => dialog.open && pricedFile === file;
+  $('#price-file').textContent = `${file.path} · version ${file.version}`;
+  field.value = '';
+  field.disabled = true;
+  button.disabled = true;
+  error.textContent = '';
+  dialog.showModal();
+  try {
+    const response = await fetch('/api/price-draft?version=' + file.version);
+    const saved = await response.json();
+    if (!current()) return;
+    if (!response.ok) throw Error(reasons[saved.code] || saved.error);
+    field.value = saved.cents ? (Number(saved.cents) / 100).toFixed(2) : '';
+    field.disabled = false;
+    button.disabled = false;
+    field.focus();
+  } catch (problem) {
+    if (current()) error.textContent = problem.message;
+  }
+}
+$('#price-dialog').addEventListener('close', () => { pricedFile = undefined; });
+$('#price-form').onsubmit = async event => {
+  event.preventDefault();
+  const form = event.currentTarget, file = pricedFile;
+  const button = form.querySelector('button[type="submit"]'), error = form.querySelector('.form-error');
+  button.disabled = true;
+  error.textContent = '';
+  try {
+    await api('price-draft', { version: file.version, price: form.elements.price.value.trim() });
+    if (pricedFile === file) {
+      $('#price-dialog').close();
+      notice(`Price draft saved for version ${file.version}.`, true);
+    }
+  } catch (problem) {
+    if (pricedFile === file) error.textContent = problem.message;
+  } finally {
+    if (pricedFile === file) button.disabled = false;
+  }
+};
+
 function showConnection() {
   $('#connection-form').reset(); $('#connection-form [name=id]').value = '';
   for (const name of ['name', 'endpoint', 'bucket', 'region']) if (setup.has(name)) $('#connection-form').elements[name].value = setup.get(name);
