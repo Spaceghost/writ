@@ -17,3 +17,8 @@ authenticated pricing writes, settlement and marketplace controls remain open.
 All 14 checks ran with Bend 2.0.39 and with generated JavaScript on
 OPTIPLEX3000. The combined drive suite matched the generated native CPU
 output. The core suite and existing proof driver also passed.
+
+`CheckoutPreviewTests.mjs` passed five real loopback HTTP checks on Linux
+and OPTIPLEX3000. It verifies the two Bend-backed 402 responses, refused
+payment, expiry, and an unknown route. The preview does not authenticate
+or settle payments.

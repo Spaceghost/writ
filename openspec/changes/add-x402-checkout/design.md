@@ -38,5 +38,21 @@ The Bend model in `writfs/drive/Checkout.bend` compares exact terms. Asset and
 payee identities name trusted canonical provider configuration. It does not
 allocate quote identifiers, authenticate a payment or issue a witness.
 
+Run the loopback preview to inspect the HTTP challenge from synthetic file
+and folder quotes. It uses Bend terms and dummy identifiers. It refuses
+payment attempts and serves no file or folder payload. From the repository
+root, using Bend 2.0.39:
+
+```sh
+writ_preview="$(mktemp -d)"
+bend examples/drive/CheckoutPreview.bend -o "$writ_preview/checkout-policy.mjs"
+node contrib/native-hosts/drive/CheckoutPreview.mjs "$writ_preview/checkout-policy.mjs"
+```
+
+The command prints two local URLs. Send a GET to either URL to inspect
+the HTTP 402 and its base64 `PAYMENT-REQUIRED` header. The preview expires
+two minutes after start. It is a development example outside the installer.
+
 [x402 v2 specification](https://github.com/x402-foundation/x402/blob/main/specs/x402-specification-v2.md)
+· [HTTP transport](https://github.com/x402-foundation/x402/blob/main/specs/transports-v2/http.md)
 · [Exact scheme](https://github.com/x402-foundation/x402/blob/main/specs/schemes/exact/scheme_exact.md)
