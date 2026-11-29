@@ -65,3 +65,8 @@ one online only. With the projection still mounted, Uninstall removed the
 app and online-only placeholder, cleared the recovery lease, and retained
 both the hydrated S3 bytes and an ordinary working file. These install actions
 used silent Setup. The existing console session's OneDrive continued running.
+
+Hosted run [46314105459](https://github.com/Spaceghost/writ/actions/runs/46314105459)
+failed before installing. The tray fixture had already used default Writ paths,
+and the installer probe correctly refused a used profile. The workflow now
+runs the installer probe first while the same S3 fixture is still available.

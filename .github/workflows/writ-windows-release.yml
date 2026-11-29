@@ -103,14 +103,6 @@ jobs:
           if ($LASTEXITCODE) { throw 'Cannot inspect native filters.' }
           & fsutil.exe usn queryjournal "$($env:SystemDrive)" | Out-File "$logs\journal.txt"
           if ($LASTEXITCODE) { throw 'An active NTFS USN journal is required.' }
-      - name: Exercise real HTTPS directory syncing and competing S3 clients
-        run: |
-          & "$env:RUNNER_TEMP\writ-release\build-1\Release\writ-directory-probe.exe" `
-            "$env:USERPROFILE\WritDirectoryExclusionProbe" | Tee-Object "$env:RUNNER_TEMP\writ-release\logs\directory-exclusion.txt"
-          if ($LASTEXITCODE) { throw 'Native directory exclusion probes failed.' }
-          ./contrib/native-hosts/windows/directory-sync/Smoke.ps1 `
-            -PackageDir "$env:RUNNER_TEMP\writ-release\payload" -OutputDir "$env:RUNNER_TEMP\writ-release\logs" `
-            -ProbeExe "$env:RUNNER_TEMP\writ-release\build-1\Release\writ-desktop-probe.exe"
       - name: Test exact packages and shared files against a real S3 service
         env:
           WRIT_BROWSER_CHANNEL: msedge
@@ -125,6 +117,14 @@ jobs:
             --output "$env:RUNNER_TEMP\writ-drive-fixture" --logs "$env:RUNNER_TEMP\writ-release\logs" `
             --playwright "$env:RUNNER_TEMP\writ-browser\node_modules\playwright\index.mjs"
           if ($LASTEXITCODE) { throw 'Shared desktop S3 acceptance failed.' }
+      - name: Exercise real HTTPS directory syncing and competing S3 clients
+        run: |
+          & "$env:RUNNER_TEMP\writ-release\build-1\Release\writ-directory-probe.exe" `
+            "$env:USERPROFILE\WritDirectoryExclusionProbe" | Tee-Object "$env:RUNNER_TEMP\writ-release\logs\directory-exclusion.txt"
+          if ($LASTEXITCODE) { throw 'Native directory exclusion probes failed.' }
+          ./contrib/native-hosts/windows/directory-sync/Smoke.ps1 `
+            -PackageDir "$env:RUNNER_TEMP\writ-release\payload" -OutputDir "$env:RUNNER_TEMP\writ-release\logs" `
+            -ProbeExe "$env:RUNNER_TEMP\writ-release\build-1\Release\writ-desktop-probe.exe"
       - name: Seal verified release assets and evidence
         run: |
           $ErrorActionPreference = 'Stop'
