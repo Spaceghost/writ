@@ -90,3 +90,12 @@ placeholder without a download and independently verified the staged bytes.
 Negative checks preserved an earlier copy and refused incomplete placeholders
 and alternate data streams before producing an observation. The native helper
 ran with test data, with no settings or OneDrive account changes.
+
+The folder-tree probe passed 45 native and 28 browser checks on the
+OptiPlex. It retained nested paths, Unicode names, empty files and empty
+directories and reported the same SHA-256 as an independent hash of the
+inventory. An overlong destination interrupted staging without a completion
+marker. Junctions and incomplete placeholders were refused before creating
+a bundle. The Windows helper was cross-compiled and run natively with
+bundled Node and real S3 fixture storage. This is a local byte-tree staging
+probe with no Windows cutover or restore step.

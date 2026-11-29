@@ -161,6 +161,36 @@ if (process.platform === 'win32') {
   await assert.rejects(stageRecovery(ordinary, unsupported), { code: 1 });
   await assert.rejects(lstat(unsupported), { code: 'ENOENT' });
   check('native recovery refuses an alternate stream before creating output');
+  const stageTree = (source, output) => promisify(execFile)(executable,
+    ['stage-recovery-tree', source, output], { windowsHide: true, timeout: 30000 });
+  const tree = join(parent, 'Original tree'), stagedTree = join(parent, 'Staged tree');
+  const nested = join(tree, 'Drafts');
+  await mkdir(join(nested, 'Empty folder'), { recursive: true });
+  await writeFile(join(nested, 'Résumé.txt'), stored);
+  await writeFile(join(tree, 'Empty file'), '');
+  const { stdout: treeResult } = await stageTree(tree, stagedTree);
+  const treeObservation = await readFile(join(stagedTree, 'observed'));
+  check('native folder recovery preserves nested names, bytes and empty entries',
+    (await readFile(join(stagedTree, 'files', 'Drafts', 'Résumé.txt'))).equals(stored) &&
+    (await lstat(join(stagedTree, 'files', 'Drafts', 'Empty folder'))).isDirectory() &&
+    (await lstat(join(stagedTree, 'files', 'Empty file'))).size === 0);
+  check('native folder recovery records a digest of the verified inventory',
+    treeResult.trim() === 'WRRT1 ' + createHash('sha256').update(treeObservation).digest('hex') &&
+    treeObservation.toString().includes(` ${stored.length} ${expectedHash}\tDrafts/Résumé.txt\n`));
+  await writeFile(join(tree, 'New file'), 'new work');
+  await assert.rejects(stageTree(tree, stagedTree), { code: 1 });
+  check('folder recovery preserves a prior bundle on retry',
+    (await readFile(join(stagedTree, 'observed'))).equals(treeObservation));
+  const interruptedTree = join(parent, 'R'.repeat(218 - parent.length - 1));
+  await assert.rejects(stageTree(tree, interruptedTree), { code: 1 });
+  await assert.rejects(lstat(join(interruptedTree, 'observed')), { code: 'ENOENT' });
+  check('an incomplete destination has no completed recovery observation',
+    (await lstat(interruptedTree)).isDirectory() && (await readFile(join(tree, 'New file'), 'utf8')) === 'new work');
+  await symlink(tree, join(nested, 'Link'), 'junction');
+  const unsafeTree = join(parent, 'Unsupported tree');
+  await assert.rejects(stageTree(tree, unsafeTree), { code: 1 });
+  await assert.rejects(lstat(unsafeTree), { code: 'ENOENT' });
+  check('folder recovery refuses linked entries before creating a bundle');
   const scanFolder = join(parent, 'Check');
   const linkedFolder = join(scanFolder, 'Linked');
   await mkdir(scanFolder);
@@ -181,6 +211,11 @@ if (process.platform === 'win32') {
     await assert.rejects(stageRecovery(first, offlineRecovery), { code: 1 });
     await assert.rejects(lstat(offlineRecovery), { code: 'ENOENT' });
     check('native recovery refuses an incomplete placeholder without hydration',
+      recovered.fetched === beforeList && requestedVersions.length === 0);
+    const offlineTree = join(parent, 'Offline tree');
+    await assert.rejects(stageTree(dirname(first), offlineTree), { code: 1 });
+    await assert.rejects(lstat(offlineTree), { code: 'ENOENT' });
+    check('folder recovery refuses incomplete placeholders without creating a bundle',
       recovered.fetched === beforeList && requestedVersions.length === 0);
     check('an ordinary Windows file open hydrates the exact S3 payload',
       (await readPlaceholder(first)).equals(stored) && recovered.fetched === beforeList + stored.length);

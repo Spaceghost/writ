@@ -68,14 +68,16 @@ Recovery reports original, target or diverged state. It cannot make an OS
 change. Authentication and construction of the scoped observations, the
 durable journal, and a final native compare at the effect remain host work.
 
-The Windows host now has a single-file recovery primitive. For example, a
-locally available draft can be copied to a new private directory, flushed,
-and checked against both the staged bytes and a reread of the source.
-The observation records the local volume, file identity, length and SHA-256.
-It is published after verification, and an existing copy is never replaced.
-Incomplete placeholders and unsupported links or additional data streams
-are refused. The primitive is tested through the native executable. It does
-not capture a whole folder, restore Windows metadata, or issue a Bend receipt.
+The Windows host can stage a local folder tree as a browsable copy. For
+example, a draft and its empty subfolder appear under the same relative
+names in a new private directory. The probe holds the source entries open,
+checks the staged bytes and checks the source bytes and directory membership
+again before publishing its observation. The manifest records local volume,
+file identity, path, length and SHA-256, and an existing copy is never replaced.
+Incomplete placeholders, unsupported links and additional data streams are
+refused. The preview is limited to 4,096 entries, 32 levels, 64 MiB per file
+and 1 GiB total. The probe does not duplicate Windows security metadata,
+prove an atomic filesystem snapshot, or issue a Bend receipt.
 
 ## Evidence
 

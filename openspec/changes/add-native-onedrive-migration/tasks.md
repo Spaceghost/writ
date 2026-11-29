@@ -40,7 +40,8 @@ placeholder and a junction. The dashboard displays the bounded observations
 on request. This is a top-level check, with complete comparison and backup
 coverage still open.
 
-The same native suite now checks one-file recovery staging, including exact
-readback, a duplicate destination, an empty file, alternate-stream refusal,
-and incomplete and hydrated placeholders. Whole-folder staging and issuance
-of a verified recovery receipt remain open.
+The native suite checks recovery staging for individual files and folder
+trees. It covers exact readback, repeat attempts, empty and nested entries,
+unsupported links, incomplete placeholders and a missing completion marker
+after a failed write. Binding the staged folder to an authenticated review,
+issuing a verified recovery receipt and restoring native settings remain open.

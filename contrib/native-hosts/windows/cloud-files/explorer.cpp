@@ -94,26 +94,50 @@ std::vector<Handle> pin_ancestors(const fs::path& path) {
     return pins;
 }
 
-void require_default_stream(const fs::path& path) {
+void require_default_stream(const fs::path& path, bool directory = false) {
     WIN32_FIND_STREAM_DATA stream{};
     FindHandle streams{FindFirstStreamW(path.c_str(), FindStreamInfoStandard, &stream, 0)};
+    if (directory && streams.value == INVALID_HANDLE_VALUE && GetLastError() == ERROR_HANDLE_EOF) return;
     check(streams.value != INVALID_HANDLE_VALUE, "read recovery stream list");
     if (wcscmp(stream.cStreamName, L"::$DATA") || FindNextStreamW(streams.value, &stream))
         throw Error("recovery source has an alternate data stream", ERROR_NOT_SUPPORTED);
     if (GetLastError() != ERROR_HANDLE_EOF) check(false, "check recovery stream list");
 }
 
-// Capture exactly one locally present byte stream. A successful byte copy is
-// a native observation for future folder staging, never a Bend backup receipt.
-void stage_recovery_file(const fs::path& source, const fs::path& destination) {
-    PlaceholderVisibility visible;
+void recovery_paths(const fs::path& source, const fs::path& destination) {
     wchar_t profile[MAX_PATH];
     hr(SHGetFolderPathW(nullptr, CSIDL_PROFILE, nullptr, SHGFP_TYPE_CURRENT, profile), "read recovery profile");
     if (!inside(source, canonical(profile)) || GetDriveTypeW(source.root_path().c_str()) != DRIVE_FIXED ||
         source.native().find_first_of(L"*?") != std::wstring::npos ||
-        destination.native().find_first_of(L"*?") != std::wstring::npos)
-        throw Error("recovery requires local user paths", ERROR_ACCESS_DENIED);
-    auto source_pins = pin_ancestors(source);
+        destination.native().find_first_of(L"*?") != std::wstring::npos ||
+        folded(source) == folded(destination) || inside(destination, source))
+        throw Error("recovery requires separate local user paths", ERROR_ACCESS_DENIED);
+}
+
+Handle recovery_output(const fs::path& destination) {
+    local_user_path(destination);
+    private_directory(destination, false);
+    return open(destination, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
+        OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS);
+}
+
+FILE_ID_INFO recovery_id(HANDLE file) {
+    FILE_ID_INFO result{};
+    check(GetFileInformationByHandleEx(file, FileIdInfo, &result, sizeof(result)), "read recovery identity");
+    return result;
+}
+
+std::string identity_row(const FILE_ID_INFO& id) {
+    return std::to_string(id.VolumeSerialNumber) + " " + hex(id.FileId.Identifier, sizeof(id.FileId.Identifier));
+}
+
+struct RecoveryFile {
+    Handle input;
+    FILE_ID_INFO id;
+    DWORD count;
+};
+
+RecoveryFile recovery_file(const fs::path& source) {
     auto meta = open(source, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, OPEN_EXISTING,
         FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL | FILE_FLAG_BACKUP_SEMANTICS);
     auto info = file_attributes(meta);
@@ -121,12 +145,10 @@ void stage_recovery_file(const fs::path& source, const fs::path& destination) {
     if (info.FileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_ENCRYPTED))
         throw Error("recovery requires a regular unencrypted file", ERROR_NOT_SUPPORTED);
     require_default_stream(source);
-    FILE_ID_INFO id{};
-    check(GetFileInformationByHandleEx(meta, FileIdInfo, &id, sizeof(id)), "read recovery file identity");
+    auto id = recovery_id(meta);
     auto input = open(source, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING,
         FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL);
-    FILE_ID_INFO reader{};
-    check(GetFileInformationByHandleEx(input, FileIdInfo, &reader, sizeof(reader)), "read recovery stream identity");
+    auto reader = recovery_id(input);
     if (reader.VolumeSerialNumber != id.VolumeSerialNumber ||
         memcmp(reader.FileId.Identifier, id.FileId.Identifier, sizeof(id.FileId.Identifier)))
         throw Error("recovery source identity changed", ERROR_FILE_INVALID);
@@ -134,37 +156,154 @@ void stage_recovery_file(const fs::path& source, const fs::path& destination) {
     check(GetFileSizeEx(input, &length), "read recovery length");
     if (length.QuadPart < 0 || length.QuadPart > explorer_limit)
         throw Error("recovery file exceeds 64 MiB", ERROR_FILE_TOO_LARGE);
-    auto count = static_cast<DWORD>(length.QuadPart);
-    Bytes bytes(std::max<DWORD>(count, 1));
-    if (count) read_exact(input, bytes.data(), count);
-    auto destination_pins = pin_ancestors(destination);
-    local_user_path(destination);
-    private_directory(destination, false);
-    auto destination_pin = open(destination, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
-        OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS);
-    auto payload = destination / L"payload";
-    auto expected = digest(bytes.data(), count);
-    durable_file(payload, bytes.data(), count);
-    auto copy = open(payload, GENERIC_READ, FILE_SHARE_READ);
-    LARGE_INTEGER copied{};
-    check(GetFileSizeEx(copy, &copied), "read recovery copy length");
-    if (copied.QuadPart != count) throw Error("recovery payload length changed", ERROR_WRITE_FAULT);
-    if (count) read_exact(copy, bytes.data(), count);
-    if (digest(bytes.data(), count) != expected)
-        throw Error("recovery payload readback mismatch", ERROR_WRITE_FAULT);
-    LARGE_INTEGER start{}, current{};
-    check(GetFileSizeEx(input, &current), "recheck recovery source length");
-    check(SetFilePointerEx(input, start, nullptr, FILE_BEGIN), "rewind recovery source");
-    if (current.QuadPart != count) throw Error("recovery source length changed", ERROR_WRITE_FAULT);
-    if (count) read_exact(input, bytes.data(), count);
-    if (digest(bytes.data(), count) != expected)
-        throw Error("recovery source changed during staging", ERROR_WRITE_FAULT);
-    std::string line = "WRRF1 " + std::to_string(id.VolumeSerialNumber) + " " +
-        hex(id.FileId.Identifier, sizeof(id.FileId.Identifier)) + " " + std::to_string(count) + " " + expected + "\n";
+    return {std::move(input), id, static_cast<DWORD>(length.QuadPart)};
+}
+
+std::string reread_digest(HANDLE file, Bytes& bytes, DWORD count) {
+    LARGE_INTEGER length{}, zero{};
+    check(GetFileSizeEx(file, &length), "recheck recovery length");
+    if (length.QuadPart != count) throw Error("recovery length changed", ERROR_WRITE_FAULT);
+    check(SetFilePointerEx(file, zero, nullptr, FILE_BEGIN), "rewind recovery bytes");
+    if (count) read_exact(file, bytes.data(), count);
+    return digest(bytes.data(), count);
+}
+
+std::string copy_recovery(const RecoveryFile& source, const fs::path& target) {
+    Bytes bytes(std::max<DWORD>(source.count, 1));
+    auto expected = reread_digest(source.input, bytes, source.count);
+    durable_file(target, bytes.data(), source.count);
+    auto copy = open(target, GENERIC_READ, FILE_SHARE_READ);
+    if (reread_digest(copy, bytes, source.count) != expected ||
+        reread_digest(source.input, bytes, source.count) != expected)
+        throw Error("recovery readback mismatch", ERROR_WRITE_FAULT);
+    return expected;
+}
+
+void publish_recovery(const fs::path& destination, const std::string& observation) {
     auto pending = destination / L"pending";
-    durable_file(pending, line.data(), static_cast<DWORD>(line.size()));
+    durable_file(pending, observation.data(), static_cast<DWORD>(observation.size()));
     check(MoveFileExW(pending.c_str(), (destination / L"observed").c_str(), MOVEFILE_WRITE_THROUGH), "publish recovery observation");
+}
+
+// A verified copy records native observations. It does not issue a Bend receipt.
+void stage_recovery_file(const fs::path& source, const fs::path& destination) {
+    PlaceholderVisibility visible;
+    recovery_paths(source, destination);
+    auto source_pins = pin_ancestors(source);
+    auto file = recovery_file(source);
+    auto destination_pins = pin_ancestors(destination);
+    auto destination_pin = recovery_output(destination);
+    auto expected = copy_recovery(file, destination / L"payload");
+    std::string line = "WRRF1 " + identity_row(file.id) + " " + std::to_string(file.count) + " " + expected + "\n";
+    publish_recovery(destination, line);
     std::cout << line;
+}
+
+constexpr size_t recovery_entries = 4096;
+constexpr unsigned long long recovery_total = 1024ull * 1024 * 1024;
+constexpr size_t recovery_depth = 32;
+
+struct RecoveryDirectory {
+    fs::path relative;
+    Handle pin;
+    std::vector<fs::path> children;
+};
+struct RecoveryMember {
+    fs::path relative;
+    RecoveryFile file;
+    std::string digest;
+};
+
+std::vector<fs::path> recovery_children(const fs::path& path) {
+    WIN32_FIND_DATAW data{};
+    FindHandle scan{FindFirstFileW((path / L"*").c_str(), &data)};
+    if (scan.value == INVALID_HANDLE_VALUE) {
+        if (GetLastError() == ERROR_FILE_NOT_FOUND) return {};
+        check(false, "open recovery directory");
+    }
+    std::vector<fs::path> children;
+    do {
+        if (!wcscmp(data.cFileName, L".") || !wcscmp(data.cFileName, L"..")) continue;
+        if (children.size() == recovery_entries) throw Error("recovery entry limit", ERROR_NOT_SUPPORTED);
+        std::wstring name(data.cFileName);
+        if (name.empty() || name.back() == L'.' || name.back() == L' ')
+            throw Error("recovery folder contains a Windows path alias", ERROR_INVALID_NAME);
+        children.emplace_back(name);
+    } while (FindNextFileW(scan.value, &data));
+    if (GetLastError() != ERROR_NO_MORE_FILES) check(false, "list recovery directory");
+    std::sort(children.begin(), children.end());
+    return children;
+}
+
+class RecoveryTree {
+    fs::path root;
+    std::vector<RecoveryDirectory> directories;
+    std::vector<RecoveryMember> files;
+    unsigned long long total = 0;
+public:
+    explicit RecoveryTree(const fs::path& path) : root(path) { visit({}, 0); }
+
+private:
+    void visit(const fs::path& relative, size_t depth) {
+        if (depth > recovery_depth || directories.size() + files.size() == recovery_entries)
+            throw Error("recovery tree limit", ERROR_NOT_SUPPORTED);
+        auto path = relative.empty() ? root : writ::canonical(root / relative);
+        auto pin = open(path, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_EXISTING,
+            FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL | FILE_FLAG_BACKUP_SEMANTICS);
+        auto info = file_attributes(pin);
+        require_local_data(info);
+        if (!(info.FileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+            if (relative.empty()) throw Error("recovery requires a folder", ERROR_DIRECTORY);
+            auto file = recovery_file(path);
+            total += file.count;
+            if (total > recovery_total) throw Error("recovery folder exceeds 1 GiB", ERROR_FILE_TOO_LARGE);
+            files.push_back({relative, std::move(file), {}});
+            return;
+        }
+        require_default_stream(path, true);
+        auto children = recovery_children(path);
+        directories.push_back({relative, std::move(pin), children});
+        for (const auto& child : children) visit(relative / child, depth + 1);
+    }
+
+public:
+    std::string stage(const fs::path& destination) {
+        auto tree = destination / L"files";
+        std::string manifest = "WRRT1\n";
+        for (const auto& directory : directories) {
+            auto output = directory.relative.empty() ? tree : writ::canonical(tree / directory.relative);
+            check(CreateDirectoryW(output.c_str(), nullptr), "stage recovery directory");
+            manifest += "D " + identity_row(recovery_id(directory.pin)) + "\t" + directory.relative.generic_u8string() + "\n";
+        }
+        for (auto& member : files) {
+            member.digest = copy_recovery(member.file, writ::canonical(tree / member.relative));
+            manifest += "F " + identity_row(member.file.id) + " " + std::to_string(member.file.count) + " " +
+                member.digest + "\t" + member.relative.generic_u8string() + "\n";
+        }
+        for (const auto& member : files) {
+            Bytes bytes(std::max<DWORD>(member.file.count, 1));
+            if (reread_digest(member.file.input, bytes, member.file.count) != member.digest)
+                throw Error("recovery source changed during folder staging", ERROR_WRITE_FAULT);
+        }
+        for (const auto& directory : directories) {
+            auto path = directory.relative.empty() ? root : root / directory.relative;
+            if (recovery_children(path) != directory.children)
+                throw Error("recovery folder changed during staging", ERROR_WRITE_FAULT);
+        }
+        return manifest;
+    }
+};
+
+void stage_recovery_tree(const fs::path& source, const fs::path& destination) {
+    PlaceholderVisibility visible;
+    recovery_paths(source, destination);
+    auto source_pins = pin_ancestors(source);
+    RecoveryTree tree(source);
+    auto destination_pins = pin_ancestors(destination);
+    auto destination_pin = recovery_output(destination);
+    auto observation = tree.stage(destination);
+    publish_recovery(destination, observation);
+    std::cout << "WRRT1 " << digest(observation.data(), observation.size()) << '\n';
 }
 
 std::string registration_identity(const std::wstring& nonce) {
@@ -438,6 +577,7 @@ int wmain(int argc, wchar_t** argv) {
         else if (argc == 3) Explorer(canonical(argv[1]), registration_identity(argv[2])).run();
         else if (argc == 4 && !wcscmp(argv[1], L"cleanup")) cleanup(canonical(argv[2]), registration_identity(argv[3]));
         else if (argc == 4 && !wcscmp(argv[1], L"stage-recovery-file")) stage_recovery_file(canonical(argv[2]), canonical(argv[3]));
+        else if (argc == 4 && !wcscmp(argv[1], L"stage-recovery-tree")) stage_recovery_tree(canonical(argv[2]), canonical(argv[3]));
         else throw Error("expected an Explorer root and registration identity", ERROR_INVALID_PARAMETER);
         return 0;
     } catch (const std::exception& error) {
