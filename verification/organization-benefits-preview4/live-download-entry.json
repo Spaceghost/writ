@@ -1,0 +1,37 @@
+{
+  "site": "https://spacegho.st/writ/",
+  "source": "d24eb21684ee61c40123b3db72c2ce1122459ec9",
+  "assetHashes": {
+    "index.html": "2f3b1a35ab7156f0085a174830714a8ea94a531971c3e02b926010e49f51a522",
+    "style.css": "e3c1bc023ace1bb7aaf6cc9cdd926ddd0648b66406809a827532833b38518814",
+    "site.js": "fd3049f663ac8fa6647b1ce68968ab6e703ea6f5248e3e393a1533a1e5d9d9c3",
+    "mark.svg": "a3beea32d805bad5edfc135e36f5ec5f7097784ac1368a3b6c431830733d2794"
+  },
+  "layouts": [
+    {
+      "width": 1440,
+      "height": 900,
+      "javaScriptEnabled": true,
+      "installerY": 717
+    },
+    {
+      "width": 390,
+      "height": 844,
+      "javaScriptEnabled": false,
+      "installerY": 500
+    },
+    {
+      "width": 320,
+      "height": 700,
+      "javaScriptEnabled": false,
+      "installerY": 599
+    }
+  ],
+  "worker": "writ-site",
+  "deployment": "222b0d2d-a0b4-495c-8b93-bc020bf5ed70",
+  "version": "6ad72d91-72e6-4ce1-8eee-94a4f679ee20",
+  "previous_version": "978d9721-46ca-4581-8c7b-65548e52430c",
+  "active_percentage": 100,
+  "bundle_sha256": "7d56a1df814a75e9e99506408662c7f02445f16961f2b1042596279b8147cf64",
+  "html_comparison": "Removed only the observed Cloudflare-injected challenge script."
+}
