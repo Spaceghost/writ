@@ -131,7 +131,9 @@ try {
   await connect('Public destination', 'public', 0);
   check('connection form verifies two real storage destinations');
   await page.locator('[data-connection="1"]').click(); await page.locator('#examples').click();
-  await page.locator('#files tr').filter({ hasText: 'project-notes.txt' }).waitFor({ state: 'visible', timeout: 60000 });
+  const openExamples = page.getByRole('button', { name: 'Open Examples', exact: true });
+  await openExamples.waitFor({ state: 'visible', timeout: 60000 });
+  await page.screenshot({ path: join(evidence, 'folder-browser.png'), fullPage: true });
   let mount, initialOnlineRoot;
   if (process.platform === 'win32') {
     mount = () => page.evaluate(async () => {
@@ -146,12 +148,30 @@ try {
     const again = await mount();
     check('opening again reuses the same online folder', again.status === 200 && again.body.root === body.root);
   } else check('Linux dashboard leaves the Windows online folder control hidden', !await page.locator('#online-folder').isVisible());
-  const fileButton = page.getByRole('button', { name: 'Examples/project-notes.txt', exact: true });
+  const price = page.getByRole('dialog', { name: 'Set a price draft' });
+  const folderDraft = page.waitForResponse(response => new URL(response.url()).pathname === '/api/folder-price-draft');
+  await page.getByRole('button', { name: 'Set price on Examples', exact: true }).click();
+  const reviewedFolder = await (await folderDraft).json();
+  await price.getByText('2 files in this snapshot', { exact: true }).click();
+  check('folder row starts a price draft for the reviewed revisions without opening the folder',
+    reviewedFolder.members.length === 2 && await page.locator('[data-folder="Examples"]').isVisible() &&
+    await price.getByText(/Examples\/project-notes.txt · version/).isVisible());
+  await price.getByLabel('Price (USDC)').fill('2.50');
+  await price.getByRole('button', { name: 'Save draft' }).click();
+  await price.waitFor({ state: 'hidden' });
+  await openExamples.press('Enter');
+  const trail = page.getByRole('navigation', { name: 'Folder path' });
+  const fileButton = page.getByRole('button', { name: 'project-notes.txt', exact: true });
+  check('keyboard opens a folder with its name and breadcrumb',
+    await page.locator('#folder-heading').evaluate(heading => heading.textContent === 'Examples' && heading === document.activeElement) &&
+    await trail.locator('[aria-current="location"]').textContent() === 'Examples' && await fileButton.isVisible());
+  await trail.getByRole('button', { name: 'Private workspace', exact: true }).click();
+  check('breadcrumb returns to the storage root', await openExamples.isVisible() && !await fileButton.isVisible());
+  await openExamples.click();
   await fileButton.focus();
   await fileButton.press('Enter');
   check('keyboard selection keeps file focus and exposes its details', await fileButton.evaluate(button =>
     button === document.activeElement && button.getAttribute('aria-expanded') === 'true'));
-  const price = page.getByRole('dialog', { name: 'Set a price draft' });
   await page.getByRole('button', { name: 'Set price…', exact: true }).click();
   await price.getByLabel('Price (USDC)').fill('1.05');
   await price.getByRole('button', { name: 'Save draft' }).click();
@@ -163,16 +183,6 @@ try {
   await page.keyboard.press('Escape');
   await price.waitFor({ state: 'hidden' });
   const folderPrice = page.getByRole('button', { name: 'Set folder price…', exact: true });
-  const folderDraft = page.waitForResponse(response => new URL(response.url()).pathname === '/api/folder-price-draft');
-  await folderPrice.click();
-  const reviewedFolder = await (await folderDraft).json();
-  await price.getByText('2 files in this snapshot', { exact: true }).click();
-  check('folder price draft displays each reviewed file revision',
-    reviewedFolder.members.length === 2 &&
-    await price.getByText(/Examples\/project-notes.txt · version/).isVisible());
-  await price.getByLabel('Price (USDC)').fill('2.50');
-  await price.getByRole('button', { name: 'Save draft' }).click();
-  await price.waitFor({ state: 'hidden' });
   await folderPrice.click();
   await page.waitForFunction(() => document.querySelector('#price-form [name=price]').value === '2.50');
   await price.getByText('2 files in this snapshot', { exact: true }).click();
@@ -202,6 +212,10 @@ try {
   check('adding a folder member withdraws the draft from the new snapshot and refuses the old snapshot',
     afterCopy.current.members.length === 3 && afterCopy.current.cents === null &&
     afterCopy.current.snapshot !== reviewedFolder.snapshot && afterCopy.status === 400 && afterCopy.code === 'STALE_PRICE_DRAFT');
+  await page.locator('#file-picker').setInputFiles({ name: 'folder-upload.txt', mimeType: 'text/plain', buffer: Buffer.from('Saved in Examples.\n') });
+  await page.getByRole('button', { name: 'folder-upload.txt', exact: true }).waitFor();
+  const added = await page.evaluate(() => fetch('/api/status').then(response => response.json()));
+  check('Add files uploads into the folder currently open', added.files.some(file => file.connection === 1 && file.path === 'Examples/folder-upload.txt'));
   await page.locator('#keep-local').click();
   await page.waitForFunction(() => document.querySelector('#notice').textContent.includes('available in your working folder'));
   const status = await page.evaluate(() => fetch('/api/status').then(r => r.json()));
@@ -238,6 +252,15 @@ try {
   check('history control restores actual old bytes without dropping newer restrictions', await page.locator('#inspector .badge').first().textContent() === 'Private + region');
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: join(evidence, 'files-and-provenance.png'), fullPage: true });
+  await page.locator('#copy').click();
+  await page.locator('#copy-form [name=path]').fill('Examples/Archive/notes.txt');
+  await page.locator('#copy-form [type=submit]').click();
+  await page.locator('#copy-dialog').waitFor({ state: 'hidden', timeout: 60000 });
+  await page.getByRole('button', { name: 'Open Archive', exact: true }).click();
+  check('nested folders show only immediate children and expose the parent breadcrumb',
+    await trail.locator('[aria-current="location"]').textContent() === 'Archive' &&
+    await trail.getByRole('button', { name: 'Examples', exact: true }).isVisible() &&
+    await page.getByRole('button', { name: 'notes.txt', exact: true }).isVisible() && !await fileButton.isVisible());
   await page.locator('#activity-tab').click();
   check('Activity shows transfer totals and announces its active view', await page.locator('#downloaded').isVisible()
     && await page.locator('#activity-tab').getAttribute('aria-current') === 'page');
@@ -246,6 +269,10 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: join(evidence, 'mobile.png'), fullPage: true });
   check('narrow window has no horizontal page overflow', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.locator('[data-connection="1"]').click();
+  await openExamples.click();
+  check('narrow folder view retains the breadcrumb and stays within the window',
+    await trail.isVisible() && await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   const origin = new URL(session.url).origin;
   check('unauthenticated API calls are refused', (await fetch(origin + '/api/status')).status === 401);
   const token = new URL(session.url).hash.split('=')[1];

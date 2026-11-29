@@ -37,6 +37,11 @@ The folder draft includes an exact manifest of current file revisions.
 isolation. `BrowserSmoke.mjs` reviews and saves a two-file folder, then checks
 that adding a third file makes the old draft inapplicable.
 The OptiPlex passed 34 browser and 45 native checks with these changes.
+The folder browser adds a price action directly to the folder row and to the
+open folder. `BrowserSmoke.mjs` exercises nested folders, keyboard navigation,
+and uploads to the current folder. The first narrow-window probe exposed a
+hidden storage selector. The corrected UI passed 39 browser checks and 45
+native checks on the OptiPlex, including navigation at 390 px.
 
 `AuctionTests.bend` exercises the Bend auction transitions with synthetic
 monitor inputs. It covers the deadline, reserve, tie order, replayed events,

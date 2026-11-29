@@ -10,6 +10,15 @@
 }
 .file-name:hover { background: transparent; text-decoration: underline; }
 .file-name span { padding-right: 4px; }
+.folder-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 14px; }
+.folder-bar > button, .price-folder-row { font-size: 12px; white-space: nowrap; }
+.folder-count { display: block; padding-inline-start: 18px; color: var(--muted); font-weight: 400; }
+.row-action { text-align: end; }
+#folder-trail { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 0; margin: 0; list-style: none; overflow-wrap: anywhere; }
+#folder-trail li + li::before { content: '›'; color: var(--muted); margin-inline-end: 6px; }
+#folder-trail button { padding: 4px 6px; border: 0; color: var(--green); }
+#folder-trail [aria-current] { font-weight: 600; }
+#folder-heading:focus { outline-offset: 4px; }
 .review-section { border-top: 1px solid var(--line); padding-top: 14px; margin-top: 18px; }
 .review-section h3 { font-size: 13px; margin: 0 0 8px; }
 #onedrive-local { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 0; font-size: 12px; }
@@ -49,6 +58,9 @@
 @media (max-width: 760px) {
   .toolbar { flex-wrap: wrap; justify-content: flex-start; }
   .file-list { width: 100%; overflow-x: auto; }
+  .sidebar #connections { display: flex; gap: 6px; overflow-x: auto; }
+  .sidebar .connection { flex: 0 0 auto; width: auto; max-width: 100%; }
+  .sidebar #connect { display: block; width: max-content; }
   footer { display: grid; gap: 6px; overflow-wrap: anywhere; }
   .sidebar-bottom:has(#review-onedrive:not([hidden])) { display: block; padding-top: 0; }
   .sidebar-bottom:has(#review-onedrive:not([hidden])) > :not(#review-onedrive) { display: none; }

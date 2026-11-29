@@ -28,6 +28,7 @@ its connection, identity, revision and verified content digest. A folder
 draft covers its exact connection, relative path and current member manifest.
 The dialog shows the included paths and revisions. Saving checks the
 requested scope against the app's current catalog and a fresh storage read.
+Sellers can open the draft from a folder row or from the open folder's toolbar.
 The decimal USDC amount is stored as integer hundredths on this device.
 Drafts carry no payout address or public listing. Explorer and web seller
 controls and publication remain open.

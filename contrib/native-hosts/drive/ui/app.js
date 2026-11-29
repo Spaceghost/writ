@@ -12,7 +12,7 @@ const reasons = { DESTINATION_POLICY: 'This destination is not approved for all 
   PENDING_TRANSFER: 'A transfer is waiting for storage confirmation. Resolve it before making another change.',
   INVALID_CONNECTION_OR_PENDING: 'Finish the pending transfer before changing connection approvals.',
   CONTENT_MISMATCH: 'Stored bytes did not match the authorized file. The version remains unconfirmed.' };
-let state = null, snapshot, selected = null, connection = 0, tab = 'files', busy = 0;
+let state = null, snapshot, selected = null, connection = 0, folderPath = '', tab = 'files', busy = 0;
 const setup = new URLSearchParams(location.search);
 const connName = id => state?.connections.find(c => c.id === id)?.name || `Storage ${id}`;
 function notice(message, success = false) { $('#notice').textContent = message; $('#notice').className = success ? 'success' : ''; $('#notice').hidden = !message; }
@@ -37,6 +37,78 @@ async function refresh() {
 }
 function options(items, chosen = 0) { return items.map(c => `<option value="${c.id}" ${c.id === chosen ? 'selected' : ''}>${esc(c.name)} · ${rules(c.clearance)}</option>`).join(''); }
 function switchTab(next) { tab = next; render(); }
+function goToFolder(path) {
+  folderPath = path;
+  selected = null;
+  render();
+  $('#folder-heading').focus({ preventScroll: true });
+}
+function priceFolder(id, path) {
+  return showPriceDraft({ path, connection: id, label: path ? `${path}/ · ${connName(id)}` : connName(id) });
+}
+function renderFolders(files) {
+  const parts = folderPath ? folderPath.split('/') : [];
+  $('#folder-heading').textContent = parts.at(-1) || (connection ? connName(connection) : 'All files');
+  $('#folder-caption').textContent = connection ? `Working folder: ${state.folder}/${connection}` : 'Select a file to inspect its rules, origin and history.';
+  $('#folder-bar').hidden = !parts.length;
+  const trail = $('#folder-trail');
+  const names = [connName(connection), ...parts];
+  trail.innerHTML = parts.length ? names.map((name, index) => index === parts.length
+    ? `<li aria-current="location">${esc(name)}</li>`
+    : `<li><button type="button" data-level="${index}">${esc(name)}</button></li>`).join('') : '';
+  trail.querySelectorAll('button').forEach(button => {
+    button.onclick = () => goToFolder(parts.slice(0, Number(button.dataset.level)).join('/'));
+  });
+  $('#price-current-folder').hidden = !files.length;
+  $('#price-current-folder').onclick = () => priceFolder(connection, folderPath);
+}
+function renderFiles() {
+  const entries = state.files.filter(file => !connection || file.connection === connection);
+  while (folderPath && !entries.some(file => file.path.startsWith(folderPath + '/')))
+    folderPath = folderPath.split('/').slice(0, -1).join('/');
+  const prefix = folderPath ? folderPath + '/' : '';
+  const inside = entries.filter(file => file.path.startsWith(prefix));
+  const folders = new Map(), visible = [];
+  for (const file of inside) {
+    const name = file.path.slice(prefix.length);
+    const slash = connection ? name.indexOf('/') : -1;
+    if (slash < 0) visible.push({ file, name });
+    else {
+      const child = name.slice(0, slash);
+      folders.set(child, (folders.get(child) || 0) + 1);
+    }
+  }
+  renderFolders(inside);
+  if (selected) selected = visible.find(entry => entry.file.id === selected.id)?.file || null;
+  $('#no-files').hidden = !!inside.length;
+  $('#file-actions').hidden = !folders.size;
+  const list = $('#files'), focused = document.activeElement;
+  const focusedRow = focused.closest('#files tr');
+  const folderRows = [...folders].sort(([a], [b]) => a.localeCompare(b)).map(([name, count]) =>
+    `<tr data-folder="${esc(name)}"><td><button type="button" class="file-name" aria-label="Open ${esc(name)}"><span aria-hidden="true">▸</span> ${esc(name)}</button><small class="folder-count">${counted(count, 'file')}</small></td><td>${esc(connName(connection))}</td><td colspan="3"></td><td class="row-action"><button type="button" class="price-folder-row" aria-label="Set price on ${esc(name)}">Set price…</button></td></tr>`);
+  const fileRows = visible.map(({ file, name }) => {
+    const active = selected?.id === file.id;
+    return `<tr data-file="${file.id}" class="${active ? 'selected' : ''}"><td><button type="button" class="file-name" aria-controls="inspector" aria-expanded="${active}"><span aria-hidden="true">▤</span> ${esc(name)}</button></td><td>${esc(connName(file.connection))}</td><td><span class="badge ${file.restrictions ? '' : 'public'}">${rules(file.restrictions)}</span></td><td>${esc(file.status)}</td><td>${bytes(file.size)}</td>${folders.size ? '<td></td>' : ''}</tr>`;
+  });
+  list.innerHTML = folderRows.concat(fileRows).join('');
+  list.querySelectorAll('[data-folder]').forEach(row => {
+    const path = prefix + row.dataset.folder;
+    const open = row.querySelector('.file-name'), price = row.querySelector('.price-folder-row');
+    row.onclick = () => goToFolder(path);
+    price.onclick = event => { event.stopPropagation(); priceFolder(connection, path); };
+    if (row.dataset.folder === focusedRow?.dataset.folder)
+      (focused.classList.contains('price-folder-row') ? price : open).focus({ preventScroll: true });
+  });
+  list.querySelectorAll('[data-file]').forEach(row => {
+    row.onclick = () => {
+      const file = visible.find(entry => entry.file.id === Number(row.dataset.file))?.file;
+      selected = file?.id === selected?.id ? null : file;
+      render();
+    };
+    if (row.dataset.file === focusedRow?.dataset.file) row.querySelector('button').focus({ preventScroll: true });
+  });
+  inspect();
+}
 function render() {
   $('#review-onedrive').hidden = !state.oneDriveAvailable;
   const connected = state.connections.length > 0;
@@ -59,32 +131,14 @@ function render() {
     $(`#${name}-view`).hidden = !active;
   }
   $('#connections').innerHTML = state.connections.map(c => `<button class="connection ${connection === c.id ? 'active' : ''}" data-connection="${c.id}">☁ <span>${esc(c.name)}</span>${c.enabled ? '' : 'Ⅱ'}</button>`).join('');
-  $('#connections').querySelectorAll('button').forEach(button => button.onclick = () => { connection = Number(button.dataset.connection); tab = 'files'; selected = null; render(); });
+  $('#connections').querySelectorAll('button').forEach(button => button.onclick = () => { connection = Number(button.dataset.connection); tab = 'files'; goToFolder(''); });
   $('#sync-state').textContent = state.pending ? 'Waiting for confirmation' : state.problem ? 'Needs attention' : state.paused ? 'Syncing paused' : state.connections.length ? 'Watching your working folder' : 'Ready to connect';
   $('#pause').textContent = state.paused ? 'Resume syncing' : 'Pause syncing';
   $('#folder-path').textContent = state.folder; $('#file-count').textContent = state.files.length;
   $('#downloaded').textContent = bytes(state.fetched); $('#uploaded').textContent = bytes(state.sent);
   $('#pending').hidden = !state.pending;
   if (state.pending) { $('#pending').innerHTML = `<b>${esc(state.pending.path)}</b> — authorized, awaiting verified storage confirmation. <button id="retry">Retry / reconcile</button>`; $('#retry').onclick = () => run(() => api('retry'), 'Storage confirmation reconciled.'); }
-  $('#folder-heading').textContent = connection ? connName(connection) : 'All files';
-  $('#folder-caption').textContent = connection ? `Working folder: ${state.folder}/${connection}` : 'Select a file to inspect its rules, origin and history.';
-  const files = state.files.filter(f => !connection || f.connection === connection);
-  if (selected) selected = files.find(file => file.id === selected.id) || null;
-  $('#no-files').hidden = !!files.length;
-  const focusedFile = document.activeElement.closest('#files [data-file]')?.dataset.file;
-  $('#files').innerHTML = files.map(file => {
-    const active = selected?.id === file.id;
-    return `<tr data-file="${file.id}" class="${active ? 'selected' : ''}"><td><button type="button" class="file-name" aria-controls="inspector" aria-expanded="${active}"><span aria-hidden="true">▤</span> ${esc(file.path)}</button></td><td>${esc(connName(file.connection))}</td><td><span class="badge ${file.restrictions ? '' : 'public'}">${rules(file.restrictions)}</span></td><td>${esc(file.status)}</td><td>${bytes(file.size)}</td></tr>`;
-  }).join('');
-  $('#files').querySelectorAll('tr').forEach(row => {
-    row.onclick = () => {
-      const file = files.find(entry => entry.id === Number(row.dataset.file));
-      selected = file?.id === selected?.id ? null : file;
-      render();
-    };
-    if (row.dataset.file === focusedFile) row.querySelector('button').focus({ preventScroll: true });
-  });
-  inspect();
+  renderFiles();
   $('#activity').innerHTML = [...state.activity].reverse().map(item => `<article class="activity-item"><time>${esc(new Date(item.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }))}</time><div><span class="badge ${['denied', 'attention'].includes(item.kind) ? 'warn' : ''}">${esc(item.kind)}</span></div><div><b>${esc(item.path || (item.destination ? connName(item.destination) : 'Workspace'))}</b><p>${esc(reasons[item.detail] || item.detail)}</p>${item.destination ? `<small>Destination: ${esc(connName(item.destination))}</small>` : ''}</div></article>`).join('') || '<p class="muted">Activity appears here as you use Writ.</p>';
   $('#storage-cards').innerHTML = state.connections.map(c => `<article class="storage-card"><h2>☁ ${esc(c.name)} ${c.id === 1 ? '<span class="badge">Workspace catalog</span>' : ''}</h2><p>${esc(c.endpoint)} · ${esc(c.bucket)}</p><div class="columns"><label>Approved to receive<select data-clearance="${c.id}"><option value="0" ${c.clearance === 0 ? 'selected' : ''}>Public files only</option><option value="1" ${c.clearance === 1 ? 'selected' : ''}>Private files</option><option value="3" ${c.clearance === 3 ? 'selected' : ''}>Private + approved region</option></select></label><button data-save="${c.id}">Save approvals</button><button data-toggle="${c.id}">${c.enabled ? 'Disable new transfers' : 'Enable transfers'}</button></div>${!c.configured ? '<p class="form-error">Credentials for this connection are needed on this device.</p><button data-credentials="${c.id}">Add credentials</button>' : ''}</article>`).join('');
   $('#storage-cards').querySelectorAll('[data-credentials]').forEach(b => b.onclick = () => { const c = state.connections.find(c => c.id === Number(b.dataset.credentials)); showConnection(); $('#connection-form [name=id]').value = c.id; $('#connection-form [name=name]').value = c.name; $('#connection-form [name=clearance]').value = c.clearance; });
@@ -104,10 +158,11 @@ function inspect() {
     $('#copy-form .form-error').textContent = ''; $('#copy-dialog').showModal();
   };
   $('#set-price').onclick = () => showPriceDraft({ version: f.version, label: `${f.path} · version ${f.version}` });
-  $('#set-folder-price').onclick = () => {
-    const path = f.path.split('/').slice(0, -1).join('/');
-    showPriceDraft({ path, connection: f.connection, label: path ? `${path}/ · ${connName(f.connection)}` : connName(f.connection) });
-  };
+  const parentFolder = f.path.split('/').slice(0, -1).join('/');
+  const folderAction = $('#set-folder-price');
+  folderAction.hidden = !!folderPath;
+  folderAction.textContent = parentFolder ? 'Set folder price…' : 'Set storage price…';
+  folderAction.onclick = () => priceFolder(f.connection, parentFolder);
   $('#apply-rule').onclick = () => run(() => api('transfer', { connection: f.connection, path: f.path, source: f.version, expected: f.version, extra: Number($('#tighten').value), kind: 'restrict' }), 'Restriction added to the current version and retained in future copies.');
   $('#inspector').querySelectorAll('[data-history]').forEach(b => b.onclick = () => run(() => api('history', { version: Number(b.dataset.history) }), 'Historical bytes opened separately; current file retained.'));
   $('#inspector').querySelectorAll('[data-restore]').forEach(b => b.onclick = () => run(() => api('transfer', { connection: f.connection, path: f.path, source: Number(b.dataset.restore), expected: f.version, extra: 0, kind: 'restore' }), 'Historical bytes restored with all current restrictions retained.'));
@@ -190,7 +245,7 @@ document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.close
 $('#connection-form').onsubmit = async event => {
   event.preventDefault(); const form = event.currentTarget, button = form.querySelector('[type=submit]'); button.disabled = true;
   const input = Object.fromEntries(new FormData(form)); input.clearance = Number(input.clearance); if (input.id) input.id = Number(input.id); else delete input.id;
-  try { connection = await api('connect', input); form.reset(); $('#connection-dialog').close(); notice('Connected. Conditional storage writes verified.', true); await refresh(); }
+  try { connection = await api('connect', input); folderPath = ''; selected = null; tab = 'files'; form.reset(); $('#connection-dialog').close(); notice('Connected. Conditional storage writes verified.', true); await refresh(); }
   catch (error) { form.querySelector('.form-error').textContent = error.message; }
   finally { button.disabled = false; }
 };
@@ -200,7 +255,7 @@ $('#copy-form').onsubmit = async event => {
   catch (error) { form.querySelector('.form-error').textContent = error.message; await refresh(); }
   finally { button.disabled = false; }
 };
-$('#files-tab').onclick = () => { connection = 0; switchTab('files'); }; $('#activity-tab').onclick = () => switchTab('activity'); $('#storage-tab').onclick = () => switchTab('storage');
+$('#files-tab').onclick = () => { connection = 0; tab = 'files'; goToFolder(''); }; $('#activity-tab').onclick = () => switchTab('activity'); $('#storage-tab').onclick = () => switchTab('storage');
 $('#open-folder').onclick = () => run(() => api('open-folder'));
 $('#online-folder').onclick = () => run(() => api('online-folder'),
   'Opened the online preview in Explorer. To edit and sync a file, use Open in desktop app.');
@@ -225,13 +280,14 @@ $('#upload').onclick = () => $('#file-picker').click();
 $('#file-picker').onchange = event => run(async () => {
   const destination = state.connections.find(c => c.id === connection) || state.connections.find(c => c.enabled && c.configured);
   if (!destination) throw Error('Choose a connected storage destination.');
+  const prefix = folderPath ? folderPath + '/' : '';
   for (const file of event.target.files) {
     if (file.size > 67108864) throw Error('The current desktop preview supports files up to 64 MiB.');
-    await api('upload', {}, { bytes: await file.arrayBuffer(), headers: { 'Content-Type': 'application/octet-stream', 'X-Writ-File': JSON.stringify({ connection: destination.id, path: file.name, extra: destination.clearance, expected: 0 }) } });
+    await api('upload', {}, { bytes: await file.arrayBuffer(), headers: { 'Content-Type': 'application/octet-stream', 'X-Writ-File': JSON.stringify({ connection: destination.id, path: prefix + file.name, extra: destination.clearance, expected: 0 }) } });
   }
   event.target.value = '';
 }, 'Files uploaded and verified. Select one to inspect its rules.');
-$('#examples').onclick = () => run(() => api('examples', { connection: connection || state.connections.find(c => c.enabled && c.configured)?.id }), 'Sample files were written to your storage. Try copying the private file to a public-only destination, then inspect Activity.');
+$('#examples').onclick = () => run(() => api('examples', { connection: connection || state.connections.find(c => c.enabled && c.configured)?.id }), 'Sample files are ready in Examples.');
 $('#browse').onclick = () => { $('#import-storage').innerHTML = options(state.connections.filter(c => c.configured), connection); $('#import-results').textContent = ''; $('#import-dialog .form-error').textContent = ''; $('#import-dialog').showModal(); };
 $('#import-list').onsubmit = async event => {
   event.preventDefault(); const id = Number($('#import-storage').value), prefix = $('#import-prefix').value;
