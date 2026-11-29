@@ -259,19 +259,22 @@ export class Broker {
     await this.refresh();
     const file = this.view().files.find(f => f.version === version);
     if (!file) throw Error('Version not found.');
+    if (!this.policy.readable(this.state, version)) throw new DecisionError('READ_NOT_ALLOWED');
     const path = await this.localPath(file), key = `${file.connection}/${file.path}`;
-    const bytes = await this.fetch(file);
+    let downloaded = false;
     try {
       const existing = await this.snapshot(path);
       if (existing.digest !== file.digest) throw Error('Local file differs. Its edits are retained; use History to open a separate copy.');
     } catch (error) {
       if (!missing(error)) throw error;
+      const bytes = await this.fetch(file);
       const fd = await open(path, 'wx', 0o600);
       try { await fd.writeFile(bytes); await fd.sync(); } finally { await fd.close(); }
+      downloaded = true;
     }
     this.local[key] = { version: file.version, digest: file.digest };
     await atomic(join(this.directory, 'local.json'), JSON.stringify(this.local));
-    await this.event('downloaded', 'Available in your working folder. Local edits will sync.', file);
+    if (downloaded) await this.event('downloaded', 'Available in your working folder. Local edits will sync.', file);
     if (launch) await openNative(path);
     return path;
   }

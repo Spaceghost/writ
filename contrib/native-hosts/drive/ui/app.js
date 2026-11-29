@@ -9,7 +9,7 @@ const reasons = { DESTINATION_POLICY: 'This destination is not approved for all 
   PENDING_TRANSFER: 'A transfer is waiting for storage confirmation. Resolve it before making another change.',
   INVALID_CONNECTION_OR_PENDING: 'Finish the pending transfer before changing connection approvals.',
   CONTENT_MISMATCH: 'Stored bytes did not match the authorized file. The version remains unconfirmed.' };
-let state = null, selected = null, connection = 0, tab = 'files', busy = 0;
+let state = null, snapshot, selected = null, connection = 0, tab = 'files', busy = 0;
 const setup = new URLSearchParams(location.search);
 const connName = id => state?.connections.find(c => c.id === id)?.name || `Storage ${id}`;
 function notice(message, success = false) { $('#notice').textContent = message; $('#notice').className = success ? 'success' : ''; $('#notice').hidden = !message; }
@@ -26,15 +26,33 @@ async function run(work, message = '') {
 async function refresh() {
   const response = await fetch('/api/status');
   if (!response.ok) throw Error('Launch Writ again to open the private app session.');
-  state = await response.json(); render();
+  const incoming = await response.text();
+  if (incoming === snapshot) return;
+  state = JSON.parse(incoming);
+  snapshot = incoming;
+  render();
 }
 function options(items, chosen = 0) { return items.map(c => `<option value="${c.id}" ${c.id === chosen ? 'selected' : ''}>${esc(c.name)} · ${rules(c.clearance)}</option>`).join(''); }
 function switchTab(next) { tab = next; render(); }
 function render() {
-  $('#empty').hidden = !!state.connections.length; $('#workspace').hidden = !state.connections.length;
+  const connected = state.connections.length > 0;
+  $('#empty').hidden = connected;
+  $('#workspace').hidden = !connected;
+  $('.toolbar').hidden = !connected;
+  $('.sidebar nav').hidden = !connected;
+  $('.side-label').hidden = !connected;
+  $('#connect').hidden = !connected;
+  $('#pause').hidden = !connected;
+  $('footer').hidden = !connected;
   $('#upload').disabled = !state.connections.length; $('#examples').disabled = !state.connections.some(c => c.enabled && c.configured);
   $('#heading').textContent = { files: 'Files', activity: 'Activity', storage: 'Storage' }[tab];
-  for (const name of ['files', 'activity', 'storage']) { $(`#${name}-tab`).classList.toggle('active', tab === name); $(`#${name}-view`).hidden = tab !== name; }
+  for (const name of ['files', 'activity', 'storage']) {
+    const button = $(`#${name}-tab`), active = tab === name;
+    button.classList.toggle('active', active);
+    if (active) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+    $(`#${name}-view`).hidden = !active;
+  }
   $('#connections').innerHTML = state.connections.map(c => `<button class="connection ${connection === c.id ? 'active' : ''}" data-connection="${c.id}">☁ <span>${esc(c.name)}</span>${c.enabled ? '' : 'Ⅱ'}</button>`).join('');
   $('#connections').querySelectorAll('button').forEach(button => button.onclick = () => { connection = Number(button.dataset.connection); tab = 'files'; selected = null; render(); });
   $('#sync-state').textContent = state.pending ? 'Waiting for confirmation' : state.problem ? 'Needs attention' : state.paused ? 'Syncing paused' : state.connections.length ? 'Watching your working folder' : 'Ready to connect';
@@ -46,10 +64,21 @@ function render() {
   $('#folder-heading').textContent = connection ? connName(connection) : 'All files';
   $('#folder-caption').textContent = connection ? `Working folder: ${state.folder}/${connection}` : 'Select a file to inspect its rules, origin and history.';
   const files = state.files.filter(f => !connection || f.connection === connection);
+  if (selected) selected = files.find(file => file.id === selected.id) || null;
   $('#no-files').hidden = !!files.length;
-  $('#files').innerHTML = files.map(f => `<tr tabindex="0" data-version="${f.version}" class="${selected?.id === f.id ? 'selected' : ''}" aria-label="${esc(f.path)}"><td>▤ &nbsp; ${esc(f.path)}</td><td>${esc(connName(f.connection))}</td><td><span class="badge ${f.restrictions ? '' : 'public'}">${rules(f.restrictions)}</span></td><td>${esc(f.status)}</td><td>${bytes(f.size)}</td></tr>`).join('');
-  $('#files').querySelectorAll('tr').forEach(row => { const choose = () => { selected = state.files.find(f => f.version === Number(row.dataset.version)); render(); }; row.onclick = choose; row.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') choose(); }; });
-  if (selected) selected = state.files.find(f => f.id === selected.id) || selected;
+  const focusedFile = document.activeElement.closest('#files [data-file]')?.dataset.file;
+  $('#files').innerHTML = files.map(file => {
+    const active = selected?.id === file.id;
+    return `<tr data-file="${file.id}" class="${active ? 'selected' : ''}"><td><button type="button" class="file-name" aria-controls="inspector" aria-expanded="${active}"><span aria-hidden="true">▤</span> ${esc(file.path)}</button></td><td>${esc(connName(file.connection))}</td><td><span class="badge ${file.restrictions ? '' : 'public'}">${rules(file.restrictions)}</span></td><td>${esc(file.status)}</td><td>${bytes(file.size)}</td></tr>`;
+  }).join('');
+  $('#files').querySelectorAll('tr').forEach(row => {
+    row.onclick = () => {
+      const file = files.find(entry => entry.id === Number(row.dataset.file));
+      selected = file?.id === selected?.id ? null : file;
+      render();
+    };
+    if (row.dataset.file === focusedFile) row.querySelector('button').focus({ preventScroll: true });
+  });
   inspect();
   $('#activity').innerHTML = [...state.activity].reverse().map(item => `<article class="activity-item"><time>${esc(new Date(item.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }))}</time><div><span class="badge ${['denied', 'attention'].includes(item.kind) ? 'warn' : ''}">${esc(item.kind)}</span></div><div><b>${esc(item.path || (item.destination ? connName(item.destination) : 'Workspace'))}</b><p>${esc(reasons[item.detail] || item.detail)}</p>${item.destination ? `<small>Destination: ${esc(connName(item.destination))}</small>` : ''}</div></article>`).join('') || '<p class="muted">Activity appears here as you use Writ.</p>';
   $('#storage-cards').innerHTML = state.connections.map(c => `<article class="storage-card"><h2>☁ ${esc(c.name)} ${c.id === 1 ? '<span class="badge">Workspace catalog</span>' : ''}</h2><p>${esc(c.endpoint)} · ${esc(c.bucket)}</p><div class="columns"><label>Approved to receive<select data-clearance="${c.id}"><option value="0" ${c.clearance === 0 ? 'selected' : ''}>Public files only</option><option value="1" ${c.clearance === 1 ? 'selected' : ''}>Private files</option><option value="3" ${c.clearance === 3 ? 'selected' : ''}>Private + approved region</option></select></label><button data-save="${c.id}">Save approvals</button><button data-toggle="${c.id}">${c.enabled ? 'Disable new transfers' : 'Enable transfers'}</button></div>${!c.configured ? '<p class="form-error">Credentials for this connection are needed on this device.</p><button data-credentials="${c.id}">Add credentials</button>' : ''}</article>`).join('');

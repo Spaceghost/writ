@@ -16,6 +16,7 @@ const checks = [];
 function check(name, condition = true) { assert(condition, name); checks.push(name); console.log('PASS ' + name); }
 try {
   await page.goto(session.url); await page.locator('#first-connect').waitFor({ state: 'visible' });
+  check('first run offers to connect storage before showing file actions', !await page.locator('#upload').isVisible());
   await page.screenshot({ path: join(evidence, 'welcome.png'), fullPage: true });
   const prefix = config.prefix + '/browser-' + randomBytes(10).toString('hex');
   async function connect(name, suffix, clearance, first = false) {
@@ -33,7 +34,12 @@ try {
   check('connection form verifies two real storage destinations');
   await page.locator('[data-connection="1"]').click(); await page.locator('#examples').click();
   await page.locator('#files tr').filter({ hasText: 'project-notes.txt' }).waitFor({ state: 'visible', timeout: 60000 });
-  await page.locator('#files tr').filter({ hasText: 'project-notes.txt' }).click();
+  const fileButton = page.getByRole('button', { name: 'Examples/project-notes.txt', exact: true });
+  await fileButton.focus();
+  await fileButton.press('Enter');
+  check('keyboard selection keeps file focus and exposes its details', await fileButton.evaluate(button =>
+    button === document.activeElement && button.getAttribute('aria-expanded') === 'true'));
+  check('file browsing keeps transfer counters in Activity', !await page.locator('#downloaded').isVisible());
   await page.locator('#copy').click(); await page.locator('#copy-destination').selectOption('2');
   await page.locator('#copy-form [type=submit]').click();
   await page.waitForFunction(() => document.querySelector('#copy-form .form-error').textContent.includes('No file contents were uploaded'));
@@ -65,6 +71,8 @@ try {
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: join(evidence, 'files-and-provenance.png'), fullPage: true });
   await page.locator('#activity-tab').click();
+  check('Activity shows transfer totals and announces its active view', await page.locator('#downloaded').isVisible()
+    && await page.locator('#activity-tab').getAttribute('aria-current') === 'page');
   check('activity records both denied and verified operations', (await page.locator('#activity').textContent()).includes('denied') && (await page.locator('#activity').textContent()).includes('synced'));
   await page.screenshot({ path: join(evidence, 'activity.png'), fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
