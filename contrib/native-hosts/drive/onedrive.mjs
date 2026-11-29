@@ -1,5 +1,7 @@
 // Microsoft Graph I/O for the OneDrive adapter. The caller owns its delegated
 // session. A completed inventory batch is an observation, never a Writ grant.
+import { createHash } from 'node:crypto';
+
 const graph = 'https://graph.microsoft.com';
 const maximumPages = 64;
 const maximumItems = 16384;
@@ -118,7 +120,7 @@ export class OneDriveGraph {
   async #get(url, headers = {}) {
     try {
       this.signal.throwIfAborted();
-      return await this.request(url, { method: 'GET', headers, redirect: 'manual',
+      return await this.request(url, { method: 'GET', headers, redirect: 'manual', cache: 'no-store',
         signal: AbortSignal.any([this.signal, AbortSignal.timeout(20000)]) });
     } catch { return fail('GRAPH_UNAVAILABLE'); }
   }
@@ -192,6 +194,38 @@ export class OneDriveGraph {
     return { files: current.filter(item => item.file).length, folders: folders.length,
       topFolders, moreFolders: top.length > previewFolderLimit };
   }
+  // These checks fence the download with Graph observations. They do not
+  // make the signed URL immutable or let an unverified checksum authorize
+  // hydration. Only the existing Writ gate can release admitted bytes.
+  async currentCandidate(drive, item, revision, size) {
+    if (typeof revision !== 'string' || !/^"[!#-~]{1,1022}"$/.test(revision))
+      fail('GRAPH_INVALID_REVISION');
+    if (!Number.isInteger(size) || size < 0 || size > maximumContentBytes) fail('GRAPH_RESPONSE_LIMIT');
+    const path = '/v1.0/drives/' + segment(drive) + '/items/' + segment(item);
+    const metadata = new URL(graph + path);
+    metadata.searchParams.set('$select', 'id,eTag,size,file,parentReference,deleted,remoteItem,@microsoft.graph.downloadUrl');
+    const authorization = await this.#authorization();
+    const snapshot = await this.#get(metadata, authorization);
+    await requireStatus(snapshot, 200, 'GRAPH_ITEM_UNAVAILABLE');
+    const result = await json(snapshot);
+    if (result?.id !== item || result.eTag !== revision || result.size !== size ||
+        !result.file || result.deleted || result.remoteItem ||
+        (result.parentReference?.driveId != null && result.parentReference.driveId !== drive))
+      fail('GRAPH_REVISION_CHANGED');
+    const bytes = await this.#downloadCandidate(result['@microsoft.graph.downloadUrl'], size);
+    const current = await this.#get(new URL(graph + path + '/content'), { ...authorization, 'If-None-Match': revision });
+    await requireStatus(current, 304, 'GRAPH_REVISION_UNCONFIRMED');
+    return { drive, item, revision, bytes, sha256: createHash('sha256').update(bytes).digest('hex') };
+  }
+
+  async #downloadCandidate(location, size) {
+    // The signed URL is short lived and receives no Graph bearer.
+    const content = await this.#get(downloadUrl(location));
+    await requireStatus(content, 200, 'GRAPH_CONTENT_UNAVAILABLE');
+    const bytes = await boundedBody(content, size);
+    if (bytes.length !== size) fail('GRAPH_CONTENT_LENGTH_CHANGED');
+    return bytes;
+  }
   // A historical version download is a private candidate. The caller must
   // still bind verified bytes to an admitted Writ revision before release.
   async historicalCandidate(drive, item, version, size) {
@@ -201,11 +235,6 @@ export class OneDriveGraph {
     await requireStatus(response, 302, 'GRAPH_VERSION_UNAVAILABLE');
     const location = response.headers.get('location');
     await response.body?.cancel().catch(() => {});
-    // The signed URL is short lived and receives no Graph bearer.
-    const content = await this.#get(downloadUrl(location));
-    await requireStatus(content, 200, 'GRAPH_CONTENT_UNAVAILABLE');
-    const bytes = await boundedBody(content, size);
-    if (bytes.length !== size) fail('GRAPH_CONTENT_LENGTH_CHANGED');
-    return bytes;
+    return this.#downloadCandidate(location, size);
   }
 }

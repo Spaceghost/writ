@@ -168,6 +168,78 @@ test('folder previews keep their full counts and send a bounded list of names', 
   assert.equal(summary.topFolders[0].entries.length, 20);
 });
 
+const currentPath = '/v1.0/drives/b!Fixture/items/file1';
+const currentRevision = '"fixture,4"';
+const signedCurrent = 'https://fixture.1drv.com/get?ticket=temporary';
+function currentMetadata(additions = {}) {
+  return Response.json({
+    id: 'file1', eTag: currentRevision, size: 3, file: {}, parentReference: { driveId: 'b!Fixture' },
+    '@microsoft.graph.downloadUrl': signedCurrent, ...additions
+  });
+}
+
+test('current bytes are private until the exact Graph revision is observed again', async () => {
+  let requests = 0, tokens = 0;
+  const client = new OneDriveGraph(() => { tokens++; return fixtureToken; }, async (url, options) => {
+    requests++;
+    assert.equal(options.cache, 'no-store');
+    if (requests === 1) {
+      assert.equal(url.pathname, currentPath);
+      assert.equal(options.headers.Authorization, 'Bearer ' + fixtureToken);
+      return currentMetadata();
+    }
+    if (requests === 2) {
+      assert.equal(url.href, signedCurrent);
+      assert.deepEqual(options.headers, {});
+      return new Response('abc');
+    }
+    assert.equal(url.pathname, currentPath + '/content');
+    assert.equal(options.headers['If-None-Match'], currentRevision);
+    assert.equal(options.headers.Authorization, 'Bearer ' + fixtureToken);
+    return new Response(null, { status: 304 });
+  });
+  const result = await client.currentCandidate('b!Fixture', 'file1', currentRevision, 3);
+  assert.deepEqual(result, {
+    drive: 'b!Fixture', item: 'file1', revision: currentRevision, bytes: Buffer.from('abc'),
+    sha256: createHash('sha256').update('abc').digest('hex')
+  });
+  assert.equal(requests, 3);
+  assert.equal(tokens, 1);
+});
+
+test('a changed revision, foreign identity or unsafe URL cannot start a current download', async () => {
+  for (const [metadata, code] of [
+    [{ eTag: '"fixture,5"' }, 'GRAPH_REVISION_CHANGED'],
+    [{ id: 'file2' }, 'GRAPH_REVISION_CHANGED'],
+    [{ parentReference: { driveId: 'b!Another' } }, 'GRAPH_REVISION_CHANGED'],
+    [{ remoteItem: {} }, 'GRAPH_REVISION_CHANGED'],
+    [{ '@microsoft.graph.downloadUrl': 'https://fixture.1drv.com.evil.test/temporary' }, 'GRAPH_UNTRUSTED_DOWNLOAD']
+  ]) {
+    let requests = 0;
+    const client = new OneDriveGraph(tokenProvider, async () => { requests++; return currentMetadata(metadata); });
+    await assert.rejects(client.currentCandidate('b!Fixture', 'file1', currentRevision, 3), { code });
+    assert.equal(requests, 1);
+    await assert.rejects(client.currentCandidate('b!Fixture', 'file1', '*', 3), { code: 'GRAPH_INVALID_REVISION' });
+    assert.equal(requests, 1);
+  }
+});
+
+test('a replacement or revoked read after download discards the private candidate', async () => {
+  for (const status of [302, 403, 404]) {
+    let requests = 0;
+    const client = new OneDriveGraph(tokenProvider, async url => {
+      requests++;
+      if (url.pathname === currentPath) return currentMetadata();
+      if (url.href === signedCurrent) return new Response('abc');
+      assert.equal(url.pathname, currentPath + '/content');
+      return new Response(null, { status, headers: { location: 'https://fixture.1drv.com/another-ticket' } });
+    });
+    await assert.rejects(client.currentCandidate('b!Fixture', 'file1', currentRevision, 3),
+      { code: 'GRAPH_REVISION_UNCONFIRMED', status });
+    assert.equal(requests, 3);
+  }
+});
+
 test('an immutable historical candidate uses a credential-free signed download', async () => {
   const signed = 'https://fixture.sharepoint.com/download?signed=fixture';
   const client = new OneDriveGraph(tokenProvider, async (url, options) => {

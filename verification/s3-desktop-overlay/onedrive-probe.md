@@ -121,3 +121,11 @@ was installed, then given the updated recovery-history JavaScript in the
 disposable profile. The installed app listed a real native bundle. The
 uninstaller removed Writ with an Explorer view mounted and preserved that
 bundle's payload and inventory. The active OneDrive process stayed present.
+
+The current-content transport passed all ten OneDrive fixtures on the
+OptiPlex's bundled Node runtime. The fixtures rejected a foreign drive,
+different item, unsafe download URL and stale ETag before downloading.
+They also rejected an intermediate replacement or loss of read access at
+the post-download check. The Graph replies were synthetic. The result is a
+private candidate and measured SHA-256, with provider qualification and
+Writ content admission still open.

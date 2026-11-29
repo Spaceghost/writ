@@ -21,6 +21,9 @@ The packaged metadata probe and fixture suite now cover PKCE, callback binding,
 bounded delta batching and credential-free historical downloads. The fixture
 does not establish a live Microsoft account, durable catalog application,
 current-revision hydration or migration acceptance.
+The current-content fixture also checks pre-download revision and drive
+matching, reuse of one delegated token, and discard on a changed or revoked
+read. Exact content admission and live Graph acceptance remain open.
 
 ODW-001 has an unchecked Setup entry and a review window with a separate
 Microsoft sign-in button. `BrowserSmoke.mjs` covers review launch, dismissing

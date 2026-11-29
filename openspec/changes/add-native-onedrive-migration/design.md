@@ -44,6 +44,15 @@ separately qualified current-version read binding before opening Graph files
 through Cloud Files. The transport probe's historical bytes are candidates,
 and carry no release authority.
 
+The current-version transport obtains a short-lived download URL from the
+metadata for the reviewed drive, item, ETag and length. It downloads into
+private memory without the Graph bearer, then asks Graph to confirm the same
+ETag through a conditional content request. It discards the bytes if Graph
+reports a change or no longer authorizes the read. Its computed SHA-256 is a
+measurement of received bytes. This transport check does not establish that a
+signed URL is immutable or qualify any Explorer release. The eventual Writ
+gate still requires a trusted binding to the authorized content identity.
+
 ## Cutover and recovery
 
 Use a separately registered Writ root until cutover. Compare local file and
@@ -98,11 +107,13 @@ native setup smoke tests and live provider acceptance distinct.
 References: [Microsoft desktop authorization code flow][auth],
 [Graph drive changes][delta], [Graph conditional upload sessions][upload],
 [Graph version content][version], [Graph hashes][hashes], and
-[Windows Cloud Files placeholders][cfapi].
+[Windows Cloud Files placeholders][cfapi]. See also the
+[Graph current-content conditional request][content].
 
 [auth]: https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow
 [delta]: https://learn.microsoft.com/en-us/graph/api/driveitem-delta
 [upload]: https://learn.microsoft.com/en-us/graph/api/driveitem-createuploadsession
 [version]: https://learn.microsoft.com/en-us/graph/api/driveitemversion-get-contents
 [hashes]: https://learn.microsoft.com/en-us/graph/api/resources/hashes
+[content]: https://learn.microsoft.com/en-us/graph/api/driveitem-get-content
 [cfapi]: https://learn.microsoft.com/en-us/windows/win32/cfapi/build-a-cloud-file-sync-engine
