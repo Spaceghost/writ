@@ -5,6 +5,11 @@ Writ Drive. Or extract the ENTIRE portable ZIP and double-click WritDrive.exe.
 The provider, Node and Bend policy runtime are included. The separate Writ
 shortcut opens the earlier tray and folder-sync app.
 
+Setup offers an unchecked "Review a move from OneDrive (preview)" option.
+The review can also be opened inside Writ Drive. When a Microsoft public-client
+registration is configured, sign-in lists OneDrive folders for review. Your
+existing OneDrive sync continues. Moving folders is still in development.
+
 FILES AND RULES — SHARED WITH LINUX
 Open "Writ Drive" from the Start menu, or run WritDrive.exe. Its local
 browser interface connects multiple S3-compatible destinations and keeps rules

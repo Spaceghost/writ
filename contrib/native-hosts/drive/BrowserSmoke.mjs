@@ -15,7 +15,49 @@ const errors = []; page.on('pageerror', error => errors.push(error.message));
 const checks = [];
 function check(name, condition = true) { assert(condition, name); checks.push(name); console.log('PASS ' + name); }
 try {
+  if (process.platform === 'win32') {
+    const reviewUrl = new URL(session.url);
+    reviewUrl.searchParams.set('onedrive', '');
+    await page.goto(reviewUrl.href);
+    const review = page.getByRole('dialog', { name: 'Review a move from OneDrive' });
+    await review.waitFor();
+    check('Windows setup opens the OneDrive review with a separate sign-in action',
+      (await review.textContent()).includes('OneDrive keeps syncing as usual') &&
+      (await review.locator('#onedrive-sign-in').isVisible() || await review.locator('#onedrive-unavailable').isVisible()) &&
+      new URL(page.url()).hash === '');
+    check('opening the review does not start sign-in', !await review.locator('#onedrive-status').isVisible());
+    await page.screenshot({ path: join(evidence, 'onedrive-review.png'), fullPage: true });
+    await page.keyboard.press('Escape');
+    await review.waitFor({ state: 'hidden' });
+    await page.getByRole('button', { name: 'Review OneDrive', exact: true }).click();
+    await review.waitFor();
+    check('the dashboard can reopen the review after Escape');
+    // Exercise the signed-in presentation with fixture data. Protocol tests
+    // cover the native browser callback and Graph requests separately.
+    await page.route('**/api/status', async route => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...await response.json(), oneDriveReady: true } });
+    });
+    let requests = 0;
+    await page.route('**/api/onedrive-review', route => {
+      requests++;
+      return route.fulfill({ json: { files: 3, folders: 2, topFolders: ['Documents', 'Ideas <draft>'], moreFolders: false } });
+    });
+    await page.goto(reviewUrl.href);
+    const signIn = review.getByRole('button', { name: 'Sign in with Microsoft' });
+    await signIn.waitFor();
+    check('configured review waits for an explicit Microsoft sign-in', requests === 0);
+    await signIn.click();
+    await review.getByText('3 files and 2 folders found. No files were downloaded.', { exact: true }).waitFor();
+    check('review shows successful counts and treats folder names as text', requests === 1 &&
+      await review.getByText('Ideas <draft>', { exact: true }).isVisible());
+    await page.screenshot({ path: join(evidence, 'onedrive-inventory-fixture.png'), fullPage: true });
+    await page.goto('about:blank');
+    await page.unroute('**/api/status');
+    await page.unroute('**/api/onedrive-review');
+  }
   await page.goto(session.url); await page.locator('#first-connect').waitFor({ state: 'visible' });
+  check('normal launch starts in Writ Drive without opening the OneDrive review', !await page.locator('#onedrive-dialog').isVisible());
   check('first run offers to connect storage before showing file actions', !await page.locator('#upload').isVisible());
   await page.screenshot({ path: join(evidence, 'welcome.png'), fullPage: true });
   const prefix = config.prefix + '/browser-' + randomBytes(10).toString('hex');

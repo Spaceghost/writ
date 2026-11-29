@@ -11,3 +11,24 @@ cross-drive or expired cursors, and a bounded historical download that carries
 no Graph bearer token to the signed URL. The Windows build runs the same suite
 before packaging. Live Microsoft sign-in, persistent credentials, the durable
 delta catalog, current-version hydration, and migration remain open.
+
+## Setup review and dashboard
+
+On the same OptiPlex, six bundled Node fixture tests passed with the updated
+OneDrive transport. They covered local cancellation, a completed metadata
+summary that honors repeated items and tombstones, and no content requests
+during the review. A separately cross-compiled Windows launcher forwarded
+the quoted review option to packaged Node from a directory with spaces.
+
+Edge 158.0.4370.45 passed all 24 dashboard checks with the updated review UI
+and transport over the prior preview payload. The first run used same-document
+fragment navigation to represent a fresh dashboard launch; the probe now
+starts that check from a blank document. The successful run verified the
+review deep link, Escape and reopening, separate sign-in, and the normal
+dashboard entry point. The configured inventory presentation used synthetic
+responses. All 30 native Writ Drive checks passed against SeaweedFS, and the
+running OneDrive process stayed present through Writ shutdown.
+
+This run did not exercise the installer wizard interactively or sign in to
+an actual Microsoft account. The release package test requests the review
+task during silent installation and checks that Writ Drive does not start.

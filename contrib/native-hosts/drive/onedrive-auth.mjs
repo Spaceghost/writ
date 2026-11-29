@@ -9,6 +9,10 @@ const signIn = 'https://login.microsoftonline.com/common/oauth2/v2.0/';
 const callbackPath = '/onedrive/callback';
 const readScope = 'https://graph.microsoft.com/Files.Read';
 
+export function validOneDriveClientId(value) {
+  return typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
+}
+
 function same(value, expected) {
   const actual = Buffer.from(value || '');
   return actual.length === expected.length && timingSafeEqual(actual, expected);
@@ -21,11 +25,11 @@ function respond(response, status, message, complete) {
   });
   response.end(message, complete);
 }
-async function exchange(request, credentials) {
+async function exchange(request, credentials, signal) {
   try {
     const response = await request(new URL('token', signIn), {
       method: 'POST', body: new URLSearchParams(credentials),
-      redirect: 'error', signal: AbortSignal.timeout(20000)
+      redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(20000)])
     });
     if (!response.ok) {
       await response.body?.cancel().catch(() => {});
@@ -56,8 +60,10 @@ async function exchange(request, credentials) {
   } catch { throw new GraphError('GRAPH_SIGN_IN_EXCHANGE_FAILED'); }
 }
 
-export async function authorizeOneDrive(clientId, openBrowser, { request = fetch, timeout = 180000 } = {}) {
-  if (typeof clientId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(clientId))
+export async function authorizeOneDrive(clientId, openBrowser, {
+  request = fetch, timeout = 180000, signal = new AbortController().signal
+} = {}) {
+  if (!validOneDriveClientId(clientId))
     throw new GraphError('GRAPH_CLIENT_ID_REQUIRED');
   const state = randomBytes(32).toString('base64url');
   const expected = Buffer.from(state);
@@ -85,10 +91,14 @@ export async function authorizeOneDrive(clientId, openBrowser, { request = fetch
   server.headersTimeout = 5000;
   server.requestTimeout = 10000;
   server.maxConnections = 8;
+  const cancel = () => { settled = true; finish(null); };
   let timer;
   try {
+    if (signal.aborted) throw new GraphError('GRAPH_SIGN_IN_NOT_COMPLETED');
+    signal.addEventListener('abort', cancel, { once: true });
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
+    if (signal.aborted) throw new GraphError('GRAPH_SIGN_IN_NOT_COMPLETED');
     origin = new URL('http://localhost:' + server.address().port);
     const redirect = new URL(callbackPath, origin).href;
     const authorize = new URL('authorize', signIn);
@@ -96,19 +106,20 @@ export async function authorizeOneDrive(clientId, openBrowser, { request = fetch
       client_id: clientId, redirect_uri: redirect, response_type: 'code',
       response_mode: 'query', scope: readScope, state, code_challenge: challenge, code_challenge_method: 'S256'
     });
-    timer = setTimeout(() => finish(null), timeout);
+    timer = setTimeout(cancel, timeout);
     await openBrowser(authorize.href);
     const code = await reply;
-    if (!code) throw new GraphError('GRAPH_SIGN_IN_NOT_COMPLETED');
+    if (!code || signal.aborted) throw new GraphError('GRAPH_SIGN_IN_NOT_COMPLETED');
     return await exchange(request, {
       client_id: clientId, redirect_uri: redirect, grant_type: 'authorization_code',
       scope: readScope, code, code_verifier: verifier
-    });
+    }, signal);
   } catch (error) {
     if (error instanceof GraphError) throw error;
     throw new GraphError('GRAPH_SIGN_IN_UNAVAILABLE');
   } finally {
     clearTimeout(timer);
+    signal.removeEventListener('abort', cancel);
     settled = true;
     server.close();
     server.closeAllConnections();

@@ -14,6 +14,19 @@ file from the dashboard to edit and sync it. Linux uses the ordinary folder.
 The separate Windows tray/folder-sync app and local Cloud Files/FUSE canaries
 remain included. Their storage formats and qualification are separate.
 
+## Preview a move from OneDrive on Windows
+
+Select **Review a move from OneDrive (preview)** during setup, or choose
+**Review OneDrive** in Writ Drive. With a Microsoft registration configured,
+sign in to see the number of files and folders and the names of top-level
+folders. Writ reads metadata for the review. OneDrive keeps syncing while you
+review its inventory. Moving folders and mounting OneDrive in Explorer remain
+in development.
+
+To enable sign-in for a development build, launch Writ Drive with
+`WRIT_ONEDRIVE_CLIENT_ID` in its environment. Restart Writ Drive if it is
+already running so it can read the new setting.
+
 ## OneDrive connection probe for development
 
 The Windows package includes a one-shot Graph probe for testing a public-client
@@ -135,7 +148,7 @@ use the files-and-rules Quit button for this workspace.
 | `app.mjs` | Bounded loopback control requests, private process session, singleton and watcher lifetime. APIs name files and operations, not authority contexts. |
 | `launcher.cpp`, Linux `public-sync/provider.cpp` | Native process launch into the same packaged app; no policy decisions. Windows uses hidden `CreateProcessW`; Linux uses literal `execl`. |
 | `explorer.mjs`, Windows `cloud-files/explorer.cpp` | Windows Explorer read projection. The bridge sends a bounded snapshot of currently readable revisions via private stdio. The native process creates placeholders and releases verified bytes through Cloud Files. A private lease binds cleanup to one native registration. |
-| `OneDriveProbe.mjs`, `onedrive-auth.mjs`, `onedrive.mjs` | One-shot system-browser sign-in and Graph I/O. Tokens stay in memory. Delta returns observations only after a complete batch, and the historical download helper returns a private candidate without forwarding the Graph bearer to the signed URL. |
+| `OneDriveProbe.mjs`, `onedrive-auth.mjs`, `onedrive.mjs` | One-shot system-browser sign-in and Graph I/O. Tokens stay in memory. The desktop review returns display names and counts from a complete scan. Delta returns observations only after a complete batch, and the historical download helper returns a private candidate without forwarding the Graph bearer to the signed URL. |
 | `ui/*` | Presentation and requests only. These controls are not authorization. |
 | `Smoke.mjs`, `BrowserSmoke.mjs`, `Lifecycle.mjs`, `S3Fixture.py`, `fixture-pins.json`, `browser-tools/*` | Native S3/disk/process/browser/installer probes. SeaweedFS and the Playwright probe dependency are pinned with integrity hashes. They are test infrastructure, not shipped runtime dependencies or Writ reference policy services. |
 

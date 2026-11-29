@@ -24,6 +24,16 @@ const explorer = process.platform === 'win32'
     resolve(option('--explorer-parent', join(homedir(), 'Writ Online'))))
   : null;
 const explorerAvailable = explorer !== null && await access(explorerExecutable).then(() => true, () => false);
+const oneDriveAuth = process.platform === 'win32' ? await import('./onedrive-auth.mjs') : null;
+const oneDriveClient = process.env.WRIT_ONEDRIVE_CLIENT_ID;
+const oneDriveReady = oneDriveAuth?.validOneDriveClientId(oneDriveClient) ?? false;
+let oneDriveReview;
+function launchUrl(sessionUrl) {
+  if (!oneDriveAuth || !args.includes('--onedrive-review')) return sessionUrl;
+  const url = new URL(sessionUrl);
+  url.searchParams.set('onedrive', '');
+  return url.href;
+}
 const sessionPath = join(data, 'session.json');
 try {
   const session = JSON.parse(await readFile(sessionPath, 'utf8'));
@@ -41,7 +51,7 @@ try {
       }
       throw Error('Writ is still finishing a storage operation. Retry after it completes.');
     }
-    if (!args.includes('--no-open')) await openNative(session.url);
+    if (!args.includes('--no-open')) await openNative(launchUrl(session.url));
     process.exit(0);
   }
   await unlink(sessionPath);
@@ -103,7 +113,8 @@ const server = createServer(async (request, response) => {
     }
     const cookie = /(?:^|;\s*)writ=([^;]+)/.exec(request.headers.cookie || '')?.[1];
     if (!matches(cookie)) return json(401, { error: 'Launch Writ to open its private control session.' });
-    if (request.method === 'GET' && url.pathname === '/api/status') return json(200, { ...broker.status(), explorerAvailable });
+    if (request.method === 'GET' && url.pathname === '/api/status')
+      return json(200, { ...broker.status(), explorerAvailable, oneDriveAvailable: !!oneDriveAuth, oneDriveReady });
     if (request.method === 'GET' && url.pathname === '/api/provenance') return json(200, { origins: policy.provenance(broker.state, typed({ version: Number(url.searchParams.get('version')) }).version) });
     if (request.method !== 'POST') return json(404, { error: 'Unknown app action.' });
     if (closing) return json(409, { error: 'Writ is closing.' });
@@ -115,6 +126,32 @@ const server = createServer(async (request, response) => {
     }
     const input = typed(JSON.parse((await body(request, 32768)).toString()));
     if (closing) return json(409, { error: 'Writ is closing.' });
+    if (url.pathname === '/api/onedrive-review') {
+      if (!oneDriveReady) return json(409, { error: 'Microsoft sign-in is unavailable in this build.' });
+      if (oneDriveReview) return json(409, { error: 'A OneDrive review is already open. Return to that window to finish.' });
+      const review = new AbortController();
+      oneDriveReview = review;
+      const cancel = () => review.abort();
+      response.once('close', cancel);
+      try {
+        const { OneDriveGraph } = await import('./onedrive.mjs');
+        const access = await oneDriveAuth.authorizeOneDrive(oneDriveClient, openNative, { signal: review.signal });
+        const inventory = await new OneDriveGraph(() => access, fetch, review.signal).review();
+        if (!review.signal.aborted) return json(200, inventory);
+      } catch (error) {
+        if (!review.signal.aborted) {
+          const message = error.code === 'GRAPH_SIGN_IN_NOT_COMPLETED'
+            ? 'Microsoft sign-in was canceled or timed out. Try again when you’re ready.'
+            : 'Writ couldn’t read the OneDrive inventory. Try again or open OneDrive to check your account.';
+          return json(400, { error: message });
+        }
+      } finally {
+        response.removeListener('close', cancel);
+        oneDriveReview = undefined;
+        if (!response.writableEnded && !response.destroyed) response.destroy();
+      }
+      return;
+    }
     if (url.pathname === '/api/online-folder') {
       if (!explorerAvailable) return json(404, { error: 'This installation does not include the online folder.' });
       const root = await explorer.open(broker);
@@ -123,6 +160,7 @@ const server = createServer(async (request, response) => {
     }
     if (url.pathname === '/api/quit') {
       closing = true;
+      oneDriveReview?.abort();
       try { await explorer?.close(); }
       catch (error) { closing = false; throw error; }
       setTimeout(stop, 100);
@@ -175,6 +213,7 @@ async function stop() {
   if (stopping) return;
   stopping = true;
   closing = true;
+  oneDriveReview?.abort();
   clearInterval(timer);
   server.close(); await broker.queue;
   try { await explorer?.close(); }
@@ -182,4 +221,4 @@ async function stop() {
   await unlink(sessionPath).catch(() => {});
 }
 process.on('SIGINT', stop); process.on('SIGTERM', stop);
-if (!args.includes('--no-open')) await openNative(url);
+if (!args.includes('--no-open')) await openNative(launchUrl(url));

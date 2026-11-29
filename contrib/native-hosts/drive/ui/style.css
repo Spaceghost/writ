@@ -10,8 +10,19 @@
 }
 .file-name:hover { background: transparent; text-decoration: underline; }
 .file-name span { padding-right: 4px; }
+#onedrive-results { margin-top: 18px; }
+#onedrive-results h3 { font-size: 13px; margin: 0 0 8px; }
+#onedrive-folders {
+  max-height: 210px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding-inline-start: 22px;
+  margin: 0;
+}
 @media (max-width: 760px) {
   .toolbar { flex-wrap: wrap; justify-content: flex-start; }
   .file-list { width: 100%; overflow-x: auto; }
   footer { display: grid; gap: 6px; overflow-wrap: anywhere; }
+  .sidebar-bottom:has(#review-onedrive:not([hidden])) { display: block; padding-top: 0; }
+  .sidebar-bottom:has(#review-onedrive:not([hidden])) > :not(#review-onedrive) { display: none; }
 }

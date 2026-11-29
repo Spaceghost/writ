@@ -108,13 +108,16 @@ function observation(item) {
 }
 
 export class OneDriveGraph {
-  constructor(accessToken, request = fetch) {
+  constructor(accessToken, request = fetch, signal = new AbortController().signal) {
     this.accessToken = accessToken;
     this.request = request;
+    this.signal = signal;
   }
   async #get(url, headers = {}) {
     try {
-      return await this.request(url, { method: 'GET', headers, redirect: 'manual', signal: AbortSignal.timeout(20000) });
+      this.signal.throwIfAborted();
+      return await this.request(url, { method: 'GET', headers, redirect: 'manual',
+        signal: AbortSignal.any([this.signal, AbortSignal.timeout(20000)]) });
     } catch { return fail('GRAPH_UNAVAILABLE'); }
   }
   async #authorization() {
@@ -157,6 +160,25 @@ export class OneDriveGraph {
       } else fail('GRAPH_INCOMPLETE_INVENTORY');
     }
     return fail('GRAPH_INVENTORY_LIMIT');
+  }
+  // A presentation summary for a fresh, complete scan. Opaque identities,
+  // continuation URLs, and credentials stay on the native side.
+  async review() {
+    const drive = await this.drive();
+    const rootUrl = new URL(graph + '/v1.0/drives/' + segment(drive.id) + '/root?$select=id,folder');
+    const response = await this.#authorized(rootUrl);
+    await requireStatus(response, 200, 'GRAPH_DRIVE_UNAVAILABLE');
+    const root = await json(response);
+    segment(root?.id);
+    if (!root.folder) fail('GRAPH_INVALID_METADATA');
+    const { observations } = await this.delta(drive.id);
+    const current = [...new Map(observations.map(item => [item.id, item])).values()].filter(item =>
+      !item.deleted && !item.root && item.id !== root.id && (item.parentDrive === null || item.parentDrive === drive.id));
+    const folders = current.filter(item => item.folder);
+    const top = folders.filter(item => item.name && item.parent === root.id);
+    top.sort((a, b) => a.name.localeCompare(b.name));
+    return { files: current.filter(item => item.file).length, folders: folders.length,
+      topFolders: top.slice(0, 100).map(item => item.name), moreFolders: top.length > 100 };
   }
   // A historical version download is a private candidate. The caller must
   // still bind verified bytes to an admitted Writ revision before release.

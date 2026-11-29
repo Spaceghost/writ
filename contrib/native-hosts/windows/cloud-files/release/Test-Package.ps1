@@ -47,8 +47,9 @@ try {
     Assert (Test-Path -LiteralPath (Join-Path $writGroup 'Start Writ.lnk')) 'published preview.2 Start menu group exists before upgrade'
     New-Item -ItemType File -Path (Join-Path $writGroup 'Stop Writ files and rules.lnk') -Force | Out-Null
     $installer = (Get-Item (Join-Path $dist '*-setup.exe')).FullName
-    $install = Start-Process -FilePath $installer -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR=`"$installed`" /LOG=`"$logs\install.txt`"" -Wait -PassThru
+    $install = Start-Process -FilePath $installer -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /TASKS=onedrive-review /DIR=`"$installed`" /LOG=`"$logs\install.txt`"" -Wait -PassThru
     Assert ($install.ExitCode -eq 0) 'installer succeeds'
+    Assert (-not (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'WritDrive\session.json'))) 'silent setup skips the OneDrive review even when selected'
     $writShortcuts = @(Get-ChildItem -LiteralPath $writGroup -Filter '*.lnk' | ForEach-Object Name)
     Assert ($writShortcuts.Count -eq 2 -and $writShortcuts -ccontains 'Writ.lnk' -and $writShortcuts -ccontains 'Writ Drive.lnk') 'Start menu replaces old helper shortcuts with the two Writ apps'
     Assert ($oldProvider.WaitForExit(10000)) 'upgrade stops actual preview.2 provider'

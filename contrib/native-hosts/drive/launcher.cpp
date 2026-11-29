@@ -11,7 +11,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (!arguments) return 2;
     std::wstring option = count == 2 ? arguments[1] : L"";
     LocalFree(arguments);
-    if (count != 1 && (count != 2 || (option != L"--stop" && option != L"--no-open"))) return 2;
+    if (count != 1 && (count != 2 ||
+        (option != L"--stop" && option != L"--no-open" && option != L"--onedrive-review"))) return 2;
     wchar_t path[32768]; DWORD length = GetModuleFileNameW(nullptr, path, 32768);
     if (!length || length >= 32768) return 2;
     std::wstring directory(path, length); directory.resize(directory.find_last_of(L"\\/"));

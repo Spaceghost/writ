@@ -56,6 +56,13 @@ test('a cancelled or expired sign-in has no token exchange', async () => {
   }, { request: forbidden }), { code: 'GRAPH_SIGN_IN_NOT_COMPLETED' });
   await assert.rejects(authorizeOneDrive(fixtureClient, () => {}, { request: forbidden, timeout: 25 }),
     { code: 'GRAPH_SIGN_IN_NOT_COMPLETED' });
+  const controller = new AbortController();
+  let callback;
+  await assert.rejects(authorizeOneDrive(fixtureClient, url => {
+    callback = new URL(new URL(url).searchParams.get('redirect_uri'));
+    controller.abort();
+  }, { request: forbidden, signal: controller.signal }), { code: 'GRAPH_SIGN_IN_NOT_COMPLETED' });
+  await assert.rejects(fetch(callback));
 });
 
 test('drive discovery and a complete delta expose only bounded observations and the final cursor', async () => {
@@ -104,6 +111,28 @@ test('foreign, cross-drive, repeated and expired continuations cannot commit a b
   await assert.rejects(expired.delta('b!Fixture', later), { code: 'GRAPH_RESYNC_REQUIRED' });
   const incomplete = new OneDriveGraph(tokenProvider, async () => Response.json({ value: [{ id: 'file1' }] }));
   await assert.rejects(incomplete.delta('b!Fixture'), { code: 'GRAPH_INCOMPLETE_INVENTORY' });
+});
+
+test('review only shows surviving folders, uses the final name and makes no content requests', async () => {
+  const folder = (id, name, parent = 'root', driveId = 'b!Fixture') =>
+    ({ id, name, folder: {}, parentReference: { id: parent, driveId } });
+  const requests = [];
+  const client = new OneDriveGraph(tokenProvider, async url => {
+    requests.push(url.pathname);
+    if (url.pathname === '/v1.0/me/drive') return Response.json({ id: 'b!Fixture' });
+    if (url.pathname === '/v1.0/drives/b!Fixture/root') return Response.json({ id: 'root', folder: {} });
+    if (url.href === secondPage) return Response.json({
+      value: [folder('docs', 'Documents'), { id: 'gone', deleted: {} }], '@odata.deltaLink': later
+    });
+    assert.equal(url.href.split('?')[0], firstPage);
+    return Response.json({
+      value: [folder('docs', 'Old name'), folder('gone', 'Removed'), folder('nested', 'Nested', 'docs'),
+        folder('foreign', 'Other drive', 'root', 'b!Another'), { id: 'file1', file: {} }],
+      '@odata.nextLink': secondPage
+    });
+  });
+  assert.deepEqual(await client.review(), { files: 1, folders: 2, topFolders: ['Documents'], moreFolders: false });
+  assert.equal(requests.length, 4);
 });
 
 test('an immutable historical candidate uses a credential-free signed download', async () => {

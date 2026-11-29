@@ -15,7 +15,7 @@ const setup = new URLSearchParams(location.search);
 const connName = id => state?.connections.find(c => c.id === id)?.name || `Storage ${id}`;
 function notice(message, success = false) { $('#notice').textContent = message; $('#notice').className = success ? 'success' : ''; $('#notice').hidden = !message; }
 async function api(path, body = {}, extra = {}) {
-  const response = await fetch('/api/' + path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...extra.headers }, body: extra.bytes || JSON.stringify(body) });
+  const response = await fetch('/api/' + path, { method: 'POST', signal: extra.signal, headers: { 'Content-Type': 'application/json', ...extra.headers }, body: extra.bytes || JSON.stringify(body) });
   const result = await response.json(); if (!response.ok) throw Error(reasons[result.code] || result.error || 'The operation could not finish.'); return result;
 }
 async function run(work, message = '') {
@@ -36,6 +36,7 @@ async function refresh() {
 function options(items, chosen = 0) { return items.map(c => `<option value="${c.id}" ${c.id === chosen ? 'selected' : ''}>${esc(c.name)} · ${rules(c.clearance)}</option>`).join(''); }
 function switchTab(next) { tab = next; render(); }
 function render() {
+  $('#review-onedrive').hidden = !state.oneDriveAvailable;
   const connected = state.connections.length > 0;
   $('#empty').hidden = connected;
   $('#workspace').hidden = !connected;
@@ -174,10 +175,63 @@ $('#import-list').onsubmit = async event => {
     });
   } catch (error) { $('#import-dialog .form-error').textContent = error.message; }
 };
+const oneDriveDialog = $('#onedrive-dialog');
+let oneDriveRequest;
+function reviewOneDrive() {
+  if (oneDriveDialog.open) return;
+  $('#onedrive-sign-in').hidden = !state.oneDriveReady;
+  $('#onedrive-unavailable').hidden = state.oneDriveReady;
+  $('#onedrive-results').hidden = true;
+  $('#onedrive-status').hidden = true;
+  $('#onedrive-folders').replaceChildren();
+  $('#onedrive-error').textContent = '';
+  oneDriveDialog.showModal();
+}
+$('#review-onedrive').onclick = reviewOneDrive;
+oneDriveDialog.addEventListener('close', () => {
+  oneDriveRequest?.abort();
+  oneDriveRequest = undefined;
+  $('#onedrive-sign-in').disabled = false;
+  $('#onedrive-folders').replaceChildren();
+  $('#onedrive-status').textContent = '';
+});
+$('#onedrive-sign-in').onclick = async event => {
+  const button = event.currentTarget, status = $('#onedrive-status');
+  const controller = new AbortController();
+  oneDriveRequest = controller;
+  button.disabled = true;
+  status.hidden = false;
+  status.textContent = 'Finish signing in on the Microsoft page, then return here.';
+  $('#onedrive-results').hidden = true;
+  $('#onedrive-error').textContent = '';
+  try {
+    const inventory = await api('onedrive-review', {}, { signal: controller.signal });
+    if (controller.signal.aborted) return;
+    status.textContent = `${inventory.files.toLocaleString()} ${inventory.files === 1 ? 'file' : 'files'} and ${inventory.folders.toLocaleString()} ${inventory.folders === 1 ? 'folder' : 'folders'} found. No files were downloaded.`;
+    $('#onedrive-folders').replaceChildren(...inventory.topFolders.map(name => {
+      const item = document.createElement('li');
+      item.textContent = name;
+      return item;
+    }));
+    $('#onedrive-results').hidden = inventory.topFolders.length === 0;
+    $('#onedrive-more').hidden = !inventory.moreFolders;
+  } catch (error) {
+    if (!controller.signal.aborted) {
+      status.hidden = true;
+      $('#onedrive-error').textContent = error.message;
+    }
+  } finally {
+    if (oneDriveRequest === controller) {
+      oneDriveRequest = undefined;
+      button.disabled = false;
+    }
+  }
+};
 try {
   const token = new URLSearchParams(location.hash.slice(1)).get('token');
   if (token) { await api('session', { token }); history.replaceState(null, '', '/'); }
   await refresh();
-  if (setup.has('connect') && !state.connections.length) showConnection();
+  if (setup.has('onedrive') && state.oneDriveAvailable) reviewOneDrive();
+  else if (setup.has('connect') && !state.connections.length) showConnection();
   setInterval(() => { if (!busy && !document.querySelector('dialog[open]') && !document.activeElement.matches('input, select, textarea')) refresh().catch(() => {}); }, 5000);
 } catch (error) { notice(error.message); }
