@@ -20,6 +20,12 @@ target_compile_definitions(writ-cloud PRIVATE UNICODE _UNICODE NOMINMAX
 target_compile_options(writ-cloud PRIVATE /W4 /sdl /guard:cf /Brepro $<$<COMPILE_LANGUAGE:CXX>:/EHsc>)
 target_link_options(writ-cloud PRIVATE /guard:cf /DYNAMICBASE /NXCOMPAT /Brepro /INCREMENTAL:NO)
 target_link_libraries(writ-cloud PRIVATE CldApi bcrypt advapi32 shell32 ole32)
+add_executable(writ-explorer explorer.cpp)
+target_compile_definitions(writ-explorer PRIVATE UNICODE _UNICODE NOMINMAX
+  _WIN32_WINNT=0x0A00 NTDDI_VERSION=0x0A000004)
+target_compile_options(writ-explorer PRIVATE /W4 /sdl /guard:cf /Brepro /EHsc)
+target_link_options(writ-explorer PRIVATE /guard:cf /DYNAMICBASE /NXCOMPAT /Brepro /INCREMENTAL:NO)
+target_link_libraries(writ-explorer PRIVATE CldApi bcrypt advapi32 shell32 ole32)
 add_executable(Writ WIN32 desktop.cpp desktop.manifest)
 target_compile_definitions(Writ PRIVATE UNICODE _UNICODE NOMINMAX
   _CRT_SECURE_NO_WARNINGS _WIN32_WINNT=0x0A00 NTDDI_VERSION=0x0A000004

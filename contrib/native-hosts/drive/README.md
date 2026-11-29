@@ -104,6 +104,7 @@ use the files-and-rules Quit button for this workspace.
 | `broker.mjs` | Local-owner configuration, private files, snapshots, S3 effects, durable observations and fixed OS open/DPAPI operations. Native observations are translated into Bend inputs. No confined-worker claim. |
 | `app.mjs` | Bounded loopback control requests, private process session, singleton and watcher lifetime. APIs name files and operations, not authority contexts. |
 | `launcher.cpp`, Linux `public-sync/provider.cpp` | Native process launch into the same packaged app; no policy decisions. Windows uses hidden `CreateProcessW`; Linux uses literal `execl`. |
+| `explorer.mjs`, Windows `cloud-files/explorer.cpp` | Native Explorer acceptance path. The bridge sends a bounded snapshot of currently readable revisions via private stdio. The native process creates placeholders and returns bytes through Cloud Files only after the broker and Bend recheck the requested revision and it verifies the advertised size and SHA-256. |
 | `ui/*` | Presentation and requests only. These controls are not authorization. |
 | `Smoke.mjs`, `BrowserSmoke.mjs`, `Lifecycle.mjs`, `S3Fixture.py`, `fixture-pins.json`, `browser-tools/*` | Native S3/disk/process/browser/installer probes. SeaweedFS and the Playwright probe dependency are pinned with integrity hashes. They are test infrastructure, not shipped runtime dependencies or Writ reference policy services. |
 

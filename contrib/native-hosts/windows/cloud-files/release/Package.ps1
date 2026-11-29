@@ -52,7 +52,7 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\DesktopSmoke.ps1') -Destinat
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'README.txt') -Destination $payload
 $drive = New-Item -ItemType Directory -Path (Join-Path $payload 'drive')
 $driveSource = Join-Path $repo 'contrib\native-hosts\drive'
-foreach ($name in 'app.mjs', 'broker.mjs', 'policy.mjs', 's3.mjs', 'Smoke.mjs', 'Lifecycle.mjs') {
+foreach ($name in 'app.mjs', 'broker.mjs', 'policy.mjs', 's3.mjs', 'Smoke.mjs', 'Lifecycle.mjs', 'explorer.mjs') {
     Copy-Item -LiteralPath (Join-Path $driveSource $name) -Destination $drive
 }
 Copy-Item -LiteralPath (Join-Path $driveSource 'ui') -Destination $drive -Recurse
@@ -74,7 +74,7 @@ foreach ($pass in 1, 2) {
     & cmake --build $build --config Release --parallel 2 2>&1 | Tee-Object -FilePath (Join-Path $logs "build-$pass.txt")
     if ($LASTEXITCODE) { throw "MSVC build $pass failed." }
 }
-foreach ($executable in 'writ-cloud.exe', 'Writ.exe', 'writ-sync.exe', 'WritDrive.exe') {
+foreach ($executable in 'writ-cloud.exe', 'Writ.exe', 'writ-sync.exe', 'WritDrive.exe', 'writ-explorer.exe') {
     $first = Join-Path $OutputDir "build-1\Release\$executable"
     $second = Join-Path $OutputDir "build-2\Release\$executable"
     if ((Hash $first) -cne (Hash $second)) { throw "Two clean builds differ: $executable" }
@@ -94,6 +94,7 @@ $info = [ordered]@{
     desktopRebuildSha256 = Hash (Join-Path $payload 'Writ.exe')
     directoryRebuildSha256 = Hash (Join-Path $payload 'writ-sync.exe')
     driveRebuildSha256 = Hash (Join-Path $payload 'WritDrive.exe')
+    explorerRebuildSha256 = Hash (Join-Path $payload 'writ-explorer.exe')
     profile = 'Shared Linux/Windows S3 files-and-rules app; Windows tray/folder sync and local Cloud Files preview also included; unsigned; protected desktop confinement unqualified'
 }
 $info | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $payload 'BUILD-INFO.json') -Encoding utf8NoBOM

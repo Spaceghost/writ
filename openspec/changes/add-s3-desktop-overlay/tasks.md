@@ -15,7 +15,13 @@
 - [x] 2.5 Publish and anonymously verify complete app packages.
 
 Implementation and native Linux/Windows S3, browser and package evidence are in
-`verification/s3-desktop-overlay/`. Task 1.4 remains open: this app uses real
-ordinary working files, not remote OS placeholders. Preview.4's Windows/Linux
+`verification/s3-desktop-overlay/`. The shipping app uses ordinary working
+files. Preview.4's Windows/Linux
 installers and portable packages pass anonymous download verification. Proof checks do not
 claim a new independent Lean kernel verdict or GPU execution.
+
+The Windows Explorer acceptance path exercises a fresh, read-only Cloud Files
+projection with a fixed snapshot of S3-backed entries. It is not a dashboard
+control or persistent workspace mount. Reopen/refresh, local edits and
+writeback, app-owned registration recovery, and matching Linux behavior remain
+open under task 1.4.

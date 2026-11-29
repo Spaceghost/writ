@@ -185,8 +185,8 @@ inline void local_user_path(const fs::path& p, bool owned_sync_root = false) {
             throw Error("reparse point in demo path", ERROR_REPARSE_TAG_MISMATCH);
     }
 }
-inline void private_directory(const fs::path& p) {
-    if (fs::exists(p)) {
+inline void private_directory(const fs::path& p, bool reuse = true) {
+    if (reuse && fs::exists(p)) {
         auto attr = GetFileAttributesW(p.c_str());
         if (!(attr & FILE_ATTRIBUTE_DIRECTORY) || (attr & FILE_ATTRIBUTE_REPARSE_POINT))
             throw Error("unsafe directory", ERROR_ACCESS_DENIED);

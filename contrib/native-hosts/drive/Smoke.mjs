@@ -1,10 +1,12 @@
 // Native acceptance: actual signed S3 requests, disk files, process termination
 // and recovery. Pure policy scenarios live in writfs/drive/*Tests.bend.
 import assert from 'node:assert/strict';
-import { readFile, writeFile, mkdir, copyFile, lstat, unlink } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, copyFile, lstat, unlink, mkdtemp, rm } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
 import { randomBytes } from 'node:crypto';
 import { Broker, privateDirectory } from './broker.mjs';
 import { load } from './policy.mjs';
@@ -111,6 +113,49 @@ const status = JSON.stringify(recovered.status());
 check('UI status and activity contain no storage credentials', !status.includes(config.accessKey) && !status.includes(config.secretKey));
 if (process.platform === 'win32') {
   check('Windows config uses account-bound DPAPI protection', !(await readFile(join(directory, 'connections'))).includes(Buffer.from(config.secretKey)));
+  const { serveExplorer } = await import('./explorer.mjs');
+  const parent = await mkdtemp(join(homedir(), 'WritExplorerTest-'));
+  const root = join(parent, 'Online');
+  const first = join(root, String(imported.connection), imported.path);
+  const stale = recovered.status().files.find(file => file.path === duringOpen.path);
+  const stored = await recovered.fetch(imported);
+  const beforeList = recovered.fetched;
+  const requestedVersions = [];
+  const readExplorer = recovered.readExplorerVersion.bind(recovered);
+  recovered.readExplorerVersion = version => {
+    requestedVersions.push(version);
+    return readExplorer(version);
+  };
+  // Use a desktop-style Win32 file open. The bundled Node/libuv open path
+  // reports UV_UNKNOWN for a cloud-only file before Windows asks the provider.
+  const readPlaceholder = async file => {
+    const script = "$ErrorActionPreference='Stop'; [Console]::Write([Convert]::ToBase64String([IO.File]::ReadAllBytes($env:WRIT_TEST_FILE)))";
+    const { stdout } = await promisify(execFile)('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script],
+      { env: { ...process.env, WRIT_TEST_FILE: file }, windowsHide: true, timeout: 30000 });
+    return Buffer.from(stdout, 'base64');
+  };
+  let ready;
+  const online = new Promise(resolve => { ready = resolve; });
+  const explorer = await serveExplorer(recovered, join(resolve(policyDir), '..', 'writ-explorer.exe'), root, ready);
+  try {
+    await Promise.race([online, explorer.done.then(() => { throw Error('Explorer closed before ready.'); })]);
+    check('Windows projects S3 metadata as a placeholder without a payload fetch',
+      (await lstat(first)).size === stored.length && recovered.fetched === beforeList);
+    check('an ordinary Windows file open hydrates the exact S3 payload',
+      (await readPlaceholder(first)).equals(stored) && recovered.fetched === beforeList + stored.length);
+    await second.transfer({ connection: stale.connection, path: stale.path, source: 0, expected: stale.version, extra: 1, kind: 'save' },
+      Buffer.from('Changed after the Explorer listing'));
+    const beforeStale = recovered.fetched;
+    await assert.rejects(readPlaceholder(join(root, String(stale.connection), stale.path)), { code: 1, killed: false });
+    check('native placeholder refuses a replaced revision before fetching payload',
+      requestedVersions.includes(stale.version) && recovered.fetched === beforeStale);
+  } finally {
+    explorer.stop();
+    await explorer.done;
+    recovered.readExplorerVersion = readExplorer;
+  }
+  check('unregister leaves an already hydrated file readable', (await readFile(first)).equals(stored));
+  await rm(parent, { recursive: true, force: true });
 } else check('Linux credentials are private to the local account', ((await lstat(join(directory, 'connections'))).mode & 0o077) === 0);
 await writeFile(join(directory, 'acceptance.json'), JSON.stringify({ platform: process.platform, node: process.version, backend: new URL(config.endpoint).hostname, passed, prefix }, null, 2));
 console.log(`ALL ${passed.length} NATIVE DRIVE CHECKS PASSED`);

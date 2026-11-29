@@ -259,6 +259,22 @@ export class Broker {
     const result = this.policy.workspace_read_status(this.state, version);
     if (result !== 'OK') throw new DecisionError(result);
   }
+  async explorerManifest() {
+    await this.refresh();
+    return this.status().files
+      .filter(file => this.policy.workspace_read_status(this.state, file.version) === 'OK')
+      .map(({ connection, path, version, size, digest }) => ({ connection, path, version, size, digest }));
+  }
+  async readExplorerVersion(version) {
+    await this.refresh();
+    this.requireWorkspaceRead(version);
+    const file = this.view().files.find(item => item.version === version);
+    if (!file) throw new DecisionError('VERSION_NOT_FOUND');
+    const bytes = await this.fetch(file);
+    await this.refresh();
+    this.requireWorkspaceRead(version);
+    return bytes;
+  }
   async keep(version, launch = false) {
     await this.refresh();
     this.requireWorkspaceRead(version);
