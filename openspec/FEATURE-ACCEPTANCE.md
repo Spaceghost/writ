@@ -20,7 +20,8 @@ qualification remain open.
 The [OneDrive migration contract](changes/add-native-onedrive-migration/specs/native-onedrive-migration/spec.md)
 requires live Graph accounts and a native Windows cutover, rollback and
 uninstall run. The [acceptance tasks](changes/add-native-onedrive-migration/tasks.md)
-remain open.
+record native Windows recovery and folder-comparison results with a simulated
+Graph account. Live comparisons and folder switching remain open.
 
 The [paid file and folder checkout proposal](changes/add-x402-checkout/proposal.md)
 has private price drafts, a [Bend quote model](../writfs/drive/Checkout.bend),

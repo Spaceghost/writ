@@ -144,6 +144,7 @@ try {
     await page.route('**/api/onedrive-review', route => {
       requests++;
       return route.fulfill({ json: { files: 3, folders: 2, moreFolders: false, ownerName: 'Mara <test>', driveType: 'business',
+        comparisonKey: 'synthetic-comparison-key',
         topFiles: { count: 2, entries: ['Inbox <draft>.txt', 'Read this.txt'] }, topFolders: [
         { name: 'Documents', count: 1, entries: [{ name: 'Meeting notes.txt', folder: false }] },
         { name: 'Ideas <draft>', count: 0, entries: [] }
@@ -154,7 +155,7 @@ try {
     await signIn.waitFor();
     check('configured review waits for an explicit Microsoft sign-in', requests === 0);
     await signIn.click();
-    await review.getByText('3 files and 2 folders found. No files were downloaded.', { exact: true }).waitFor();
+    await review.getByText('3 files and 2 folders found in the inventory.', { exact: true }).waitFor();
     await local.waitFor();
     check('review shows successful counts and treats folder names as text', requests === 1 &&
       await review.locator('summary').filter({ hasText: 'Ideas <draft>' }).isVisible());
@@ -170,10 +171,32 @@ try {
     check('keyboard opens a folder metadata preview without another request',
       await review.getByText('Meeting notes.txt', { exact: true }).isVisible() && requests === 1);
     await page.screenshot({ path: join(evidence, 'onedrive-inventory-fixture.png'), fullPage: true });
+    if (process.env.WRIT_RECOVERY_FIXTURE) {
+      await page.route('**/api/onedrive-compare', async route => {
+        const input = route.request().postDataJSON();
+        assert.deepEqual(input, {
+          name: input.name, folder: 'documents', expectedPath: process.env.WRIT_RECOVERY_FIXTURE,
+          cloud: 1, comparisonKey: 'synthetic-comparison-key'
+        });
+        assert.match(input.name, /^OneDrive-documents-/);
+        await route.fulfill({ json: { matching: 2, changed: 1, onlyOnPc: 1, onlyInOneDrive: 3 } });
+      });
+      await review.getByLabel('Recovery copy on this PC').selectOption({ index: 1 });
+      await review.getByLabel('OneDrive folder').selectOption({ label: 'Ideas <draft>' });
+      await review.getByRole('button', { name: 'Compare folders' }).click();
+      await review.getByText('2 matching · 1 different · 1 only on this PC · 3 only in OneDrive', { exact: true }).waitFor();
+      check('the selected recovery copy and cloud folder show the comparison counts');
+      await page.screenshot({ path: join(evidence, 'onedrive-comparison-fixture.png'), fullPage: true });
+      await page.unroute('**/api/onedrive-compare');
+    }
+    const closed = page.waitForRequest(request => new URL(request.url()).pathname === '/api/onedrive-review-close');
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => !document.querySelector('#onedrive-account').textContent &&
       !document.querySelector('#onedrive-top-files ul').childElementCount && !document.querySelector('#onedrive-folders').childElementCount);
     check('closing the OneDrive review removes the drive name and file preview from the page');
+    check('closing clears the folder selections and asks the desktop app to discard the session',
+      (await closed).postDataJSON().comparisonKey === 'synthetic-comparison-key' &&
+      !await review.locator('#onedrive-compare-cloud option').count());
     await page.goto('about:blank');
     await page.unroute('**/api/status');
     await page.unroute('**/api/onedrive-review');

@@ -42,7 +42,7 @@ root, and expanding the root file list without a content request. They also
 check the account-picker request and that closing the review clears the drive
 name and file preview. The OptiPlex passed 10 protocol checks, 41 browser
 checks and 45 native checks. These checks used a synthetic Graph account.
-Folder selection, live sign-in and the final confirmation flow remain open.
+Live sign-in and the final confirmation flow remain open.
 
 ODW-003 has a synthetic one-folder Bend model exercised by
 `OneDriveMigrationTests.bend`: exact confirmation, stale snapshots, pending
@@ -84,3 +84,16 @@ Windows error 87 when renaming relative to the target directory through the
 Win32 wrapper. The corrected directory-relative native call passed on
 OPTIPLEX3000 with 51 browser checks and 47 native checks. This evidence covers
 local recovery, with cloud writeback and migration cutover still open.
+
+The comparison preview checks a completed Windows recovery copy against a
+selected top-level OneDrive folder. `OneDriveTests.mjs` exercises exact scoped
+paths, same-length byte changes, stale revision and delta observations, and
+refusal before reading unsupported entries or oversized files. OPTIPLEX3000
+passed all 20 Graph fixture checks, 53 browser checks and 47 native drive
+checks. `BrowserSmoke.mjs` verifies the selected folders, result counts and
+discard request on close using a synthetic OneDrive inventory. A separate
+OptiPlex run exercised the real desktop API and native Windows scanner with a
+simulated Graph transport. Exact and same-length changed cloud bytes produced
+distinct results, a local edit invalidated the comparison, and closing the
+review invalidated its key. Live provider comparison, sync-health evidence and
+cutover admission remain open.

@@ -9,8 +9,8 @@ settings still match the review.
 
 The setup preview now opens a separate metadata review. Writ Drive also opens
 it on demand. Sign-in is a distinct action and requires a configured public
-client. Writ requests the Microsoft account picker each time. The review holds
-only the current session's display summary.
+client. Writ requests the Microsoft account picker each time. The browser
+receives a display summary and an opaque review key for an eligible comparison.
 It shows the drive type and optional owner display name. It previews up to
 20 root files and up to 20 immediate children per top-level folder from the
 same completed metadata scan. Expanding either requests no additional data.
@@ -76,6 +76,18 @@ sync-root identities, relevant known-folder settings, and the remote inventory.
 Include offline-only, local-only, conflicted, pending and unsupported items in
 the review. Stage any required local bytes durably before switching ownership.
 Present the folder, account, pending work and exact settings to be changed.
+
+The comparison preview lets the owner choose a completed Windows recovery copy
+and one top-level folder from the signed-in inventory. The adapter compares
+relative paths, file and directory kinds, lengths and SHA-256 of matching file
+paths. The native scanner checks the original folder and saved payload before
+and after reading OneDrive. The adapter checks the Graph delta cursor and asks
+for a fresh sign-in if the drive reports any intervening change. It rejects
+unsupported or ambiguous cloud entries and limits downloads to 128 files and
+128 MiB. The token and private Graph IDs and cursor last up to five minutes in
+memory and are discarded when the review closes. The comparison returns counts
+for the owner to inspect. Live sync health and an atomic cutover observation
+remain open.
 
 Bend admits a cutover only for the current confirmed plan. An intervening change
 requires another review. Keep a durable, bounded record of the admitted plan,

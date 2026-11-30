@@ -57,6 +57,15 @@ edits that keep the same file size. If the original folder matches its saved
 inventory, Writ also checks the copy for changes. Online-only items must
 already be available on this device. The check leaves both folders in place.
 
+After signing in, choose a recovery copy and a top-level OneDrive folder under
+**Compare a saved folder with OneDrive**. For example, if you changed six words
+in a document without changing its length, Writ still counts it as different.
+The review shows matching items, changed items and items present on only one
+side. Writ checks the Windows folder and recovery copy again before it shows
+the result. Sign in again if the inventory expires or OneDrive changes during
+the review. The comparison preview can check up to 128 same-path files and
+128 MiB of cloud content in one run.
+
 Use **Restore a file** to recover one missing file into its original folder.
 Choose the saved file and select **Restore missing file**. Writ checks the
 saved inventory and file bytes and requires the original Windows folder and
@@ -194,7 +203,7 @@ use the files-and-rules Quit button for this workspace.
 | `app.mjs` | Bounded loopback control requests, private process session, singleton and watcher lifetime. APIs name files and operations, not authority contexts. |
 | `launcher.cpp`, Linux `public-sync/provider.cpp` | Native process launch into the same packaged app; no policy decisions. Windows uses hidden `CreateProcessW`; Linux uses literal `execl`. |
 | `explorer.mjs`, Windows `cloud-files/explorer.cpp` | Windows Explorer read projection. The bridge sends a bounded snapshot of currently readable revisions via private stdio. The native process creates placeholders and releases verified bytes through Cloud Files. A private lease binds cleanup to one native registration. The review's folder check counts immediate Windows attributes for display. Native recovery probes stage a file or bounded folder tree in a new private directory and verify bytes before recording an observation. The read-only comparison reports differences against that observation and, when the source still matches, against the staged tree. |
-| `OneDriveProbe.mjs`, `onedrive-auth.mjs`, `onedrive.mjs` | One-shot system-browser sign-in and Graph I/O. Tokens stay in memory. The desktop review returns display names and counts from a complete scan. Signed download and upload URLs receive no Graph bearer. The opt-in write probe creates a distinct synthetic file, requires conflict failure, and independently compares the current item's bytes and revision. |
+| `OneDriveProbe.mjs`, `onedrive-auth.mjs`, `onedrive.mjs` | One-shot system-browser sign-in and Graph I/O. The desktop review keeps its read token and inventory in memory for up to five minutes. The browser receives display data, an opaque review key and comparison counts. Signed download and upload URLs receive no Graph bearer. The opt-in write probe creates a distinct synthetic file, requires conflict failure, and independently compares the current item's bytes and revision. |
 | `ui/*` | Presentation and requests only. These controls are not authorization. |
 | `Smoke.mjs`, `BrowserSmoke.mjs`, `Lifecycle.mjs`, `S3Fixture.py`, `fixture-pins.json`, `browser-tools/*` | Native S3/disk/process/browser/installer probes. SeaweedFS and the Playwright probe dependency are pinned with integrity hashes. They are test infrastructure, not shipped runtime dependencies or Writ reference policy services. |
 

@@ -10,6 +10,9 @@ const maximumContentBytes = 64 * 1024 * 1024;
 const uploadFragmentBytes = 10 * 1024 * 1024;
 const previewFolderLimit = 100;
 const previewEntryLimit = 20;
+const comparisonMemberLimit = 4095;
+const comparisonFileLimit = 128;
+const comparisonByteLimit = 128 * 1024 * 1024;
 const signedStorageDomains = ['sharepoint.com', '1drv.com', 'onedrive.com', 'livefilestore.com', 'storage.live.com'];
 
 export class GraphError extends Error {
@@ -113,8 +116,40 @@ function observation(item) {
     folder: !!item.folder,
     file: !!item.file,
     deleted: !!item.deleted,
+    indirect: !!item.remoteItem || !!item.package,
     quickXorHash: optionalText(item.file?.hashes?.quickXorHash, 64)
   };
+}
+
+function folderMembers(snapshot, selection) {
+  const folder = snapshot.shown[selection];
+  if (!folder || folder.indirect || folder.file ||
+      snapshot.shown.some(item => item.id !== folder.id && item.name === folder.name))
+    fail('GRAPH_FOLDER_COMPARISON_UNAVAILABLE');
+  const children = new Map();
+  for (const item of snapshot.current) {
+    if (item.parent === null && (item.parentDrive === null || item.parentDrive === snapshot.drive))
+      fail('GRAPH_FOLDER_COMPARISON_UNAVAILABLE');
+    if (!children.has(item.parent)) children.set(item.parent, []);
+    children.get(item.parent).push(item);
+  }
+  const members = new Map(), pending = [[folder, '', 0]];
+  while (pending.length) {
+    const [parent, prefix, depth] = pending.pop();
+    for (const item of children.get(parent.id) ?? []) {
+      if (item.indirect || item.folder === item.file || (item.parentDrive !== null && item.parentDrive !== snapshot.drive))
+        fail('GRAPH_FOLDER_COMPARISON_UNAVAILABLE');
+      if (!item.name || /^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)/iu.test(item.name))
+        fail('GRAPH_FOLDER_COMPARISON_UNAVAILABLE');
+      fileName(item.name);
+      const path = prefix + item.name;
+      if (members.has(path) || members.size >= comparisonMemberLimit || depth >= 64)
+        fail('GRAPH_FOLDER_COMPARISON_UNAVAILABLE');
+      members.set(path, item);
+      if (item.folder) pending.push([item, path + '/', depth + 1]);
+    }
+  }
+  return members;
 }
 
 export class OneDriveGraph {
@@ -162,7 +197,7 @@ export class OneDriveGraph {
   async delta(drive, cursor = null) {
     const path = '/v1.0/drives/' + segment(drive) + '/root/delta';
     let page = cursor === null
-      ? new URL(graph + path + '?$select=id,name,eTag,cTag,size,parentReference,root,file,folder,deleted')
+      ? new URL(graph + path + '?$select=id,name,eTag,cTag,size,parentReference,root,file,folder,deleted,remoteItem,package')
       : deltaUrl(cursor, drive);
     const authorization = await this.#authorization();
     const observations = [], seen = new Set();
@@ -187,19 +222,24 @@ export class OneDriveGraph {
   // A presentation summary for a fresh, complete scan. Opaque identities,
   // continuation URLs, and credentials stay on the native side.
   async review() {
+    return (await this.reviewSnapshot()).summary;
+  }
+
+  async reviewSnapshot() {
     const drive = await this.drive();
     const root = await this.root(drive.id);
-    const { observations } = await this.delta(drive.id);
+    const { observations, cursor } = await this.delta(drive.id);
     const current = [...new Map(observations.map(item => [item.id, item])).values()].filter(item =>
-      !item.deleted && !item.root && item.id !== root && (item.parentDrive === null || item.parentDrive === drive.id));
-    const folders = current.filter(item => item.folder);
-    const files = current.filter(item => item.file);
+      !item.deleted && !item.root && item.id !== root);
+    const inDrive = current.filter(item => item.parentDrive === null || item.parentDrive === drive.id);
+    const folders = inDrive.filter(item => item.folder);
+    const files = inDrive.filter(item => item.file);
     const byName = (a, b) => a.name.localeCompare(b.name);
     const top = folders.filter(item => item.name && item.parent === root).sort(byName);
     const rootFiles = files.filter(item => item.name && item.parent === root).sort(byName);
     const shown = top.slice(0, previewFolderLimit);
     const previews = new Map(shown.map(item => [item.id, []]));
-    for (const item of current) {
+    for (const item of inDrive) {
       if (item.name && (item.folder || item.file)) previews.get(item.parent)?.push(item);
     }
     const topFolders = shown.map(item => {
@@ -207,9 +247,46 @@ export class OneDriveGraph {
       return { name: item.name, count: children.length, entries: children.slice(0, previewEntryLimit)
         .map(child => ({ name: child.name, folder: child.folder })) };
     });
-    return { files: files.length, folders: folders.length, driveType: drive.type, ownerName: drive.ownerName,
+    const summary = { files: files.length, folders: folders.length, driveType: drive.type, ownerName: drive.ownerName,
       topFiles: { count: rootFiles.length, entries: rootFiles.slice(0, previewEntryLimit).map(item => item.name) },
       topFolders, moreFolders: top.length > previewFolderLimit };
+    return { summary, drive: drive.id, cursor, shown, current };
+  }
+
+  // Compare against the private inventory of the folder selected in this session.
+  // These counts are observations for review and carry no cutover authority.
+  async compareFolder(snapshot, selection, local) {
+    if (!Number.isInteger(selection) || selection < 0) fail('GRAPH_FOLDER_COMPARISON_UNAVAILABLE');
+    const members = folderMembers(snapshot, selection);
+    const counts = { matching: 0, changed: 0, onlyOnPc: 0, onlyInOneDrive: 0 };
+    const candidates = [];
+    let bytes = 0;
+    for (const [path, entry] of local) {
+      const item = members.get(path);
+      if (!item) { counts.onlyOnPc++; continue; }
+      members.delete(path);
+      if (item.folder !== entry.folder || (!entry.folder && item.size !== entry.size)) {
+        counts.changed++;
+      } else if (entry.folder) {
+        counts.matching++;
+      } else {
+        bytes += item.size;
+        if (item.size > maximumContentBytes || bytes > comparisonByteLimit || candidates.length >= comparisonFileLimit)
+          fail('GRAPH_FOLDER_COMPARISON_LIMIT');
+        candidates.push([item, entry.sha256]);
+      }
+    }
+    counts.onlyInOneDrive = members.size;
+    const authorization = await this.#authorization();
+    for (const [item, sha256] of candidates) {
+      const checked = await this.#readCurrent(snapshot.drive, item.id, item.revision, item.size, authorization,
+        { parent: item.parent, name: item.name });
+      if (checked.sha256 === sha256) counts.matching++;
+      else counts.changed++;
+    }
+    const delta = await this.delta(snapshot.drive, snapshot.cursor);
+    if (delta.observations.length) fail('GRAPH_FOLDER_COMPARISON_STALE');
+    return counts;
   }
   // These checks fence the download with Graph observations. They do not
   // make the signed URL immutable or let an unverified checksum authorize
@@ -224,7 +301,7 @@ export class OneDriveGraph {
     if (!Number.isInteger(size) || size < 0 || size > maximumContentBytes) fail('GRAPH_RESPONSE_LIMIT');
     const path = '/v1.0/drives/' + segment(drive) + '/items/' + segment(item);
     const metadata = new URL(graph + path);
-    metadata.searchParams.set('$select', 'id,name,eTag,size,file,parentReference,deleted,remoteItem,@microsoft.graph.downloadUrl');
+    metadata.searchParams.set('$select', 'id,name,eTag,size,file,parentReference,deleted,remoteItem,package,@microsoft.graph.downloadUrl');
     authorization ??= await this.#authorization();
     const snapshot = await this.#get(metadata, authorization);
     await requireStatus(snapshot, 200, 'GRAPH_ITEM_UNAVAILABLE');
@@ -233,7 +310,7 @@ export class OneDriveGraph {
         !result.file || result.deleted || result.remoteItem ||
         (result.parentReference?.driveId != null && result.parentReference.driveId !== drive))
       fail('GRAPH_REVISION_CHANGED');
-    if (location && (result.name !== location.name || result.parentReference?.id !== location.parent ||
+    if (location && (result.package || result.name !== location.name || result.parentReference?.id !== location.parent ||
         result.parentReference?.driveId !== drive)) fail('GRAPH_UPLOAD_UNCONFIRMED');
     const bytes = await this.#downloadCandidate(result['@microsoft.graph.downloadUrl'], size);
     const current = await this.#get(new URL(graph + path + '/content'), { ...authorization, 'If-None-Match': revision });

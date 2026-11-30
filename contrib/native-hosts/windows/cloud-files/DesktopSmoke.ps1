@@ -104,9 +104,13 @@ try {
     # Drive the documented version-4 keyboard callback into the real window.
     # This covers callback and flyout controls, not human taskbar key injection.
     [void][WritWindow]::PostMessage($script:window, 0x8001, [IntPtr]::Zero, [IntPtr]0x00010401)
-    Wait-For { [WritWindow]::FindWindow('WritFlyout.7DDDA5C1', 'Writ activity') -ne [IntPtr]::Zero } 'keyboard callback opens native activity flyout'
-    $flyout = [WritWindow]::FindWindow('WritFlyout.7DDDA5C1', 'Writ activity')
-    UI 'invoke' ([WritWindow]::GetDlgItem($flyout, 103))
+    Wait-For {
+        $flyout = [WritWindow]::FindWindow('WritFlyout.7DDDA5C1', 'Writ activity')
+        if ($flyout -eq [IntPtr]::Zero) { return $false }
+        $script:flyoutPause = [WritWindow]::GetDlgItem($flyout, 103)
+        return [WritWindow]::IsWindowVisible($script:flyoutPause)
+    } 'keyboard callback opens native activity flyout with a visible pause button'
+    UI 'invoke' $script:flyoutPause
     Wait-For { (Text 204) -eq 'Syncing paused' } 'Pause waits for actual provider exit'
     Assert ((Text 205) -match 'Unopened files need Writ running') 'pause explains hydration limitation'
     [IO.File]::WriteAllText($hello, "Edited while paused.`r`n", (New-Object Text.UTF8Encoding $false))

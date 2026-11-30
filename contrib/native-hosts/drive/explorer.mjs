@@ -190,13 +190,25 @@ export async function readWindowsRecoveryInventory(root, name, folder) {
   const rows = new TextDecoder('utf-8', { fatal: true }).decode(bytes).split('\n');
   if (rows.shift() !== 'WRRT1' || rows.pop() !== '' || rows.length > 4096)
     throw Error('The saved recovery inventory is unavailable.');
-  const files = [];
+  const entries = new Map(), files = [];
+  let roots = 0;
   for (const row of rows) {
     const tab = row.indexOf('\t');
-    if (tab < 2) throw Error('The saved recovery inventory is unavailable.');
-    if (row.startsWith('F ')) files.push(row.slice(tab + 1));
+    const facts = /^([DF]) \d{1,20} [a-f0-9]{32}(?: (\d{1,8}) ([a-f0-9]{64}))?$/.exec(row.slice(0, tab));
+    const path = row.slice(tab + 1);
+    if (tab < 2 || !facts || entries.has(path) || /[\u0000-\u001f]/u.test(path))
+      throw Error('The saved recovery inventory is unavailable.');
+    const [, kind, count, sha256] = facts;
+    if (kind === 'D' && count === undefined) {
+      if (path) entries.set(path, { folder: true });
+      else roots++;
+    } else if (kind === 'F' && path && count !== undefined && Number(count) <= 67108864) {
+      entries.set(path, { folder: false, size: Number(count), sha256 });
+      files.push(path);
+    } else throw Error('The saved recovery inventory is unavailable.');
   }
-  return { inventory: createHash('sha256').update(bytes).digest('hex'), files };
+  if (roots !== 1) throw Error('The saved recovery inventory is unavailable.');
+  return { inventory: createHash('sha256').update(bytes).digest('hex'), files, entries };
 }
 
 export async function restoreWindowsRecovery(executable, source, root, name, folder, member, inventory, signal) {

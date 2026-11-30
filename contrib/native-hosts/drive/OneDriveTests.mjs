@@ -196,6 +196,89 @@ test('root and folder previews keep their counts and send bounded lists of names
 
 const currentPath = '/v1.0/drives/b!Fixture/items/file1';
 const currentRevision = '"fixture,4"';
+
+function comparisonFixture(extra = [], changes = [], overrides = {}) {
+  const location = id => ({ id, driveId: 'b!Fixture' });
+  const members = [
+    { id: 'saved', name: 'Documents', folder: {}, parentReference: location('root') },
+    { id: 'other', name: 'Other folder', folder: {}, parentReference: location('root') },
+    { id: 'empty', name: 'Empty', folder: {}, parentReference: location('saved') },
+    { id: 'samesize', name: 'Same size.txt', file: {}, parentReference: location('saved'), size: 4, eTag: currentRevision },
+    { id: 'equal', name: 'Exact.txt', file: {}, parentReference: location('saved'), size: 4, eTag: currentRevision },
+    { id: 'cloud', name: 'Cloud only.txt', file: {}, parentReference: location('saved'), size: 6, eTag: currentRevision },
+    { id: 'size', name: 'Other size.txt', file: {}, parentReference: location('saved'), size: 5, eTag: currentRevision },
+    { id: 'outside', name: 'Exact.txt', file: {}, parentReference: location('other'), size: 4, eTag: currentRevision },
+    ...extra
+  ];
+  const downloads = [];
+  const graph = new OneDriveGraph(tokenProvider, async (url, options) => {
+    if (url.hostname === 'fixture.1drv.com') {
+      assert.equal(options.headers.Authorization, undefined);
+      assert.match(url.pathname, /^\/(?:equal|samesize)$/);
+      downloads.push(url.pathname);
+      return new Response('data');
+    }
+    assert.equal(options.headers.Authorization, 'Bearer ' + fixtureToken);
+    if (url.pathname === '/v1.0/me/drive') return Response.json({ id: 'b!Fixture' });
+    if (url.pathname === '/v1.0/drives/b!Fixture/root') return Response.json({ id: 'root', folder: {} });
+    if (url.href === later) return Response.json({ value: changes, '@odata.deltaLink': later });
+    if (url.href.split('?')[0] === firstPage) return Response.json({ value: members, '@odata.deltaLink': later });
+    const [, id, content] = /\/items\/(samesize|equal)(\/content)?$/.exec(url.pathname) ?? [];
+    assert(id, url.pathname);
+    if (content) {
+      assert.equal(options.headers['If-None-Match'], currentRevision);
+      return new Response(null, { status: overrides.contentStatus ?? 304 });
+    }
+    return Response.json({ ...members.find(member => member.id === id), ...overrides.metadata,
+      '@microsoft.graph.downloadUrl': 'https://fixture.1drv.com/' + id });
+  });
+  return { graph, downloads };
+}
+
+const fixtureEntry = (text) => ({
+  folder: false, size: text.length, sha256: createHash('sha256').update(text).digest('hex')
+});
+
+test('folder comparison checks exact scoped paths and file bytes, including same-length edits', async () => {
+  const { graph, downloads } = comparisonFixture();
+  const snapshot = await graph.reviewSnapshot();
+  assert(!JSON.stringify(snapshot.summary).includes('fixture-cursor'));
+  assert.deepEqual(downloads, []);
+  const local = new Map([
+    ['Empty', { folder: true }], ['Exact.txt', fixtureEntry('data')], ['Same size.txt', fixtureEntry('edit')],
+    ['Other size.txt', fixtureEntry('different')], ['Local only.txt', fixtureEntry('local')]
+  ]);
+  assert.deepEqual(await graph.compareFolder(snapshot, 0, local),
+    { matching: 2, changed: 2, onlyOnPc: 1, onlyInOneDrive: 1 });
+  assert.deepEqual(downloads, ['/equal', '/samesize']);
+  await assert.rejects(graph.compareFolder(snapshot, 2, local), { code: 'GRAPH_FOLDER_COMPARISON_UNAVAILABLE' });
+});
+
+test('folder comparison reports no result if a revision or delta cursor no longer confirms the review', async () => {
+  const local = new Map([['Exact.txt', fixtureEntry('data')]]);
+  for (const [changes, overrides, code] of [
+    [[{ id: 'equal', deleted: {} }], {}, 'GRAPH_FOLDER_COMPARISON_STALE'],
+    [[], { contentStatus: 200 }, 'GRAPH_REVISION_UNCONFIRMED'],
+    [[], { metadata: { parentReference: { id: 'other', driveId: 'b!Fixture' } } }, 'GRAPH_UPLOAD_UNCONFIRMED']
+  ]) {
+    const { graph } = comparisonFixture([], changes, overrides);
+    await assert.rejects(graph.compareFolder(await graph.reviewSnapshot(), 0, local), { code });
+  }
+});
+
+test('folder comparison refuses shortcuts, duplicate paths and oversized downloads before reading content', async () => {
+  const member = { id: 'extra', name: 'Extra.txt', file: {}, parentReference: { id: 'saved' }, eTag: currentRevision };
+  for (const [extra, size, code] of [
+    [{ ...member, remoteItem: {} }, 0, 'GRAPH_FOLDER_COMPARISON_UNAVAILABLE'],
+    [{ ...member, name: 'Exact.txt' }, 0, 'GRAPH_FOLDER_COMPARISON_UNAVAILABLE'],
+    [{ ...member, size: 67108865 }, 67108865, 'GRAPH_FOLDER_COMPARISON_LIMIT']
+  ]) {
+    const { graph, downloads } = comparisonFixture([extra]);
+    const local = new Map([[extra.name, { ...fixtureEntry(''), size }]]);
+    await assert.rejects(graph.compareFolder(await graph.reviewSnapshot(), 0, local), { code });
+    assert.deepEqual(downloads, []);
+  }
+});
 const signedCurrent = 'https://fixture.1drv.com/get?ticket=temporary';
 const signedUpload = 'https://fixture.up.1drv.com/up/sample?ticket=synthetic';
 const copyName = 'Draft – copy.txt';

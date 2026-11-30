@@ -43,6 +43,19 @@
 #price-members summary { cursor: pointer; }
 #price-members ul { max-height: 180px; overflow: auto; padding-inline-start: 24px; overflow-wrap: anywhere; }
 #onedrive-results { margin-top: 18px; }
+#onedrive-dialog { scroll-padding-top: 76px; }
+#onedrive-dialog .dialog-head {
+  position: sticky;
+  top: -28px;
+  z-index: 1;
+  margin: -28px -28px 6px;
+  padding: 20px 28px 8px;
+  border-bottom: 1px solid var(--line);
+  background: #fff;
+}
+#onedrive-comparison { margin-bottom: 18px; }
+#onedrive-comparison label { margin-bottom: 4px; }
+#onedrive-comparison p:last-child { margin-bottom: 0; }
 #onedrive-top-files { margin-bottom: 15px; }
 #onedrive-top-files summary { cursor: pointer; }
 #onedrive-top-files ul { max-height: 175px; overflow: auto; padding-inline-start: 24px; overflow-wrap: anywhere; }

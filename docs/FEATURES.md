@@ -23,10 +23,12 @@ separate from the seven proposed protected-data features below.
 The [Windows OneDrive proposal](../openspec/changes/add-native-onedrive-migration/proposal.md)
 follows a user who wants to connect their existing drive, preview it in
 Explorer, and optionally switch selected folders with a way back. Writ Drive
-can show the current Windows folder locations and save a verified local
-recovery copy. A configured development build has a read-only Microsoft Graph
-review, exercised with fixtures. Live sign-in, OneDrive placeholders, writeback
-and an actual folder switch still need native acceptance.
+can show the current Windows folder locations, save a verified local recovery
+copy, and compare it against a selected top-level OneDrive folder. The
+[read-only review guide](../contrib/native-hosts/drive/README.md#preview-a-move-from-onedrive-on-windows)
+shows how to check for different bytes and items present on only one side.
+Live sign-in, OneDrive placeholders, writeback and an actual folder switch
+still need native acceptance.
 
 The [paid checkout proposal](../openspec/changes/add-x402-checkout/proposal.md)
 starts with private file and folder price drafts in Writ Drive. Drafts can be

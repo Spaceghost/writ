@@ -35,8 +35,13 @@ const explorerAvailable = explorer !== null && await access(explorerExecutable).
 const oneDriveAuth = process.platform === 'win32' ? await import('./onedrive-auth.mjs') : null;
 const oneDriveClient = process.env.WRIT_ONEDRIVE_CLIENT_ID;
 const oneDriveReady = oneDriveAuth?.validOneDriveClientId(oneDriveClient) ?? false;
-let oneDriveReview, recoveryJob;
+let oneDriveReview, oneDriveComparison, recoveryJob;
 const recoveryRoot = join(data, 'Recovery');
+function closeOneDriveComparison() {
+  clearTimeout(oneDriveComparison?.expiry);
+  oneDriveComparison?.running?.abort();
+  oneDriveComparison = undefined;
+}
 function launchUrl(sessionUrl) {
   if (!oneDriveAuth || !args.includes('--onedrive-review')) return sessionUrl;
   const url = new URL(sessionUrl);
@@ -169,13 +174,14 @@ const server = createServer(async (request, response) => {
     }
     if (url.pathname === '/api/recovery-files') {
       if (!explorerAvailable) return json(404, { error: 'Recovery copies are unavailable in this installation.' });
-      return json(200, await explorerModule.readWindowsRecoveryInventory(recoveryRoot, input.name, input.folder));
+      const { inventory, files } = await explorerModule.readWindowsRecoveryInventory(recoveryRoot, input.name, input.folder);
+      return json(200, { inventory, files });
     }
     if (['/api/create-recovery-copy', '/api/compare-recovery-copy', '/api/restore-recovery-file'].includes(url.pathname)) {
       const compare = url.pathname === '/api/compare-recovery-copy';
       const restore = url.pathname === '/api/restore-recovery-file';
       if (!explorerAvailable) return json(404, { error: 'Recovery copies are unavailable in this installation.' });
-      if (recoveryJob) return json(409, { error: 'A recovery operation is already running.' });
+      if (recoveryJob || oneDriveComparison?.running) return json(409, { error: 'A folder check or recovery operation is already running.' });
       if (!['desktop', 'documents', 'pictures'].includes(input.folder) || typeof input.expectedPath !== 'string')
         return json(400, { error: 'Choose a Windows folder.' });
       if (restore && (typeof input.member !== 'string' || input.member.length > 1024 || typeof input.inventory !== 'string'))
@@ -234,6 +240,7 @@ const server = createServer(async (request, response) => {
     if (url.pathname === '/api/onedrive-review') {
       if (!oneDriveReady) return json(409, { error: 'Microsoft sign-in is unavailable in this build.' });
       if (oneDriveReview) return json(409, { error: 'A OneDrive review is already open. Return to that window to finish.' });
+      closeOneDriveComparison();
       const review = new AbortController();
       oneDriveReview = review;
       const cancel = () => review.abort();
@@ -241,8 +248,14 @@ const server = createServer(async (request, response) => {
       try {
         const { OneDriveGraph } = await import('./onedrive.mjs');
         const access = await oneDriveAuth.authorizeOneDrive(oneDriveClient, openNative, { signal: review.signal });
-        const inventory = await new OneDriveGraph(() => access, fetch, review.signal).review();
-        if (!review.signal.aborted) return json(200, inventory);
+        const snapshot = await new OneDriveGraph(() => access, fetch, review.signal).reviewSnapshot();
+        if (!review.signal.aborted) {
+          if (!explorerAvailable || !snapshot.shown.length) return json(200, snapshot.summary);
+          const key = randomBytes(16).toString('hex');
+          const expiry = setTimeout(closeOneDriveComparison, 300000).unref();
+          oneDriveComparison = { key, access, snapshot, expiry };
+          return json(200, { ...snapshot.summary, comparisonKey: key });
+        }
       } catch (error) {
         if (!review.signal.aborted) {
           const message = error.code === 'GRAPH_SIGN_IN_NOT_COMPLETED'
@@ -257,6 +270,64 @@ const server = createServer(async (request, response) => {
       }
       return;
     }
+    if (url.pathname === '/api/onedrive-review-close') {
+      if (oneDriveComparison && oneDriveComparison.key === input.comparisonKey) closeOneDriveComparison();
+      return json(200, { ok: true });
+    }
+    if (url.pathname === '/api/onedrive-compare') {
+      if (!explorerAvailable) return json(404, { error: 'Recovery copies are unavailable in this installation.' });
+      const session = oneDriveComparison;
+      if (!session || session.key !== input.comparisonKey)
+        return json(409, { error: 'Sign in with Microsoft again to refresh the OneDrive inventory.' });
+      if (oneDriveReview || session.running || recoveryJob)
+        return json(409, { error: 'Wait for the current folder check to finish.' });
+      if (!['desktop', 'documents', 'pictures'].includes(input.folder) || typeof input.expectedPath !== 'string' ||
+          !Number.isInteger(input.cloud) || input.cloud < 0 || input.cloud >= session.snapshot.shown.length)
+        return json(400, { error: 'Choose a recovery copy and a OneDrive folder.' });
+      const controller = new AbortController();
+      const cancel = () => controller.abort();
+      response.once('close', cancel);
+      session.running = controller;
+      try {
+        const checkLocal = async () => {
+          const source = (await windowsFolderLocations())[input.folder];
+          if (!source || source !== input.expectedPath) throw Error('The Windows folder moved. Reopen the review.');
+          controller.signal.throwIfAborted();
+          const result = await explorerModule.compareWindowsRecovery(
+            explorerExecutable, source, recoveryRoot, input.name, input.folder, controller.signal);
+          if ((await windowsFolderLocations())[input.folder] !== source)
+            throw Error('The Windows folder moved during the check. Reopen the review.');
+          if (result.comparison !== 'match') throw Error('The recovery copy differs from the current Windows folder. Create a fresh copy.');
+        };
+        const { inventory, entries } = await explorerModule.readWindowsRecoveryInventory(recoveryRoot, input.name, input.folder);
+        await checkLocal();
+        const { OneDriveGraph } = await import('./onedrive.mjs');
+        const graph = new OneDriveGraph(() => session.access, fetch, controller.signal);
+        const result = await graph.compareFolder(session.snapshot, input.cloud, entries);
+        await checkLocal();
+        const current = await explorerModule.readWindowsRecoveryInventory(recoveryRoot, input.name, input.folder);
+        if (current.inventory !== inventory) throw Error('The saved inventory changed. Create a fresh recovery copy.');
+        controller.signal.throwIfAborted();
+        return json(200, result);
+      } catch (error) {
+        const messages = {
+          GRAPH_FOLDER_COMPARISON_LIMIT: 'The folder exceeds this preview’s comparison limit. Try a smaller folder.',
+          GRAPH_FOLDER_COMPARISON_UNAVAILABLE: 'Writ couldn’t compare this folder. Check for shortcuts, packages or unsupported names.',
+          GRAPH_INVALID_FILE_NAME: 'The OneDrive folder contains a name Windows can’t use.',
+          GRAPH_FOLDER_COMPARISON_STALE: 'OneDrive changed during the review. Sign in again to refresh its inventory.',
+          GRAPH_RESYNC_REQUIRED: 'The OneDrive inventory expired. Sign in again to refresh it.'
+        };
+        if (!controller.signal.aborted) return json(409, { error: messages[error.code] ||
+          (error.code ? 'Writ couldn’t confirm the OneDrive files. Refresh the inventory and try again.' : error.message) });
+        if (!response.destroyed && !closing)
+          return json(409, { error: 'The comparison session closed. Sign in again to continue.' });
+      } finally {
+        session.running = undefined;
+        response.removeListener('close', cancel);
+        if (!response.writableEnded && !response.destroyed) response.destroy();
+      }
+      return;
+    }
     if (url.pathname === '/api/online-folder') {
       if (!explorerAvailable) return json(404, { error: 'This installation does not include the online folder.' });
       const root = await explorer.open(broker);
@@ -266,6 +337,7 @@ const server = createServer(async (request, response) => {
     if (url.pathname === '/api/quit') {
       closing = true;
       oneDriveReview?.abort();
+      closeOneDriveComparison();
       const job = recoveryJob;
       job?.controller.abort();
       await job?.done.catch(() => {});
@@ -328,6 +400,7 @@ async function stop() {
   stopping = true;
   closing = true;
   oneDriveReview?.abort();
+  closeOneDriveComparison();
   recoveryJob?.controller.abort();
   clearInterval(timer);
   server.close(); await broker.queue;

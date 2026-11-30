@@ -324,7 +324,20 @@ let oneDriveRequest, localFoldersRequest;
 const reviewFolders = { desktop: 'Desktop', documents: 'Documents', pictures: 'Pictures' };
 const counted = (number, noun) => `${number.toLocaleString()} ${noun}${number === 1 ? '' : 's'}`;
 let reviewLocations;
+let comparisonKey, comparisonCopies = [];
 let recoveryListVersion = 0;
+function showComparisonCopies(copies) {
+  comparisonCopies = copies;
+  const picker = $('#onedrive-compare-copy');
+  const previous = picker.value;
+  const format = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  const available = copies.filter(copy => reviewLocations?.[copy.folder]);
+  picker.replaceChildren(new Option('Choose a copy', ''), ...available.map(copy =>
+    new Option(`${reviewFolders[copy.folder]} · ${format.format(new Date(copy.created))}`, copy.name)));
+  if (available.some(copy => copy.name === previous)) picker.value = previous;
+  $('#onedrive-comparison').hidden = !comparisonKey || !available.length;
+  $('#onedrive-comparison-needed').hidden = !comparisonKey || !reviewLocations || !!available.length;
+}
 async function showRecoveryCopies(signal) {
   const version = ++recoveryListVersion;
   const group = $('#onedrive-recovery'), status = $('#onedrive-recovery-status');
@@ -368,9 +381,11 @@ async function showRecoveryCopies(signal) {
     }));
     group.hidden = copies.length === 0;
     status.hidden = true;
+    showComparisonCopies(copies);
   } catch {
     if (signal.aborted || version !== recoveryListVersion) return;
     group.hidden = false;
+    showComparisonCopies([]);
     status.hidden = false;
     status.textContent = 'Writ couldn’t list the recovery copies. Open the Recovery folder to look for them.';
   }
@@ -464,6 +479,7 @@ async function showWindowsFolders(signal) {
     const locations = await response.json();
     if (signal.aborted) return;
     reviewLocations = locations;
+    showComparisonCopies(comparisonCopies);
     list.replaceChildren(...Object.entries(reviewFolders)
       .flatMap(([key, label]) => {
         const name = document.createElement('dt'), path = document.createElement('dd');
@@ -571,6 +587,10 @@ $('#onedrive-copy-form').onsubmit = async event => {
 oneDriveDialog.addEventListener('close', () => {
   oneDriveRequest?.abort();
   oneDriveRequest = undefined;
+  if (comparisonKey) void api('onedrive-review-close', { comparisonKey }).catch(() => {});
+  comparisonKey = undefined;
+  comparisonCopies = [];
+  reviewLocations = undefined;
   localFoldersRequest?.abort();
   $('#onedrive-local').replaceChildren();
   $('#onedrive-sign-in').disabled = false;
@@ -579,6 +599,11 @@ oneDriveDialog.addEventListener('close', () => {
   $('#onedrive-top-files summary').textContent = '';
   $('#onedrive-top-files ul').replaceChildren();
   $('#onedrive-status').textContent = '';
+  $('#onedrive-comparison').hidden = true;
+  for (const control of $('#onedrive-comparison').elements) control.disabled = false;
+  $('#onedrive-compare-copy').replaceChildren();
+  $('#onedrive-compare-cloud').replaceChildren();
+  $('#onedrive-compare-status').textContent = '';
 });
 function renderOneDriveFolder(folder) {
   const item = document.createElement('li'), details = document.createElement('details');
@@ -624,8 +649,45 @@ function showOneDriveInventory(inventory) {
   $('#onedrive-folders').replaceChildren(...inventory.topFolders.map(renderOneDriveFolder));
   $('#onedrive-no-folders').hidden = inventory.topFolders.length > 0;
   $('#onedrive-more').hidden = !inventory.moreFolders;
+  comparisonKey = inventory.comparisonKey;
+  $('#onedrive-compare-cloud').replaceChildren(new Option('Choose a folder', ''),
+    ...inventory.topFolders.map((folder, index) => new Option(folder.name, String(index))));
+  $('#onedrive-compare-status').hidden = true;
+  showComparisonCopies(comparisonCopies);
   $('#onedrive-results').hidden = false;
 }
+const compareForm = $('#onedrive-comparison');
+compareForm.onchange = () => { $('#onedrive-compare-status').hidden = true; };
+compareForm.onsubmit = async event => {
+  event.preventDefault();
+  if (oneDriveRequest) return;
+  const copyPicker = $('#onedrive-compare-copy'), cloud = $('#onedrive-compare-cloud');
+  const copy = comparisonCopies.find(item => item.name === copyPicker.value);
+  if (!comparisonKey || !copy || !reviewLocations?.[copy.folder] || cloud.value === '') return;
+  const input = { name: copy.name, folder: copy.folder, expectedPath: reviewLocations[copy.folder],
+    comparisonKey, cloud: Number(cloud.value) };
+  const controller = new AbortController();
+  oneDriveRequest = controller;
+  const status = $('#onedrive-compare-status');
+  const controls = [...compareForm.elements, $('#onedrive-sign-in')];
+  controls.forEach(control => { control.disabled = true; });
+  status.hidden = false;
+  status.textContent = 'Checking both folders and reading matching file paths…';
+  try {
+    const result = await api('onedrive-compare', input, { signal: controller.signal });
+    if (controller.signal.aborted) return;
+    status.textContent = result.changed + result.onlyOnPc + result.onlyInOneDrive === 0
+      ? `These folders match. ${counted(result.matching, 'item')} checked.`
+      : `${result.matching} matching · ${result.changed} different · ${result.onlyOnPc} only on this PC · ${result.onlyInOneDrive} only in OneDrive`;
+  } catch (error) {
+    if (!controller.signal.aborted) status.textContent = error.message;
+  } finally {
+    if (oneDriveRequest === controller) {
+      controls.forEach(control => { control.disabled = false; });
+      oneDriveRequest = undefined;
+    }
+  }
+};
 $('#onedrive-sign-in').onclick = async event => {
   const button = event.currentTarget, status = $('#onedrive-status');
   const controller = new AbortController();
@@ -634,11 +696,12 @@ $('#onedrive-sign-in').onclick = async event => {
   status.hidden = false;
   status.textContent = 'Finish signing in on the Microsoft page, then return here.';
   $('#onedrive-results').hidden = true;
+  comparisonKey = undefined;
   $('#onedrive-error').textContent = '';
   try {
     const inventory = await api('onedrive-review', {}, { signal: controller.signal });
     if (controller.signal.aborted) return;
-    status.textContent = `${inventory.files.toLocaleString()} ${inventory.files === 1 ? 'file' : 'files'} and ${inventory.folders.toLocaleString()} ${inventory.folders === 1 ? 'folder' : 'folders'} found. No files were downloaded.`;
+    status.textContent = `${counted(inventory.files, 'file')} and ${counted(inventory.folders, 'folder')} found in the inventory.`;
     showOneDriveInventory(inventory);
     button.textContent = 'Choose a Microsoft account';
     button.classList.remove('primary');
