@@ -98,3 +98,42 @@ def render_price(parsed: Maybe<&2, U32>) -> String:
     case Some{cents}: U32.show(cents)
 def canonical_price(value: String) -> String:
   render_price(parse_price(value))
+
+# Sale settings are private draft data. An auction duration is measured from
+# a future publication, so saving or reopening a draft cannot start a clock.
+def draft_format(+mode: String, +hours: String) -> Bool:
+  ((String.eq(mode, "fixed") || String.eq(mode, "offers")) && String.eq(hours, "0")) ||
+    (String.eq(mode, "auction") && (String.eq(hours, "24") || String.eq(hours, "72") || String.eq(hours, "168")))
+
+def draft_record(+mode: String, +cents: U32, +hours: String) -> Maybe<&2, String>:
+  do Maybe<&2, String>:
+    _ : Unit <- Wire.require(draft_format(mode, hours) && U32.is_gt(cents, 0) && U32.is_le(cents, 99999999))
+    return (mode ++ "\t" ++ U32.show(cents) ++ "\t" ++ hours)
+
+def optional_record(record: Maybe<&2, String>) -> String:
+  match record:
+    case Some{value}: value
+    case None{}: ""
+
+def canonical_draft(mode: String, price: String, hours: String) -> String:
+  optional_record(do Maybe<&2, String>:
+    cents : U32 <- parse_price(price)
+    record : String <- draft_record(mode, cents, hours)
+    return record)
+
+def decode_draft_fields(fields: List<&2, String>) -> Maybe<&2, String>:
+  match fields:
+    case [old]:
+      do Maybe<&2, String>:
+        cents : U32 <- Wire.decimal(old)
+        record : String <- draft_record("fixed", cents, "0")
+        return record
+    case [mode, stored, hours]:
+      do Maybe<&2, String>:
+        cents : U32 <- Wire.decimal(stored)
+        record : String <- draft_record(mode, cents, hours)
+        return record
+    case _: None{}
+
+def stored_draft(value: String) -> String:
+  optional_record(decode_draft_fields(String.split(value, '\t')))

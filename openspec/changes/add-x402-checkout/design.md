@@ -37,6 +37,9 @@ The dialog shows the included paths and revisions. Saving checks the
 requested scope against the app's current catalog and a fresh storage read.
 Sellers can open the draft from a folder row or from the open folder's toolbar.
 The decimal USDC amount is stored as integer hundredths on this device.
+The draft can record a fixed price, a negotiation minimum, or an auction
+reserve and duration of one, three, or seven days. Earlier amount-only drafts
+reopen as fixed prices. Saving a duration does not start bidding.
 Drafts carry no payout address or public listing. Explorer and web seller
 controls and publication remain open.
 

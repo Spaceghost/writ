@@ -133,41 +133,46 @@ export class Broker {
     await atomic(join(this.directory, 'activity.json'), JSON.stringify(this.activity));
   }
   async saveConfig() { await atomic(join(this.directory, 'connections'), await protect(Buffer.from(JSON.stringify(this.config)))); }
-  async priceDraft(version, price) {
-    const { cents } = await this.scopedPriceDraft(() => this.policy.price_draft_scope(this.state, version), price);
-    return { cents };
+  async priceDraft(version, settings) {
+    const { draft } = await this.scopedPriceDraft(() => this.policy.price_draft_scope(this.state, version), settings);
+    return draft;
   }
-  async folderPriceDraft(connection, folder, price, expected) {
-    const { cents, scope, snapshot } = await this.scopedPriceDraft(
-      () => this.policy.folder_price_draft_scope(this.state, connection, folder), price, expected);
+  async folderPriceDraft(connection, folder, settings, expected) {
+    const { draft, scope, snapshot } = await this.scopedPriceDraft(
+      () => this.policy.folder_price_draft_scope(this.state, connection, folder), settings, expected);
     const members = scope.trimEnd().split('\n').slice(1).map(row => {
       const [, version, , name] = row.split('\t');
       return { version: Number(version), path: Buffer.from(name, 'hex').toString('ascii') };
     });
-    return { cents, snapshot, members };
+    return { ...draft, snapshot, members };
   }
-  async scopedPriceDraft(currentScope, price, expected) {
+  async scopedPriceDraft(currentScope, settings, expected) {
     const scope = currentScope();
     const snapshot = sha256(scope);
     if (!scope || (expected !== undefined && expected !== snapshot)) throw new DecisionError('STALE_PRICE_DRAFT');
     const directory = join(this.directory, 'price-drafts');
     const path = join(directory, snapshot);
-    if (price !== undefined) {
-      const cents = this.policy.price_draft_amount(price);
-      if (!cents) throw new DecisionError('INVALID_DRAFT_PRICE');
+    const result = encoded => {
+      const [mode, cents, duration] = encoded.split('\t');
+      return { draft: { mode, cents, hours: duration === '0' ? null : duration }, scope, snapshot };
+    };
+    if (settings !== undefined) {
+      const encoded = this.policy.price_draft_settings(settings.mode, settings.price, settings.hours);
+      if (!encoded) throw new DecisionError('INVALID_DRAFT_PRICE');
       await this.refresh();
       if (currentScope() !== scope) throw new DecisionError('STALE_PRICE_DRAFT');
       await privateDirectory(directory);
-      await atomic(path, cents + '\n');
-      return { cents, scope, snapshot };
+      await atomic(path, encoded + '\n');
+      return result(encoded);
     }
     try {
-      if ((await lstat(path)).size > 10) throw Error('Invalid price draft.');
+      if ((await lstat(path)).size > 64) throw Error('Invalid price draft.');
       const stored = await readFile(path, 'utf8');
-      if (!/^[1-9][0-9]{0,7}\n$/.test(stored)) throw Error('Invalid price draft.');
-      return { cents: stored.trim(), scope, snapshot };
+      const encoded = stored.endsWith('\n') ? this.policy.read_price_draft(stored.slice(0, -1)) : '';
+      if (!encoded) throw Error('Invalid price draft.');
+      return result(encoded);
     } catch (error) {
-      if (missing(error)) return { cents: null, scope, snapshot };
+      if (missing(error)) return { draft: { mode: 'fixed', cents: null, hours: null }, scope, snapshot };
       throw error;
     }
   }

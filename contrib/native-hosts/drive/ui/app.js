@@ -5,7 +5,7 @@ const rules = mask => mask === 0 ? 'Public' : mask === 1 ? 'Private' : mask === 
 const reasons = { DESTINATION_POLICY: 'This destination is not approved for all of the file’s restrictions. No file contents were uploaded.',
   ORIGIN_RESTRICTION: 'An original source restriction prevents this transfer. No file contents were uploaded.',
   AUTHORITY_CHANGED: 'Access is no longer active. The transfer was refused.', READ_NOT_ALLOWED: 'Reading from this connection is disabled.',
-  INVALID_DRAFT_PRICE: 'Enter a positive price with up to two decimal places.',
+  INVALID_DRAFT_PRICE: 'Enter a positive price with up to two decimal places and review the sale format.',
   STALE_PRICE_DRAFT: 'The selected version or folder snapshot changed or is unavailable. Refresh and review it again.',
   VERSION_NOT_FOUND: 'This version is no longer available. Refresh the file list.',
   STALE_VERSION_OR_INVALID_FILE: 'The source or destination changed, or the path is unavailable. Refresh and review the current version.',
@@ -173,6 +173,14 @@ function inspect() {
   }).catch(() => { if ($('#origins')) $('#origins').textContent = 'Provenance is temporarily unavailable.'; });
 }
 let pricedTarget;
+function renderPriceFormat(form) {
+  const format = form.elements.mode.value;
+  $('#price-label').textContent = {
+    fixed: 'Price (USDC)', offers: 'Minimum price (USDC)', auction: 'Reserve price (USDC)'
+  }[format];
+  $('#auction-duration').hidden = format !== 'auction';
+}
+$('#price-form [name="mode"]').onchange = event => renderPriceFormat(event.currentTarget.form);
 async function showPriceDraft(target) {
   pricedTarget = target;
   const folder = target.path !== undefined;
@@ -187,6 +195,10 @@ async function showPriceDraft(target) {
   members.open = false;
   field.value = '';
   field.disabled = true;
+  form.elements.mode.value = 'fixed';
+  form.elements.mode.disabled = true;
+  form.elements.hours.value = '24';
+  renderPriceFormat(form);
   button.disabled = true;
   error.textContent = '';
   dialog.showModal();
@@ -196,6 +208,9 @@ async function showPriceDraft(target) {
     if (!current()) return;
     if (!response.ok) throw Error(reasons[saved.code] || saved.error);
     field.value = saved.cents ? (Number(saved.cents) / 100).toFixed(2) : '';
+    form.elements.mode.value = saved.mode;
+    form.elements.hours.value = saved.hours ?? '24';
+    renderPriceFormat(form);
     if (folder) {
       target.snapshot = saved.snapshot;
       members.querySelector('summary').textContent = `${counted(saved.members.length, 'file')} in this snapshot`;
@@ -207,6 +222,7 @@ async function showPriceDraft(target) {
       members.hidden = false;
     }
     field.disabled = false;
+    form.elements.mode.disabled = false;
     button.disabled = false;
     field.focus();
   } catch (problem) {
@@ -217,13 +233,15 @@ $('#price-dialog').addEventListener('close', () => { pricedTarget = undefined; }
 $('#price-form').onsubmit = async event => {
   event.preventDefault();
   const form = event.currentTarget, target = pricedTarget;
+  if (!target) return;
   const folder = target.path !== undefined;
   const button = form.querySelector('button[type="submit"]'), error = form.querySelector('.form-error');
   button.disabled = true;
   error.textContent = '';
   try {
     const scope = folder ? { connection: target.connection, path: target.path, snapshot: target.snapshot } : { version: target.version };
-    await api(folder ? 'folder-price-draft' : 'price-draft', { ...scope, price: form.elements.price.value.trim() });
+    const mode = form.elements.mode.value, hours = mode === 'auction' ? form.elements.hours.value : '0';
+    await api(folder ? 'folder-price-draft' : 'price-draft', { ...scope, mode, hours, price: form.elements.price.value.trim() });
     if (pricedTarget === target) {
       $('#price-dialog').close();
       notice(folder ? 'Price draft saved for this folder snapshot.' : `Price draft saved for version ${target.version}.`, true);

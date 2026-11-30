@@ -333,6 +333,12 @@ def price_draft_scope(+state: State, +wanted: U32) -> String:
 def price_draft_amount(input: String) -> String:
   Checkout.canonical_price(input)
 
+def price_draft_settings(mode: String, input: String, hours: String) -> String:
+  Checkout.canonical_draft(mode, input, hours)
+
+def read_price_draft(input: String) -> String:
+  Checkout.stored_draft(input)
+
 def folder_member(current: Bool, id: U32, serial: U32, digest: String, path: String) -> String:
   match current:
     case False{}: ""

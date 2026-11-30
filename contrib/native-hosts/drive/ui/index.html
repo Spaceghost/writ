@@ -25,7 +25,9 @@
 <div class="dialog-head"><h2 id="price-title">Set a price draft</h2><button type="button" class="close" aria-label="Close price draft" data-close>×</button></div>
 <p id="price-file"></p>
 <details id="price-members" hidden><summary></summary><ul></ul></details>
-<label>Price (USDC)<input name="price" type="text" inputmode="decimal" placeholder="1.25" maxlength="9" required></label>
+<label>Sale format<select name="mode"><option value="fixed">Fixed price</option><option value="offers">Accept offers</option><option value="auction">Timed auction</option></select></label>
+<label><span id="price-label">Price (USDC)</span><input name="price" type="text" inputmode="decimal" placeholder="1.25" maxlength="9" required></label>
+<label id="auction-duration" hidden>Auction duration<select name="hours"><option value="24">1 day</option><option value="72">3 days</option><option value="168">7 days</option></select><small>The auction starts when you publish it.</small></label>
 <p>This draft is saved on this device. Publishing and checkout are still in development.</p>
 <button type="submit" class="primary">Save draft</button>
 <p class="form-error" role="alert"></p>

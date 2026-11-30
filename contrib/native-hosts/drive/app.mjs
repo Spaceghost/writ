@@ -91,6 +91,11 @@ function typed(input) {
   for (const name of ['enabled', 'paused', 'open', 'recovery']) if (name in input && typeof input[name] !== 'boolean') throw Error('Invalid request flag.');
   return input;
 }
+function draftSettings({ price, mode = 'fixed', hours = '0' }) {
+  if (typeof price !== 'string' || price.length > 20 || typeof mode !== 'string' || mode.length > 12 ||
+      typeof hours !== 'string' || hours.length > 3) throw Error('Choose a sale format and enter a price.');
+  return { price, mode, hours };
+}
 function matches(value) {
   return typeof value === 'string' && value.length === token.length && timingSafeEqual(Buffer.from(value), Buffer.from(token));
 }
@@ -251,12 +256,11 @@ const server = createServer(async (request, response) => {
     const result = await broker.exclusive(async () => {
       switch (url.pathname) {
         case '/api/price-draft':
-          if (typeof input.price !== 'string' || input.price.length > 20 || !input.version) throw Error('Enter a price.');
-          return broker.priceDraft(input.version, input.price);
+          if (!input.version) throw Error('Choose a file version.');
+          return broker.priceDraft(input.version, draftSettings(input));
         case '/api/folder-price-draft':
-          if (typeof input.price !== 'string' || input.price.length > 20 || !input.connection ||
-              typeof input.path !== 'string' || typeof input.snapshot !== 'string') throw Error('Choose a folder and enter a price.');
-          return broker.folderPriceDraft(input.connection, input.path, input.price, input.snapshot);
+          if (!input.connection || typeof input.path !== 'string' || typeof input.snapshot !== 'string') throw Error('Choose and review a folder.');
+          return broker.folderPriceDraft(input.connection, input.path, draftSettings(input), input.snapshot);
         case '/api/connect': return broker.connect(input);
         case '/api/configure': return broker.configure(input.id, input.clearance, input.enabled);
         case '/api/transfer': return broker.transfer(input);

@@ -167,7 +167,9 @@ try {
   check('folder row starts a price draft for the reviewed revisions without opening the folder',
     reviewedFolder.members.length === 2 && await page.locator('[data-folder="Examples"]').isVisible() &&
     await price.getByText(/Examples\/project-notes.txt · version/).isVisible());
-  await price.getByLabel('Price (USDC)').fill('2.50');
+  await price.getByLabel('Sale format').selectOption('auction');
+  await price.getByLabel('Reserve price (USDC)').fill('2.50');
+  await price.getByLabel(/Auction duration/).selectOption('72');
   await price.getByRole('button', { name: 'Save draft' }).click();
   await price.waitFor({ state: 'hidden' });
   await openExamples.press('Enter');
@@ -190,6 +192,14 @@ try {
   await page.getByRole('button', { name: 'Set price…', exact: true }).click();
   await page.waitForFunction(() => document.querySelector('#price-form [name=price]').value === '1.05');
   check('file price draft saves and reloads the exact decimal for the current version');
+  await price.getByLabel('Sale format').selectOption('offers');
+  await price.getByLabel('Minimum price (USDC)').fill('1.10');
+  await price.getByRole('button', { name: 'Save draft' }).click();
+  await price.waitFor({ state: 'hidden' });
+  await page.getByRole('button', { name: 'Set price…', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('#price-form [name=price]').value === '1.10');
+  check('accept-offers draft reopens with the minimum price and no auction duration',
+    await price.getByLabel('Sale format').inputValue() === 'offers' && !await price.getByLabel(/Auction duration/).isVisible());
   await page.screenshot({ path: join(evidence, 'price-draft.png'), fullPage: true });
   await page.keyboard.press('Escape');
   await price.waitFor({ state: 'hidden' });
@@ -197,7 +207,10 @@ try {
   await folderPrice.click();
   await page.waitForFunction(() => document.querySelector('#price-form [name=price]').value === '2.50');
   await price.getByText('2 files in this snapshot', { exact: true }).click();
-  check('folder price draft saves and reloads its exact reviewed snapshot');
+  check('folder auction draft reopens with the exact snapshot, reserve and duration',
+    await price.getByLabel('Sale format').inputValue() === 'auction' &&
+    await price.getByLabel(/Auction duration/).inputValue() === '72' &&
+    await price.getByLabel('Reserve price (USDC)').inputValue() === '2.50');
   await page.screenshot({ path: join(evidence, 'folder-price-draft.png'), fullPage: true });
   await page.keyboard.press('Escape');
   await price.waitFor({ state: 'hidden' });
@@ -221,7 +234,7 @@ try {
     return { current, status: attempted.status, code: (await attempted.json()).code };
   }, reviewedFolder.snapshot);
   check('adding a folder member withdraws the draft from the new snapshot and refuses the old snapshot',
-    afterCopy.current.members.length === 3 && afterCopy.current.cents === null &&
+    afterCopy.current.members.length === 3 && afterCopy.current.cents === null && afterCopy.current.mode === 'fixed' &&
     afterCopy.current.snapshot !== reviewedFolder.snapshot && afterCopy.status === 400 && afterCopy.code === 'STALE_PRICE_DRAFT');
   await page.locator('#file-picker').setInputFiles({ name: 'folder-upload.txt', mimeType: 'text/plain', buffer: Buffer.from('Saved in Examples.\n') });
   await page.getByRole('button', { name: 'folder-upload.txt', exact: true }).waitFor();

@@ -48,4 +48,15 @@ def main() -> IO(Unit):
     Test.check(String.eq(M.canonical_price("999999.99"), "99999999"), "largest draft price remains an exact integer")
     Test.check(String.eq(M.canonical_price("0"), "") && String.eq(M.canonical_price("-1"), "") &&
       String.eq(M.canonical_price("1e2"), "") && String.eq(M.canonical_price("1.001"), ""), "invalid or sub-cent draft prices are refused")
+    Test.check(String.eq(M.canonical_draft("fixed", "1.05", "0"), "fixed\t105\t0") &&
+      String.eq(M.canonical_draft("offers", "3.00", "0"), "offers\t300\t0"), "fixed and negotiable drafts preserve their mode and price")
+    Test.check(String.eq(M.canonical_draft("auction", "6.25", "72"), "auction\t625\t72"), "auction drafts retain a duration and exact reserve")
+    Test.check(String.eq(M.canonical_draft("auction", "6.25", "1"), "") &&
+      String.eq(M.canonical_draft("fixed", "6.25", "24"), "") &&
+      String.eq(M.canonical_draft("unknown", "6.25", "0"), ""), "draft sale formats refuse invalid modes and durations")
+    Test.check(String.eq(M.stored_draft("105"), "fixed\t105\t0") &&
+      String.eq(M.stored_draft("auction\t625\t72"), "auction\t625\t72"), "existing draft amounts reopen as fixed prices")
+    Test.check(String.eq(M.stored_draft("auction\t0\t72"), "") &&
+      String.eq(M.stored_draft("offers\t100000000\t0"), "") &&
+      String.eq(M.stored_draft("fixed\t05\t0"), ""), "invalid stored draft data is refused")
     IO.print("ALL EXACT CHECKOUT MODEL TESTS PASSED")

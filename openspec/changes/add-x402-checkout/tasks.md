@@ -50,6 +50,13 @@ checks ran with Bend 2.0.39, generated C on Linux, and generated JavaScript on
 OPTIPLEX3000. An authenticated bid endpoint, durable awards and seller and
 buyer controls remain open.
 
+The Writ Drive draft dialog now saves fixed prices, offer minimums and timed
+auction reserves and durations. `CheckoutTests.bend` checks the persisted
+record and compatibility with earlier amount-only drafts. The OptiPlex passed
+42 browser and 45 native checks, including reopening a file's offer minimum
+and a three-day auction draft for the reviewed folder. Publishing sales,
+accepting bids in the app, and settlement remain open.
+
 `PriceNegotiationTests.bend` covers a buyer proposal, a seller counter,
 acceptance by the other party, the seller's minimum, stale proposal sequences,
 and the scope and lifetime of the resulting buyer quote. All 18 checks matched
