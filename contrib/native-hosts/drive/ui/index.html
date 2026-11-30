@@ -72,6 +72,13 @@
 <h3>Compare a saved folder with OneDrive</h3>
 <label for="onedrive-compare-copy">Recovery copy on this PC</label><select id="onedrive-compare-copy" required></select>
 <label for="onedrive-compare-cloud">OneDrive folder</label><select id="onedrive-compare-cloud" required></select>
+<p id="onedrive-compare-path" class="muted" hidden></p>
+<div class="recovery-controls" role="group" aria-label="Browse OneDrive folders">
+<button id="onedrive-compare-open" type="button" hidden>Browse inside</button>
+<button id="onedrive-compare-parent" type="button" hidden>Up one level</button>
+<button id="onedrive-compare-prev" type="button" hidden>Previous folders</button>
+<button id="onedrive-compare-next" type="button" hidden>More folders</button>
+</div>
 <p class="muted">Writ reads file contents to check for differences. Both folders stay in place.</p>
 <button type="submit">Compare folders</button>
 <p id="onedrive-compare-status" role="status" hidden></p>

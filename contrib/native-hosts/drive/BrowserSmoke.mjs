@@ -143,10 +143,13 @@ try {
       await route.fulfill({ response, json: { ...await response.json(), oneDriveReady: true } });
     });
     let requests = 0;
+    const rootChoices = { folder: 0, path: ['OneDrive'], parent: null, previous: null, next: null, choices: [
+      { folder: 1, name: 'Documents', hasFolders: false }, { folder: 2, name: 'Ideas <draft>', hasFolders: true }
+    ] };
     await page.route('**/api/onedrive-review', route => {
       requests++;
       return route.fulfill({ json: { files: 3, folders: 2, moreFolders: false, ownerName: 'Mara <test>', driveType: 'business',
-        comparisonKey: 'synthetic-comparison-key',
+        comparisonKey: 'synthetic-comparison-key', folderOptions: rootChoices,
         topFiles: { count: 2, entries: ['Inbox <draft>.txt', 'Read this.txt'] }, topFolders: [
         { name: 'Documents', count: 1, entries: [{ name: 'Meeting notes.txt', folder: false }] },
         { name: 'Ideas <draft>', count: 0, entries: [] }
@@ -174,22 +177,41 @@ try {
       await review.getByText('Meeting notes.txt', { exact: true }).isVisible() && requests === 1);
     await page.screenshot({ path: join(evidence, 'onedrive-inventory-fixture.png'), fullPage: true });
     if (process.env.WRIT_RECOVERY_FIXTURE) {
+      await page.route('**/api/onedrive-folder-options', route => {
+        const input = route.request().postDataJSON();
+        assert.deepEqual(input, { cloud: input.cloud, offset: 0, comparisonKey: 'synthetic-comparison-key' });
+        assert([0, 2].includes(input.cloud));
+        return route.fulfill({ json: input.cloud ? { folder: 2, path: ['OneDrive', 'Ideas <draft>'],
+          parent: 0, previous: null, next: null, choices: [{ folder: 3, name: 'Pictures', hasFolders: false }] } : rootChoices });
+      });
       await page.route('**/api/onedrive-compare', async route => {
         const input = route.request().postDataJSON();
         assert.deepEqual(input, {
           name: input.name, folder: 'documents', expectedPath: process.env.WRIT_RECOVERY_FIXTURE,
-          cloud: 1, comparisonKey: 'synthetic-comparison-key'
+          cloud: 3, comparisonKey: 'synthetic-comparison-key'
         });
         assert.match(input.name, /^OneDrive-documents-/);
         await route.fulfill({ json: { matching: 2, changed: 1, onlyOnPc: 1, onlyInOneDrive: 3 } });
       });
       await review.getByLabel('Recovery copy on this PC').selectOption({ index: 1 });
-      await review.getByLabel('OneDrive folder').selectOption({ label: 'Ideas <draft>' });
+      const cloudPicker = review.getByLabel('OneDrive folder', { exact: true });
+      const open = review.getByRole('button', { name: 'Browse inside' });
+      await cloudPicker.selectOption({ label: 'Ideas <draft>' });
+      await open.click();
+      await review.getByText('OneDrive / Ideas <draft>', { exact: true }).waitFor();
+      check('the OneDrive picker shows the exact parent path and can select the opened folder itself',
+        await cloudPicker.inputValue() === '2');
+      await review.getByRole('button', { name: 'Up one level' }).click();
+      await cloudPicker.selectOption({ label: 'Ideas <draft>' });
+      await open.click();
+      await cloudPicker.selectOption({ label: 'Pictures' });
+      await review.getByText('OneDrive / Ideas <draft> / Pictures', { exact: true }).waitFor();
       await review.getByRole('button', { name: 'Compare folders' }).click();
       await review.getByText('2 matching · 1 different · 1 only on this PC · 3 only in OneDrive', { exact: true }).waitFor();
-      check('the selected recovery copy and cloud folder show the comparison counts');
+      check('the selected recovery copy and nested cloud folder show the comparison counts');
       await page.screenshot({ path: join(evidence, 'onedrive-comparison-fixture.png'), fullPage: true });
       await page.unroute('**/api/onedrive-compare');
+      await page.unroute('**/api/onedrive-folder-options');
     }
     const closed = page.waitForRequest(request => new URL(request.url()).pathname === '/api/onedrive-review-close');
     await page.keyboard.press('Escape');

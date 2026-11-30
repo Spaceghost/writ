@@ -60,9 +60,11 @@ edits that keep the same file size. If the original folder matches its saved
 inventory, Writ also checks the copy for changes. Online-only items must
 already be available on this device. The check leaves both folders in place.
 
-After signing in, choose a recovery copy and a top-level OneDrive folder under
-**Compare a saved folder with OneDrive**. For example, if you changed six words
-in a document without changing its length, Writ still counts it as different.
+After signing in, choose a recovery copy and a OneDrive folder under
+**Compare a saved folder with OneDrive**. To choose a folder such as
+`Archive / Pictures`, select **Archive**, choose **Browse inside**, and
+select **Pictures**. The review displays the full selected path. If you
+changed a document without changing its length, Writ still counts it as different.
 The review shows matching items, changed items and items present on only one
 side. Writ checks the Windows folder and recovery copy again before it shows
 the result. Sign in again if the inventory expires or OneDrive changes during

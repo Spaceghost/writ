@@ -24,7 +24,8 @@ The [Windows OneDrive proposal](../openspec/changes/add-native-onedrive-migratio
 follows a user who wants to connect their existing drive, preview it in
 Explorer, and optionally switch selected folders with a way back. Writ Drive
 can show the current Windows folder locations, save a verified local recovery
-copy, and compare it against a selected top-level OneDrive folder. The
+copy, and compare it against a selected OneDrive folder, including a nested
+folder. The
 [read-only review guide](../contrib/native-hosts/drive/README.md#preview-a-move-from-onedrive-on-windows)
 shows how to check for different bytes and items present on only one side.
 Live sign-in, OneDrive placeholders, writeback and an actual folder switch

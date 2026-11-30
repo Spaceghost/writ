@@ -246,15 +246,16 @@ const server = createServer(async (request, response) => {
       const cancel = () => review.abort();
       response.once('close', cancel);
       try {
-        const { OneDriveGraph } = await import('./onedrive.mjs');
+        const { OneDriveGraph, reviewFolderOptions } = await import('./onedrive.mjs');
         const access = await oneDriveAuth.authorizeOneDrive(oneDriveClient, openNative, { signal: review.signal });
         const snapshot = await new OneDriveGraph(() => access, fetch, review.signal).reviewSnapshot();
         if (!review.signal.aborted) {
-          if (!explorerAvailable || !snapshot.shown.length) return json(200, snapshot.summary);
+          const folderOptions = reviewFolderOptions(snapshot, 0);
+          if (!explorerAvailable || !folderOptions.choices.length) return json(200, snapshot.summary);
           const key = randomBytes(16).toString('hex');
           const expiry = setTimeout(closeOneDriveComparison, 300000).unref();
           oneDriveComparison = { key, access, snapshot, expiry };
-          return json(200, { ...snapshot.summary, comparisonKey: key });
+          return json(200, { ...snapshot.summary, comparisonKey: key, folderOptions });
         }
       } catch (error) {
         if (!review.signal.aborted) {
@@ -274,15 +275,22 @@ const server = createServer(async (request, response) => {
       if (oneDriveComparison && oneDriveComparison.key === input.comparisonKey) closeOneDriveComparison();
       return json(200, { ok: true });
     }
-    if (url.pathname === '/api/onedrive-compare') {
+    if (['/api/onedrive-folder-options', '/api/onedrive-compare'].includes(url.pathname)) {
       if (!explorerAvailable) return json(404, { error: 'Recovery copies are unavailable in this installation.' });
       const session = oneDriveComparison;
       if (!session || session.key !== input.comparisonKey)
         return json(409, { error: 'Sign in with Microsoft again to refresh the OneDrive inventory.' });
+      const { OneDriveGraph, reviewFolderOptions } = await import('./onedrive.mjs');
+      if (session !== oneDriveComparison)
+        return json(409, { error: 'Sign in with Microsoft again to refresh the OneDrive inventory.' });
+      if (url.pathname === '/api/onedrive-folder-options') {
+        try { return json(200, reviewFolderOptions(session.snapshot, input.cloud, input.offset)); }
+        catch { return json(400, { error: 'Choose a folder from the current OneDrive inventory.' }); }
+      }
       if (oneDriveReview || session.running || recoveryJob)
         return json(409, { error: 'Wait for the current folder check to finish.' });
       if (!['desktop', 'documents', 'pictures'].includes(input.folder) || typeof input.expectedPath !== 'string' ||
-          !Number.isInteger(input.cloud) || input.cloud < 0 || input.cloud >= session.snapshot.shown.length)
+          !Number.isInteger(input.cloud) || input.cloud <= 0)
         return json(400, { error: 'Choose a recovery copy and a OneDrive folder.' });
       const controller = new AbortController();
       const cancel = () => controller.abort();
@@ -301,7 +309,6 @@ const server = createServer(async (request, response) => {
         };
         const { inventory, entries } = await explorerModule.readWindowsRecoveryInventory(recoveryRoot, input.name, input.folder);
         await checkLocal();
-        const { OneDriveGraph } = await import('./onedrive.mjs');
         const graph = new OneDriveGraph(() => session.access, fetch, controller.signal);
         const result = await graph.compareFolder(session.snapshot, input.cloud, entries);
         await checkLocal();

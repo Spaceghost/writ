@@ -62,11 +62,11 @@ Rollback SHALL restore only settings that still match Writ's recorded result.
 - **WHEN** the owner checks it after editing an original file without changing its size
 - **THEN** Writ reports a changed item and leaves the original folder and copy in place
 
-#### Scenario: A recovery copy differs from a selected OneDrive folder
+#### Scenario: A recovery copy differs from a selected nested OneDrive folder
 
 - **GIVEN** the owner has a current, verified recovery copy and a complete read-only OneDrive inventory
-- **WHEN** the owner compares that copy with a selected OneDrive folder containing a same-length edit
-- **THEN** Writ counts the changed bytes as a difference and reports items that only exist on one side
+- **WHEN** the owner browses to a nested OneDrive folder containing a same-length edit and starts a comparison
+- **THEN** Writ compares the selected branch, counts the changed bytes as a difference, and reports items that only exist on one side
 - **AND** Writ asks for another review if it observes a changed cloud inventory or Windows location during the check
 
 #### Scenario: Uninstall after cutover

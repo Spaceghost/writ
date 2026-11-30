@@ -10,6 +10,7 @@ const maximumContentBytes = 64 * 1024 * 1024;
 const uploadFragmentBytes = 10 * 1024 * 1024;
 const previewFolderLimit = 100;
 const previewEntryLimit = 20;
+const reviewFolderDepth = 64;
 const comparisonMemberLimit = 4095;
 const comparisonFileLimit = 128;
 const comparisonByteLimit = 128 * 1024 * 1024;
@@ -55,9 +56,12 @@ function providerUrl(value, code) {
     fail(code);
   return url;
 }
+function validFileName(value) {
+  return typeof value === 'string' && !!value && value.length <= 255 && value.isWellFormed() &&
+    !/[\\/:*?"<>|\u0000-\u001f\u007f]|[. ]$|^ /.test(value);
+}
 function fileName(value) {
-  if (typeof value !== 'string' || !value || value.length > 255 || !value.isWellFormed() ||
-      /[\\/:*?"<>|\u0000-\u001f\u007f]|[. ]$|^ /.test(value)) fail('GRAPH_INVALID_FILE_NAME');
+  if (!validFileName(value)) fail('GRAPH_INVALID_FILE_NAME');
   return encodeURIComponent(value);
 }
 async function boundedBody(response, maximum) {
@@ -121,27 +125,61 @@ function observation(item) {
   };
 }
 
-function folderMembers(snapshot, selection) {
-  const folder = snapshot.shown[selection];
-  if (!folder || folder.indirect || folder.file ||
-      snapshot.shown.some(item => item.id !== folder.id && item.name === folder.name))
-    fail('GRAPH_FOLDER_COMPARISON_UNAVAILABLE');
+function windowsName(name) {
+  return validFileName(name) && !/^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)/iu.test(name);
+}
+
+// Index only folders reachable through the observed parents in this
+// drive inventory. Indices are local to this review and expose no Graph IDs.
+function comparisonTree(current, drive, root) {
   const children = new Map();
-  for (const item of snapshot.current) {
-    if (item.parent === null && (item.parentDrive === null || item.parentDrive === snapshot.drive))
-      fail('GRAPH_FOLDER_COMPARISON_UNAVAILABLE');
+  for (const item of current) {
     if (!children.has(item.parent)) children.set(item.parent, []);
     children.get(item.parent).push(item);
   }
+  const nodes = [{ item: { id: root, name: 'OneDrive' }, parent: null, children: [], depth: 0 }];
+  for (const [index, node] of nodes.entries()) {
+    if (node.depth >= reviewFolderDepth) continue;
+    const siblings = (children.get(node.item.id) ?? []).filter(item => item.parentDrive === null || item.parentDrive === drive);
+    const counts = new Map();
+    for (const { name } of siblings) counts.set(name, (counts.get(name) ?? 0) + 1);
+    for (const item of siblings.filter(item => item.folder && !item.file && !item.indirect &&
+      counts.get(item.name) === 1 && windowsName(item.name)).sort((a, b) => a.name.localeCompare(b.name))) {
+      node.children.push(nodes.length);
+      nodes.push({ item, parent: index, children: [], depth: node.depth + 1 });
+    }
+  }
+  return { nodes, children };
+}
+
+export function reviewFolderOptions(snapshot, folder, offset = 0) {
+  const { nodes } = snapshot.tree;
+  if (!Number.isInteger(folder) || folder < 0 || !nodes[folder] || !Number.isInteger(offset) ||
+      offset < 0 || offset % previewFolderLimit || (offset !== 0 && offset >= nodes[folder].children.length))
+    fail('GRAPH_FOLDER_COMPARISON_UNAVAILABLE');
+  const node = nodes[folder], path = [];
+  for (let part = node; part; part = part.parent === null ? null : nodes[part.parent])
+    path.unshift(part.item.name);
+  return { folder, path, parent: node.parent,
+    previous: offset ? offset - previewFolderLimit : null,
+    next: offset + previewFolderLimit < node.children.length ? offset + previewFolderLimit : null,
+    choices: node.children.slice(offset, offset + previewFolderLimit).map(index => ({
+      folder: index, name: nodes[index].item.name, hasFolders: nodes[index].children.length > 0
+    })) };
+}
+
+function folderMembers(snapshot, selection) {
+  const { nodes, children } = snapshot.tree;
+  const folder = Number.isInteger(selection) && selection > 0 ? nodes[selection]?.item : null;
+  if (!folder || (children.get(null) ?? []).some(item => item.parentDrive === null || item.parentDrive === snapshot.drive))
+    fail('GRAPH_FOLDER_COMPARISON_UNAVAILABLE');
   const members = new Map(), pending = [[folder, '', 0]];
   while (pending.length) {
     const [parent, prefix, depth] = pending.pop();
     for (const item of children.get(parent.id) ?? []) {
       if (item.indirect || item.folder === item.file || (item.parentDrive !== null && item.parentDrive !== snapshot.drive))
         fail('GRAPH_FOLDER_COMPARISON_UNAVAILABLE');
-      if (!item.name || /^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)/iu.test(item.name))
-        fail('GRAPH_FOLDER_COMPARISON_UNAVAILABLE');
-      fileName(item.name);
+      if (!windowsName(item.name)) fail('GRAPH_FOLDER_COMPARISON_UNAVAILABLE');
       const path = prefix + item.name;
       if (members.has(path) || members.size >= comparisonMemberLimit || depth >= 64)
         fail('GRAPH_FOLDER_COMPARISON_UNAVAILABLE');
@@ -250,13 +288,12 @@ export class OneDriveGraph {
     const summary = { files: files.length, folders: folders.length, driveType: drive.type, ownerName: drive.ownerName,
       topFiles: { count: rootFiles.length, entries: rootFiles.slice(0, previewEntryLimit).map(item => item.name) },
       topFolders, moreFolders: top.length > previewFolderLimit };
-    return { summary, drive: drive.id, cursor, shown, current };
+    return { summary, drive: drive.id, cursor, tree: comparisonTree(current, drive.id, root) };
   }
 
   // Compare against the private inventory of the folder selected in this session.
   // These counts are observations for review and carry no cutover authority.
   async compareFolder(snapshot, selection, local) {
-    if (!Number.isInteger(selection) || selection < 0) fail('GRAPH_FOLDER_COMPARISON_UNAVAILABLE');
     const members = folderMembers(snapshot, selection);
     const counts = { matching: 0, changed: 0, onlyOnPc: 0, onlyInOneDrive: 0 };
     const candidates = [];

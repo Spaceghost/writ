@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { authorizeOneDrive } from './onedrive-auth.mjs';
-import { OneDriveGraph } from './onedrive.mjs';
+import { OneDriveGraph, reviewFolderOptions } from './onedrive.mjs';
 
 const fixtureClient = '01234567-89ab-cdef-0123-456789abcdef';
 const fixtureToken = 'synthetic-graph-token';
@@ -183,7 +183,8 @@ test('root and folder previews keep their counts and send bounded lists of names
     assert.equal(url.href.split('?')[0], firstPage);
     return Response.json({ value: [...folders, ...files, ...topFiles], '@odata.deltaLink': later });
   });
-  const summary = await client.review();
+  const snapshot = await client.reviewSnapshot();
+  const { summary } = snapshot;
   assert.equal(summary.topFolders.length, 100);
   assert.equal(summary.moreFolders, true);
   assert.equal(summary.folders, 101);
@@ -192,6 +193,15 @@ test('root and folder previews keep their counts and send bounded lists of names
   assert.equal(summary.topFiles.entries.length, 20);
   assert.equal(summary.topFolders[0].count, 21);
   assert.equal(summary.topFolders[0].entries.length, 20);
+  const first = reviewFolderOptions(snapshot, 0);
+  assert.equal(first.choices.length, 100);
+  assert.equal(first.next, 100);
+  const last = reviewFolderOptions(snapshot, 0, first.next);
+  assert.equal(last.choices.length, 1);
+  assert.equal(last.choices[0].name, 'Folder 100');
+  assert.equal(last.previous, 0);
+  assert.equal(last.next, null);
+  assert.throws(() => reviewFolderOptions(snapshot, 0, 200), { code: 'GRAPH_FOLDER_COMPARISON_UNAVAILABLE' });
 });
 
 const currentPath = '/v1.0/drives/b!Fixture/items/file1';
@@ -229,7 +239,7 @@ function comparisonFixture(extra = [], changes = [], overrides = {}) {
       assert.equal(options.headers['If-None-Match'], currentRevision);
       return new Response(null, { status: overrides.contentStatus ?? 304 });
     }
-    return Response.json({ ...members.find(member => member.id === id), ...overrides.metadata,
+    return Response.json({ ...members.findLast(member => member.id === id), ...overrides.metadata,
       '@microsoft.graph.downloadUrl': 'https://fixture.1drv.com/' + id });
   });
   return { graph, downloads };
@@ -248,10 +258,36 @@ test('folder comparison checks exact scoped paths and file bytes, including same
     ['Empty', { folder: true }], ['Exact.txt', fixtureEntry('data')], ['Same size.txt', fixtureEntry('edit')],
     ['Other size.txt', fixtureEntry('different')], ['Local only.txt', fixtureEntry('local')]
   ]);
-  assert.deepEqual(await graph.compareFolder(snapshot, 0, local),
+  assert.deepEqual(await graph.compareFolder(snapshot, 1, local),
     { matching: 2, changed: 2, onlyOnPc: 1, onlyInOneDrive: 1 });
   assert.deepEqual(downloads, ['/equal', '/samesize']);
-  await assert.rejects(graph.compareFolder(snapshot, 2, local), { code: 'GRAPH_FOLDER_COMPARISON_UNAVAILABLE' });
+  await assert.rejects(graph.compareFolder(snapshot, 0, local), { code: 'GRAPH_FOLDER_COMPARISON_UNAVAILABLE' });
+});
+
+test('nested browsing and comparison bind an exact reviewed branch without exposing provider identities', async () => {
+  const location = id => ({ id, driveId: 'b!Fixture' });
+  const folder = (id, name, parent) => ({ id, name, parentReference: location(parent), folder: {} });
+  const { graph, downloads } = comparisonFixture([
+    folder('old', 'OldDrive', 'root'), folder('pics', 'Pictures', 'old'), folder('otherPics', 'Pictures', 'other'),
+    { ...folder('shortcut', 'Remote shortcut', 'old'), remoteItem: {} },
+    { ...folder('foreign', 'Foreign folder', 'old'), parentReference: { id: 'old', driveId: 'b!Other' } },
+    folder('duplicate', 'Duplicate', 'old'), folder('duplicate2', 'Duplicate', 'old'),
+    { id: 'equal', name: 'Exact.txt', file: {}, parentReference: location('pics'), size: 4, eTag: currentRevision }
+  ]);
+  const snapshot = await graph.reviewSnapshot();
+  const root = reviewFolderOptions(snapshot, 0);
+  const old = root.choices.find(choice => choice.name === 'OldDrive');
+  const inside = reviewFolderOptions(snapshot, old.folder);
+  assert.deepEqual(inside.path, ['OneDrive', 'OldDrive']);
+  assert.equal(inside.parent, 0);
+  assert.deepEqual(inside.choices.map(choice => choice.name), ['Pictures']);
+  const [pictures] = inside.choices;
+  assert.deepEqual(reviewFolderOptions(snapshot, pictures.folder).path, ['OneDrive', 'OldDrive', 'Pictures']);
+  assert.doesNotMatch(JSON.stringify(inside), /fixture-cursor|b!Fixture|otherPics/);
+  assert.deepEqual(downloads, []);
+  assert.deepEqual(await graph.compareFolder(snapshot, pictures.folder, new Map([['Exact.txt', fixtureEntry('data')]])),
+    { matching: 1, changed: 0, onlyOnPc: 0, onlyInOneDrive: 0 });
+  assert.deepEqual(downloads, ['/equal']);
 });
 
 test('folder comparison reports no result if a revision or delta cursor no longer confirms the review', async () => {
@@ -262,7 +298,7 @@ test('folder comparison reports no result if a revision or delta cursor no longe
     [[], { metadata: { parentReference: { id: 'other', driveId: 'b!Fixture' } } }, 'GRAPH_UPLOAD_UNCONFIRMED']
   ]) {
     const { graph } = comparisonFixture([], changes, overrides);
-    await assert.rejects(graph.compareFolder(await graph.reviewSnapshot(), 0, local), { code });
+    await assert.rejects(graph.compareFolder(await graph.reviewSnapshot(), 1, local), { code });
   }
 });
 
@@ -275,7 +311,7 @@ test('folder comparison refuses shortcuts, duplicate paths and oversized downloa
   ]) {
     const { graph, downloads } = comparisonFixture([extra]);
     const local = new Map([[extra.name, { ...fixtureEntry(''), size }]]);
-    await assert.rejects(graph.compareFolder(await graph.reviewSnapshot(), 0, local), { code });
+    await assert.rejects(graph.compareFolder(await graph.reviewSnapshot(), 1, local), { code });
     assert.deepEqual(downloads, []);
   }
 });

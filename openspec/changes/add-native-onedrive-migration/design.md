@@ -82,7 +82,12 @@ the review. Stage any required local bytes durably before switching ownership.
 Present the folder, account, pending work and exact settings to be changed.
 
 The comparison preview lets the owner choose a completed Windows recovery copy
-and one top-level folder from the signed-in inventory. The adapter compares
+and a folder from the signed-in inventory. For example, select **Archive**,
+choose **Browse inside**, and select **Pictures** to compare
+`OneDrive / Archive / Pictures`. The private inventory resolves a local,
+session-scoped folder number to the selected item's observed parent chain.
+The browser displays names and page controls. Browsing a page makes no Graph
+request. The adapter compares
 relative paths, file and directory kinds, lengths and SHA-256 of matching file
 paths. The native scanner checks the original folder and saved payload before
 and after reading OneDrive. The adapter checks the Graph delta cursor and asks

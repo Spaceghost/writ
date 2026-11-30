@@ -106,3 +106,14 @@ folder. An independent attributes-only API probe on OPTIPLEX3000 observed
 OneDrive - Personal for the existing Desktop, Documents and Pictures.
 Provider metadata supplies no proof of current sync completion or cutover
 eligibility.
+
+The comparison picker browses nested folders from the signed-in inventory.
+`OneDriveTests.mjs` checks bounded folder pages, two folders with the same
+name under different parents, disallowed shortcuts and cross-drive entries,
+and exact byte comparison in the selected branch. `BrowserSmoke.mjs` exercises
+browsing down, returning to the parent, displaying the full selected path,
+and submitting the selected nested folder to comparison. On OPTIPLEX3000,
+21 Graph fixture checks, 59 browser checks and 49 native drive checks passed.
+A desktop API test used native recovery bytes and simulated Graph responses
+to verify nested selection, refusal of an unknown folder number, same-length
+byte changes and invalidation of folder browsing when the review closes.

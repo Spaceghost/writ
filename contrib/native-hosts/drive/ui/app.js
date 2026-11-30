@@ -399,7 +399,7 @@ let oneDriveRequest, localFoldersRequest;
 const reviewFolders = { desktop: 'Desktop', documents: 'Documents', pictures: 'Pictures' };
 const counted = (number, noun) => `${number.toLocaleString()} ${noun}${number === 1 ? '' : 's'}`;
 let reviewLocations;
-let comparisonKey, comparisonCopies = [];
+let comparisonKey, comparisonCopies = [], cloudFolders, cloudFolderRequest;
 let recoveryListVersion = 0;
 function showComparisonCopies(copies) {
   comparisonCopies = copies;
@@ -674,6 +674,9 @@ $('#onedrive-copy-form').onsubmit = async event => {
 oneDriveDialog.addEventListener('close', () => {
   oneDriveRequest?.abort();
   oneDriveRequest = undefined;
+  cloudFolderRequest?.abort();
+  cloudFolderRequest = undefined;
+  cloudFolders = undefined;
   if (comparisonKey) void api('onedrive-review-close', { comparisonKey }).catch(() => {});
   comparisonKey = undefined;
   comparisonCopies = [];
@@ -689,7 +692,7 @@ oneDriveDialog.addEventListener('close', () => {
   $('#onedrive-comparison').hidden = true;
   for (const control of $('#onedrive-comparison').elements) control.disabled = false;
   $('#onedrive-compare-copy').replaceChildren();
-  $('#onedrive-compare-cloud').replaceChildren();
+  showCloudFolders(undefined);
   $('#onedrive-compare-status').textContent = '';
 });
 function renderOneDriveFolder(folder) {
@@ -737,22 +740,73 @@ function showOneDriveInventory(inventory) {
   $('#onedrive-no-folders').hidden = inventory.topFolders.length > 0;
   $('#onedrive-more').hidden = !inventory.moreFolders;
   comparisonKey = inventory.comparisonKey;
-  $('#onedrive-compare-cloud').replaceChildren(new Option('Choose a folder', ''),
-    ...inventory.topFolders.map((folder, index) => new Option(folder.name, String(index))));
+  showCloudFolders(inventory.folderOptions);
   $('#onedrive-compare-status').hidden = true;
   showComparisonCopies(comparisonCopies);
   $('#onedrive-results').hidden = false;
 }
 const compareForm = $('#onedrive-comparison');
+const cloudPicker = $('#onedrive-compare-cloud');
+const browseInside = $('#onedrive-compare-open'), browseParent = $('#onedrive-compare-parent');
+const browsePrev = $('#onedrive-compare-prev'), browseNext = $('#onedrive-compare-next');
+function syncCloudBrowseButton() {
+  const selection = cloudFolders?.choices.find(choice => String(choice.folder) === cloudPicker.value);
+  browseInside.hidden = !selection?.hasFolders;
+  const path = $('#onedrive-compare-path');
+  const parts = selection ? [...cloudFolders.path, selection.name] : cloudFolders?.path;
+  path.textContent = parts?.length > 1 ? parts.join(' / ') : '';
+  path.hidden = !path.textContent;
+}
+function showCloudFolders(folders) {
+  cloudFolders = folders;
+  const current = folders?.parent != null;
+  cloudPicker.replaceChildren(...(folders ? [
+    current ? new Option('Use this folder', String(folders.folder)) : new Option('Choose a folder', ''),
+    ...folders.choices.map(choice => new Option(choice.name, String(choice.folder)))
+  ] : []));
+  browseParent.hidden = !current;
+  browsePrev.hidden = folders?.previous == null;
+  browseNext.hidden = folders?.next == null;
+  syncCloudBrowseButton();
+}
+async function browseCloudFolders(cloud, offset = 0) {
+  if (!comparisonKey || cloudFolderRequest || oneDriveRequest) return;
+  const controller = new AbortController();
+  cloudFolderRequest = controller;
+  const controls = [...compareForm.elements, $('#onedrive-sign-in')];
+  const status = $('#onedrive-compare-status');
+  controls.forEach(control => { control.disabled = true; });
+  status.hidden = false;
+  status.textContent = 'Opening the selected folder…';
+  try {
+    const folders = await api('onedrive-folder-options', { comparisonKey, cloud, offset }, { signal: controller.signal });
+    if (controller.signal.aborted) return;
+    showCloudFolders(folders);
+    status.hidden = true;
+  } catch (error) {
+    if (!controller.signal.aborted) status.textContent = error.message;
+  } finally {
+    if (cloudFolderRequest === controller) {
+      cloudFolderRequest = undefined;
+      controls.forEach(control => { control.disabled = false; });
+      cloudPicker.focus();
+    }
+  }
+}
+browseInside.onclick = () => browseCloudFolders(Number(cloudPicker.value));
+browseParent.onclick = () => browseCloudFolders(cloudFolders.parent);
+browsePrev.onclick = () => browseCloudFolders(cloudFolders.folder, cloudFolders.previous);
+browseNext.onclick = () => browseCloudFolders(cloudFolders.folder, cloudFolders.next);
+cloudPicker.onchange = syncCloudBrowseButton;
 compareForm.onchange = () => { $('#onedrive-compare-status').hidden = true; };
 compareForm.onsubmit = async event => {
   event.preventDefault();
-  if (oneDriveRequest) return;
-  const copyPicker = $('#onedrive-compare-copy'), cloud = $('#onedrive-compare-cloud');
+  if (oneDriveRequest || cloudFolderRequest) return;
+  const copyPicker = $('#onedrive-compare-copy');
   const copy = comparisonCopies.find(item => item.name === copyPicker.value);
-  if (!comparisonKey || !copy || !reviewLocations?.[copy.folder] || cloud.value === '') return;
+  if (!comparisonKey || !copy || !reviewLocations?.[copy.folder] || cloudPicker.value === '') return;
   const input = { name: copy.name, folder: copy.folder, expectedPath: reviewLocations[copy.folder],
-    comparisonKey, cloud: Number(cloud.value) };
+    comparisonKey, cloud: Number(cloudPicker.value) };
   const controller = new AbortController();
   oneDriveRequest = controller;
   const status = $('#onedrive-compare-status');
