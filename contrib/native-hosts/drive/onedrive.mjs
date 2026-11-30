@@ -7,9 +7,10 @@ const maximumPages = 64;
 const maximumItems = 16384;
 const maximumMetadataBytes = 2 * 1024 * 1024;
 const maximumContentBytes = 64 * 1024 * 1024;
+const uploadFragmentBytes = 10 * 1024 * 1024;
 const previewFolderLimit = 100;
 const previewEntryLimit = 20;
-const downloadDomains = ['sharepoint.com', '1drv.com', 'onedrive.com', 'livefilestore.com', 'storage.live.com'];
+const signedStorageDomains = ['sharepoint.com', '1drv.com', 'onedrive.com', 'livefilestore.com', 'storage.live.com'];
 
 export class GraphError extends Error {
   constructor(code, status = 0) {
@@ -44,12 +45,17 @@ function deltaUrl(value, drive) {
     fail('GRAPH_UNTRUSTED_CONTINUATION');
   return url;
 }
-function downloadUrl(value) {
+function providerUrl(value, code) {
   const url = urlFrom(value);
-  const trusted = downloadDomains.some(domain => url.hostname === domain || url.hostname.endsWith('.' + domain));
+  const trusted = signedStorageDomains.some(domain => url.hostname === domain || url.hostname.endsWith('.' + domain));
   if (url.protocol !== 'https:' || url.port || url.username || url.password || url.hash || !trusted)
-    fail('GRAPH_UNTRUSTED_DOWNLOAD');
+    fail(code);
   return url;
+}
+function fileName(value) {
+  if (typeof value !== 'string' || !value || value.length > 255 || !value.isWellFormed() ||
+      /[\\/:*?"<>|\u0000-\u001f\u007f]|[. ]$|^ /.test(value)) fail('GRAPH_INVALID_FILE_NAME');
+  return encodeURIComponent(value);
 }
 async function boundedBody(response, maximum) {
   if (!response.body) fail('GRAPH_EMPTY_RESPONSE');
@@ -117,12 +123,15 @@ export class OneDriveGraph {
     this.request = request;
     this.signal = signal;
   }
-  async #get(url, headers = {}) {
+  async #send(url, options, failure = 'GRAPH_UNAVAILABLE', timeout = 20000) {
     try {
       this.signal.throwIfAborted();
-      return await this.request(url, { method: 'GET', headers, redirect: 'manual', cache: 'no-store',
-        signal: AbortSignal.any([this.signal, AbortSignal.timeout(20000)]) });
-    } catch { return fail('GRAPH_UNAVAILABLE'); }
+      return await this.request(url, { ...options, redirect: 'manual', cache: 'no-store',
+        signal: AbortSignal.any([this.signal, AbortSignal.timeout(timeout)]) });
+    } catch { return fail(failure); }
+  }
+  async #get(url, headers = {}) {
+    return this.#send(url, { method: 'GET', headers });
   }
   async #authorization() {
     const token = await this.accessToken();
@@ -140,6 +149,15 @@ export class OneDriveGraph {
     segment(result?.id);
     return { id: result.id, name: optionalText(result.name, 512), type: optionalText(result.driveType, 32),
       ownerName: optionalText(result.owner?.user?.displayName, 512) };
+  }
+  async root(drive) {
+    const url = new URL(graph + '/v1.0/drives/' + segment(drive) + '/root?$select=id,folder');
+    const response = await this.#authorized(url);
+    await requireStatus(response, 200, 'GRAPH_DRIVE_UNAVAILABLE');
+    const root = await json(response);
+    segment(root?.id);
+    if (!root.folder) fail('GRAPH_INVALID_METADATA');
+    return root.id;
   }
   async delta(drive, cursor = null) {
     const path = '/v1.0/drives/' + segment(drive) + '/root/delta';
@@ -170,20 +188,15 @@ export class OneDriveGraph {
   // continuation URLs, and credentials stay on the native side.
   async review() {
     const drive = await this.drive();
-    const rootUrl = new URL(graph + '/v1.0/drives/' + segment(drive.id) + '/root?$select=id,folder');
-    const response = await this.#authorized(rootUrl);
-    await requireStatus(response, 200, 'GRAPH_DRIVE_UNAVAILABLE');
-    const root = await json(response);
-    segment(root?.id);
-    if (!root.folder) fail('GRAPH_INVALID_METADATA');
+    const root = await this.root(drive.id);
     const { observations } = await this.delta(drive.id);
     const current = [...new Map(observations.map(item => [item.id, item])).values()].filter(item =>
-      !item.deleted && !item.root && item.id !== root.id && (item.parentDrive === null || item.parentDrive === drive.id));
+      !item.deleted && !item.root && item.id !== root && (item.parentDrive === null || item.parentDrive === drive.id));
     const folders = current.filter(item => item.folder);
     const files = current.filter(item => item.file);
     const byName = (a, b) => a.name.localeCompare(b.name);
-    const top = folders.filter(item => item.name && item.parent === root.id).sort(byName);
-    const rootFiles = files.filter(item => item.name && item.parent === root.id).sort(byName);
+    const top = folders.filter(item => item.name && item.parent === root).sort(byName);
+    const rootFiles = files.filter(item => item.name && item.parent === root).sort(byName);
     const shown = top.slice(0, previewFolderLimit);
     const previews = new Map(shown.map(item => [item.id, []]));
     for (const item of current) {
@@ -202,13 +215,17 @@ export class OneDriveGraph {
   // make the signed URL immutable or let an unverified checksum authorize
   // hydration. Only the existing Writ gate can release admitted bytes.
   async currentCandidate(drive, item, revision, size) {
+    return this.#readCurrent(drive, item, revision, size);
+  }
+
+  async #readCurrent(drive, item, revision, size, authorization, location) {
     if (typeof revision !== 'string' || !/^"[!#-~]{1,1022}"$/.test(revision))
       fail('GRAPH_INVALID_REVISION');
     if (!Number.isInteger(size) || size < 0 || size > maximumContentBytes) fail('GRAPH_RESPONSE_LIMIT');
     const path = '/v1.0/drives/' + segment(drive) + '/items/' + segment(item);
     const metadata = new URL(graph + path);
-    metadata.searchParams.set('$select', 'id,eTag,size,file,parentReference,deleted,remoteItem,@microsoft.graph.downloadUrl');
-    const authorization = await this.#authorization();
+    metadata.searchParams.set('$select', 'id,name,eTag,size,file,parentReference,deleted,remoteItem,@microsoft.graph.downloadUrl');
+    authorization ??= await this.#authorization();
     const snapshot = await this.#get(metadata, authorization);
     await requireStatus(snapshot, 200, 'GRAPH_ITEM_UNAVAILABLE');
     const result = await json(snapshot);
@@ -216,6 +233,8 @@ export class OneDriveGraph {
         !result.file || result.deleted || result.remoteItem ||
         (result.parentReference?.driveId != null && result.parentReference.driveId !== drive))
       fail('GRAPH_REVISION_CHANGED');
+    if (location && (result.name !== location.name || result.parentReference?.id !== location.parent ||
+        result.parentReference?.driveId !== drive)) fail('GRAPH_UPLOAD_UNCONFIRMED');
     const bytes = await this.#downloadCandidate(result['@microsoft.graph.downloadUrl'], size);
     const current = await this.#get(new URL(graph + path + '/content'), { ...authorization, 'If-None-Match': revision });
     await requireStatus(current, 304, 'GRAPH_REVISION_UNCONFIRMED');
@@ -224,11 +243,62 @@ export class OneDriveGraph {
 
   async #downloadCandidate(location, size) {
     // The signed URL is short lived and receives no Graph bearer.
-    const content = await this.#get(downloadUrl(location));
+    const content = await this.#get(providerUrl(location, 'GRAPH_UNTRUSTED_DOWNLOAD'));
     await requireStatus(content, 200, 'GRAPH_CONTENT_UNAVAILABLE');
     const bytes = await boundedBody(content, size);
     if (bytes.length !== size) fail('GRAPH_CONTENT_LENGTH_CHANGED');
     return bytes;
+  }
+
+  // Native transport for one admitted new-file publication. The caller owns
+  // the write-enabled session, destination approval and durable local bytes.
+  // An interrupted or unverifiable result may already have reached OneDrive.
+  async saveNewFile(drive, parent, name, admittedBytes) {
+    const path = '/v1.0/drives/' + segment(drive) + '/items/' + segment(parent) + ':/' + fileName(name) + ':/createUploadSession';
+    if (!Buffer.isBuffer(admittedBytes) || !admittedBytes.length || admittedBytes.length > maximumContentBytes)
+      fail('GRAPH_INVALID_UPLOAD_LENGTH');
+    // Use one stable payload across asynchronous fragments and readback.
+    const bytes = Buffer.from(admittedBytes);
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    const authorization = await this.#authorization();
+    const session = await this.#send(new URL(graph + path), {
+      method: 'POST', headers: { ...authorization, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ item: { name, '@microsoft.graph.conflictBehavior': 'fail' } })
+    });
+    await requireStatus(session, 200, session.status === 409 || session.status === 412
+      ? 'GRAPH_UPLOAD_CONFLICT' : 'GRAPH_UPLOAD_SESSION_UNAVAILABLE');
+    const upload = providerUrl((await json(session))?.uploadUrl, 'GRAPH_UNTRUSTED_UPLOAD');
+    for (let first = 0; first < bytes.length; first += uploadFragmentBytes) {
+      const next = Math.min(first + uploadFragmentBytes, bytes.length);
+      const result = await this.#send(upload, {
+        method: 'PUT', headers: {
+          'Content-Length': String(next - first),
+          'Content-Range': 'bytes ' + first + '-' + (next - 1) + '/' + bytes.length
+        }, body: bytes.subarray(first, next)
+      }, 'GRAPH_UPLOAD_UNCONFIRMED', 120000);
+      if (result.status === 409 || result.status === 412) {
+        await result.body?.cancel().catch(() => {});
+        throw new GraphError('GRAPH_UPLOAD_CONFLICT', result.status);
+      }
+      await requireStatus(result, next === bytes.length ? 201 : 202, 'GRAPH_UPLOAD_UNCONFIRMED');
+      try {
+        const value = await json(result);
+        if (next < bytes.length) {
+          const ranges = value?.nextExpectedRanges;
+          if (!Array.isArray(ranges) || ranges.length !== 1 || ranges[0] !== next + '-')
+            fail('GRAPH_UPLOAD_UNCONFIRMED');
+          continue;
+        }
+        if (!value?.file || value.deleted || value.remoteItem || value.id === parent || value.size !== bytes.length)
+          fail('GRAPH_UPLOAD_UNCONFIRMED');
+        const verified = await this.#readCurrent(drive, value.id, value.eTag, bytes.length, authorization, { parent, name });
+        if (verified.sha256 !== sha256) fail('GRAPH_UPLOAD_UNCONFIRMED');
+        return { drive, parent, name, item: verified.item, revision: verified.revision, size: bytes.length, sha256 };
+      } catch {
+        return fail('GRAPH_UPLOAD_UNCONFIRMED');
+      }
+    }
+    return fail('GRAPH_UPLOAD_UNCONFIRMED');
   }
   // A historical version download is a private candidate. The caller must
   // still bind verified bytes to an admitted Writ revision before release.

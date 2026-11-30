@@ -80,10 +80,16 @@ that accepts the accounts you intend to test and the redirect URI
 .\node.exe .\drive\OneDriveProbe.mjs <application-client-id>
 ```
 
-The default workspace and OneDrive settings remain in place. This probe does
-not mount or migrate a drive. The fixture suite, `node --test OneDriveTests.mjs`
-from this source directory, checks actual loopback callback handling and
-simulated Microsoft Graph responses. Live account acceptance is separate.
+On a disposable account, add `--create-test-copy` to exercise the write
+transport. This requests separate delegated `Files.ReadWrite` consent and
+creates one short `Writ-test-…txt` file in the selected drive's root. The
+probe prints the generated name so you can find it, including if the remote
+outcome could not be confirmed. The file stays in OneDrive for inspection.
+The default dashboard review continues to request `Files.Read`.
+
+The fixture suite, `node --test OneDriveTests.mjs` from this source directory,
+checks actual loopback callback handling and simulated Graph responses.
+Live account acceptance and managed OneDrive syncing remain open.
 
 [Microsoft redirect URI registration](https://learn.microsoft.com/en-us/entra/identity-platform/reply-url)
 
@@ -188,7 +194,7 @@ use the files-and-rules Quit button for this workspace.
 | `app.mjs` | Bounded loopback control requests, private process session, singleton and watcher lifetime. APIs name files and operations, not authority contexts. |
 | `launcher.cpp`, Linux `public-sync/provider.cpp` | Native process launch into the same packaged app; no policy decisions. Windows uses hidden `CreateProcessW`; Linux uses literal `execl`. |
 | `explorer.mjs`, Windows `cloud-files/explorer.cpp` | Windows Explorer read projection. The bridge sends a bounded snapshot of currently readable revisions via private stdio. The native process creates placeholders and releases verified bytes through Cloud Files. A private lease binds cleanup to one native registration. The review's folder check counts immediate Windows attributes for display. Native recovery probes stage a file or bounded folder tree in a new private directory and verify bytes before recording an observation. The read-only comparison reports differences against that observation and, when the source still matches, against the staged tree. |
-| `OneDriveProbe.mjs`, `onedrive-auth.mjs`, `onedrive.mjs` | One-shot system-browser sign-in and Graph I/O. Tokens stay in memory. The desktop review returns display names and counts from a complete scan. Current and historical download helpers produce private candidates without forwarding the Graph bearer to the signed URL. The current candidate also checks the reviewed ETag before and after download. |
+| `OneDriveProbe.mjs`, `onedrive-auth.mjs`, `onedrive.mjs` | One-shot system-browser sign-in and Graph I/O. Tokens stay in memory. The desktop review returns display names and counts from a complete scan. Signed download and upload URLs receive no Graph bearer. The opt-in write probe creates a distinct synthetic file, requires conflict failure, and independently compares the current item's bytes and revision. |
 | `ui/*` | Presentation and requests only. These controls are not authorization. |
 | `Smoke.mjs`, `BrowserSmoke.mjs`, `Lifecycle.mjs`, `S3Fixture.py`, `fixture-pins.json`, `browser-tools/*` | Native S3/disk/process/browser/installer probes. SeaweedFS and the Playwright probe dependency are pinned with integrity hashes. They are test infrastructure, not shipped runtime dependencies or Writ reference policy services. |
 

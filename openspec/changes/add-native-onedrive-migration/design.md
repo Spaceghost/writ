@@ -55,6 +55,20 @@ measurement of received bytes. This transport check does not establish that a
 signed URL is immutable or qualify any Explorer release. The eventual Writ
 gate still requires a trusted binding to the authorized content identity.
 
+The write probe exercises a distinct new file. It obtains separate delegated
+write consent and requests conflict behavior `fail` on a new-file upload
+session bound to the chosen drive and parent item. It sends bounded,
+sequential fragments without the Graph bearer. It accepts a creation only
+after independent readback matches the drive, item, parent, name, ETag and
+SHA-256. A conflict or unknown outcome produces no automatic replay. The
+probe writes only its own synthetic bytes. Managed files still require the
+Bend publication gate and durable local staging.
+
+Replacement is still disabled. Graph's documented `If-Match` at session
+creation checks the initial version. The explicit commit example addresses a
+path. A final, item-ID-bound replacement precondition still needs provider
+evidence for the targeted account types. [Microsoft Graph upload sessions](https://learn.microsoft.com/en-us/graph/api/driveitem-createuploadsession?view=graph-rest-1.0)
+
 ## Cutover and recovery
 
 Use a separately registered Writ root until cutover. Compare local file and

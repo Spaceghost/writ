@@ -46,6 +46,24 @@ test('desktop sign-in binds the callback and exchanges only the matching PKCE co
   assert.equal(token, fixtureToken);
 });
 
+test('the write probe asks for separate consent and refuses a read-only grant', async () => {
+  for (const granted of ['Files.Read', 'Files.ReadWrite']) {
+    const signIn = authorizeOneDrive(fixtureClient, async url => {
+      const browser = new URL(url);
+      assert.equal(browser.searchParams.get('scope'), 'https://graph.microsoft.com/Files.ReadWrite');
+      const callback = new URL(browser.searchParams.get('redirect_uri'));
+      callback.searchParams.set('code', 'synthetic-code');
+      callback.searchParams.set('state', browser.searchParams.get('state'));
+      assert.equal((await fetch(callback)).status, 200);
+    }, { write: true, request: async (_url, options) => {
+      assert.equal(options.body.get('scope'), 'https://graph.microsoft.com/Files.ReadWrite');
+      return Response.json({ access_token: fixtureToken, token_type: 'Bearer', scope: granted });
+    } });
+    if (granted === 'Files.ReadWrite') assert.equal(await signIn, fixtureToken);
+    else await assert.rejects(signIn, { code: 'GRAPH_SIGN_IN_EXCHANGE_FAILED' });
+  }
+});
+
 test('a cancelled or expired sign-in has no token exchange', async () => {
   const forbidden = async () => { assert.fail('unexpected token exchange'); };
   await assert.rejects(authorizeOneDrive(fixtureClient, async url => {
@@ -179,12 +197,137 @@ test('root and folder previews keep their counts and send bounded lists of names
 const currentPath = '/v1.0/drives/b!Fixture/items/file1';
 const currentRevision = '"fixture,4"';
 const signedCurrent = 'https://fixture.1drv.com/get?ticket=temporary';
+const signedUpload = 'https://fixture.up.1drv.com/up/sample?ticket=synthetic';
+const copyName = 'Draft – copy.txt';
+const copyLocation = { driveId: 'b!Fixture', id: 'parent' };
+const copyPath = '/v1.0/drives/b!Fixture/items/parent:/' + encodeURIComponent(copyName) + ':/createUploadSession';
 function currentMetadata(additions = {}) {
   return Response.json({
     id: 'file1', eTag: currentRevision, size: 3, file: {}, parentReference: { driveId: 'b!Fixture' },
     '@microsoft.graph.downloadUrl': signedCurrent, ...additions
   });
 }
+
+function createdCopy(size) {
+  return Response.json({ id: 'file1', eTag: currentRevision, size, file: {} }, { status: 201 });
+}
+
+test('new-file upload fails on conflicts, sends ordered ranges and verifies the exact resulting file', async () => {
+  const fragment = 10 * 1024 * 1024;
+  const payload = Buffer.alloc(fragment + 3, 97);
+  const expected = Buffer.from(payload);
+  let tokens = 0, requests = 0;
+  const client = new OneDriveGraph(() => { tokens++; return fixtureToken; }, async (url, options) => {
+    requests++;
+    assert.equal(options.redirect, 'manual');
+    assert.equal(options.cache, 'no-store');
+    if (requests === 1) {
+      assert.equal(url.origin, 'https://graph.microsoft.com');
+      assert.equal(url.pathname, copyPath);
+      assert.equal(options.method, 'POST');
+      assert.equal(options.headers.Authorization, 'Bearer ' + fixtureToken);
+      assert.deepEqual(JSON.parse(options.body), { item: { name: copyName, '@microsoft.graph.conflictBehavior': 'fail' } });
+      payload.fill(98); // The retryable caller's local buffer can change independently.
+      return Response.json({ uploadUrl: signedUpload });
+    }
+    if (requests === 2 || requests === 3) {
+      const first = requests === 2 ? 0 : fragment, next = requests === 2 ? fragment : expected.length;
+      assert.equal(url.href, signedUpload);
+      assert.equal(options.method, 'PUT');
+      assert.deepEqual(options.headers, {
+        'Content-Length': String(next - first), 'Content-Range': `bytes ${first}-${next - 1}/${expected.length}`
+      });
+      assert(options.body.equals(expected.subarray(first, next)));
+      return requests === 2 ? Response.json({ nextExpectedRanges: [fragment + '-'] }, { status: 202 }) : createdCopy(expected.length);
+    }
+    if (requests === 4) {
+      assert.equal(url.pathname, currentPath);
+      assert.equal(options.headers.Authorization, 'Bearer ' + fixtureToken);
+      return currentMetadata({ size: expected.length, name: copyName, parentReference: copyLocation });
+    }
+    if (requests === 5) {
+      assert.equal(url.href, signedCurrent);
+      assert.deepEqual(options.headers, {});
+      return new Response(expected);
+    }
+    assert.equal(url.pathname, currentPath + '/content');
+    assert.deepEqual(options.headers, { Authorization: 'Bearer ' + fixtureToken, 'If-None-Match': currentRevision });
+    return new Response(null, { status: 304 });
+  });
+  assert.deepEqual(await client.saveNewFile('b!Fixture', 'parent', copyName, payload), {
+    drive: 'b!Fixture', parent: 'parent', name: copyName, item: 'file1', revision: currentRevision,
+    size: expected.length, sha256: createHash('sha256').update(expected).digest('hex')
+  });
+  assert.equal(requests, 6);
+  assert.equal(tokens, 1);
+});
+
+test('a conflict at session creation or the final upload preserves the local bytes without retrying', async () => {
+  for (const [stage, expectedStatus] of [[1, 412], [2, 409]]) {
+    const local = Buffer.from('abc');
+    let requests = 0;
+    const client = new OneDriveGraph(tokenProvider, async () => ++requests === stage
+      ? new Response(null, { status: expectedStatus }) : Response.json({ uploadUrl: signedUpload }));
+    await assert.rejects(client.saveNewFile('b!Fixture', 'parent', copyName, local),
+      { code: 'GRAPH_UPLOAD_CONFLICT', status: expectedStatus });
+    assert.equal(requests, stage);
+    assert.equal(local.toString(), 'abc');
+  }
+});
+
+test('unsupported new-file names and lengths cannot start an upload', async () => {
+  const client = new OneDriveGraph(tokenProvider, async () => { assert.fail('unvalidated input reached Graph'); });
+  for (const name of ['../other.txt', 'folder\\file.txt', 'saved.txt ', '\ud800'])
+    await assert.rejects(client.saveNewFile('b!Fixture', 'parent', name, Buffer.from('abc')), { code: 'GRAPH_INVALID_FILE_NAME' });
+  await assert.rejects(client.saveNewFile('b!Fixture', 'parent', copyName, Buffer.alloc(0)), { code: 'GRAPH_INVALID_UPLOAD_LENGTH' });
+});
+test('an untrusted upload URL never receives file bytes', async () => {
+  for (const uploadUrl of ['https://fixture.1drv.com.example.test/up/private', 'http://fixture.1drv.com/up/private',
+    'https://user@fixture.1drv.com/up/private', 'https://fixture.1drv.com:444/up/private']) {
+    let requests = 0;
+    const client = new OneDriveGraph(tokenProvider, async () => { requests++; return Response.json({ uploadUrl }); });
+    await assert.rejects(client.saveNewFile('b!Fixture', 'parent', copyName, Buffer.from('abc')), { code: 'GRAPH_UNTRUSTED_UPLOAD' });
+    assert.equal(requests, 1);
+  }
+});
+
+test('a skipped range or a lost upload response stays unconfirmed without another write', async () => {
+  for (const mode of ['unexpected range', 'transport lost', 'replacement status']) {
+    let requests = 0;
+    const client = new OneDriveGraph(tokenProvider, async () => {
+      if (++requests === 1) return Response.json({ uploadUrl: signedUpload });
+      if (mode === 'unexpected range') return Response.json({ nextExpectedRanges: ['1-'] }, { status: 202 });
+      if (mode === 'replacement status') return Response.json({ id: 'file1', file: {} });
+      throw Error('synthetic response loss');
+    });
+    const bytes = mode === 'unexpected range' ? Buffer.alloc(10 * 1024 * 1024 + 1) : Buffer.from('abc');
+    await assert.rejects(client.saveNewFile('b!Fixture', 'parent', copyName, bytes), { code: 'GRAPH_UPLOAD_UNCONFIRMED' });
+    assert.equal(requests, 2);
+  }
+});
+
+test('a completed new upload needs exact name, parent, revision and byte readback', async () => {
+  for (const [metadata, download, fence, expectedRequests] of [
+    [{ name: 'Renamed.txt' }, 'abc', 304, 3],
+    [{ parentReference: { ...copyLocation, id: 'other' } }, 'abc', 304, 3],
+    [{ eTag: '"later,5"' }, 'abc', 304, 3],
+    [{}, 'xyz', 304, 5],
+    [{}, 'abc', 200, 5]
+  ]) {
+    let requests = 0;
+    const client = new OneDriveGraph(tokenProvider, async () => {
+      switch (++requests) {
+        case 1: return Response.json({ uploadUrl: signedUpload });
+        case 2: return createdCopy(3);
+        case 3: return currentMetadata({ name: copyName, parentReference: copyLocation, ...metadata });
+        case 4: return new Response(download);
+        default: return new Response(null, { status: fence });
+      }
+    });
+    await assert.rejects(client.saveNewFile('b!Fixture', 'parent', copyName, Buffer.from('abc')), { code: 'GRAPH_UPLOAD_UNCONFIRMED' });
+    assert.equal(requests, expectedRequests);
+  }
+});
 
 test('current bytes are private until the exact Graph revision is observed again', async () => {
   let requests = 0, tokens = 0;

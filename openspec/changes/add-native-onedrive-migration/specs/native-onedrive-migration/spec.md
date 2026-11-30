@@ -32,6 +32,12 @@ SHALL require current authority and a provider-enforced base revision.
 - **WHEN** the provider rejects the base revision for an otherwise admitted save
 - **THEN** Writ retains the user's local edit and reports a conflict
 
+#### Scenario: A new cloud filename becomes occupied
+
+- **GIVEN** a permitted new-file save is staged for a selected drive and parent
+- **WHEN** another client occupies the chosen name before completion
+- **THEN** Writ reports a conflict, keeps the local file, and does not replace the cloud file
+
 ### Requirement: ODW-003 Cutover and rollback preserve work
 
 Writ SHALL show the exact folders, prior settings and unsynced work before

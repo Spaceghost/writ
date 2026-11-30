@@ -7,7 +7,7 @@ import { GraphError } from './onedrive.mjs';
 
 const signIn = 'https://login.microsoftonline.com/common/oauth2/v2.0/';
 const callbackPath = '/onedrive/callback';
-const readScope = 'https://graph.microsoft.com/Files.Read';
+const graphScope = 'https://graph.microsoft.com/';
 
 export function validOneDriveClientId(value) {
   return typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
@@ -52,19 +52,21 @@ async function exchange(request, credentials, signal) {
       throw error;
     } finally { reader.releaseLock(); }
     const { access_token: token, token_type: type, scope } = JSON.parse(Buffer.concat(chunks, length).toString('utf8'));
+    const requested = credentials.scope.slice(graphScope.length);
     if (typeof token !== 'string' || !/^[\x21-\x7e]{1,16384}$/.test(token) ||
         typeof type !== 'string' || type.toLowerCase() !== 'bearer' ||
-        typeof scope !== 'string' || !scope.split(' ').some(value => value === 'Files.Read' || value === readScope))
+        typeof scope !== 'string' || !scope.split(' ').some(value => value === requested || value === credentials.scope))
       throw Error();
     return token;
   } catch { throw new GraphError('GRAPH_SIGN_IN_EXCHANGE_FAILED'); }
 }
 
 export async function authorizeOneDrive(clientId, openBrowser, {
-  request = fetch, timeout = 180000, signal = new AbortController().signal
+  request = fetch, timeout = 180000, signal = new AbortController().signal, write = false
 } = {}) {
   if (!validOneDriveClientId(clientId))
     throw new GraphError('GRAPH_CLIENT_ID_REQUIRED');
+  const scope = graphScope + (write === true ? 'Files.ReadWrite' : 'Files.Read');
   const state = randomBytes(32).toString('base64url');
   const expected = Buffer.from(state);
   const verifier = randomBytes(32).toString('base64url');
@@ -104,7 +106,7 @@ export async function authorizeOneDrive(clientId, openBrowser, {
     const authorize = new URL('authorize', signIn);
     authorize.search = new URLSearchParams({
       client_id: clientId, redirect_uri: redirect, response_type: 'code',
-      response_mode: 'query', scope: readScope, state, prompt: 'select_account',
+      response_mode: 'query', scope, state, prompt: 'select_account',
       code_challenge: challenge, code_challenge_method: 'S256'
     });
     timer = setTimeout(cancel, timeout);
@@ -113,7 +115,7 @@ export async function authorizeOneDrive(clientId, openBrowser, {
     if (!code || signal.aborted) throw new GraphError('GRAPH_SIGN_IN_NOT_COMPLETED');
     return await exchange(request, {
       client_id: clientId, redirect_uri: redirect, grant_type: 'authorization_code',
-      scope: readScope, code, code_verifier: verifier
+      scope, code, code_verifier: verifier
     }, signal);
   } catch (error) {
     if (error instanceof GraphError) throw error;

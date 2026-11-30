@@ -25,6 +25,13 @@ The current-content fixture also checks pre-download revision and drive
 matching, reuse of one delegated token, and discard on a changed or revoked
 read. Exact content admission and live Graph acceptance remain open.
 
+The development write probe creates a distinct synthetic file after separate
+consent. `OneDriveTests.mjs` exercises conflict refusal at session creation
+and final upload, sequential fragments, bearer isolation, exact return
+identity and byte readback, and an unknown result without another write.
+Seventeen fixture checks passed on Linux and OPTIPLEX3000. The managed
+publication gate, replacement and live provider checks remain open.
+
 ODW-001 has an unchecked Setup entry and a review window with a separate
 Microsoft sign-in button. `BrowserSmoke.mjs` covers review launch, dismissing
 and reopening the review, and the normal launch. The browser probe also checks
