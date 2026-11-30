@@ -61,6 +61,67 @@ def diverged(state: M.RecoveryState) -> Bool:
     case M.NeedsReview{}: True{}
     case _: False{}
 
+def bundle() -> String:
+  "7777777777777777777777777777777777777777777777777777777777777777"
+
+def backup_bundle() -> M.VerifiedBackup:
+  M.VerifiedBackup{bundle(), M.Backup{nonce(), scope(), 8, local()}}
+
+def worker_fenced() -> M.EffectFence:
+  M.EffectFence{nonce(), scope(), 8}
+
+def changed_to_target() -> M.FolderState:
+  M.FolderState{scope(), 8, target(), local(), remote(), True{}}
+
+def refuses_record(value: Maybe<&2, M.Journal>) -> Bool:
+  match value:
+    case None{}: True{}
+    case _: False{}
+
+def observed_as(value: Maybe<&2, M.Journal>, check: M.RecoveryState -> Bool) -> Bool:
+  match value:
+    case Some{M.Observed{_, saved_bundle, outcome}}: String.eq(saved_bundle, bundle()) && check(outcome)
+    case _: False{}
+
+def journal_attempt() -> Maybe<&2, M.Journal>:
+  do Maybe<&2, M.Journal>:
+    prepared : M.Journal <- M.prepare_journal(review(), before(), approval(), backup_bundle())
+    M.begin_effect(prepared, before(), backup_bundle())
+
+def journal_checks(prepared: Maybe<&2, M.Journal>) -> IO(Unit):
+  match prepared:
+    case None{}:
+      Test.check(False{}, "the confirmed migration prepares a journal record")
+    case Some{+record}:
+      do IO<Unit>:
+        Test.check(refuses_record(M.finish_recovery(record, worker_fenced(), before())), "recovery cannot observe an attempt from a prepared record")
+        Test.check(refuses_record(M.begin_effect(record, before(), M.VerifiedBackup{remote(), M.Backup{nonce(), scope(), 8, local()}})), "a different recovery bundle cannot be substituted at the effect")
+        Test.check(refuses_record(M.begin_effect(record, before(), M.VerifiedBackup{bundle(), M.Backup{nonce(), scope(), 8, remote()}})), "the effect requires a fresh verified receipt for the exact local inventory")
+        Test.check(refuses_record(M.begin_effect(record, M.FolderState{scope(), 8, original(), local(), target(), True{}}, backup_bundle())), "a change after journal preparation blocks the effect")
+        Test.check(refuses_record(M.begin_effect(record, changed_to_target(), backup_bundle())), "an already changed Windows setting blocks dispatch")
+
+def terminal_record(observed: Maybe<&2, M.Journal>) -> Bool:
+  match observed:
+    case Some{+record}: refuses_record(M.begin_effect(record, before(), backup_bundle())) &&
+      refuses_record(M.finish_recovery(record, worker_fenced(), changed_to_target()))
+    case None{}: False{}
+
+def recovery_checks(started: Maybe<&2, M.Journal>) -> IO(Unit):
+  match started:
+    case None{}:
+      Test.check(False{}, "the exact current plan enters the unresolved phase")
+    case Some{+record}:
+      do IO<Unit>:
+        Test.check(refuses_record(M.begin_effect(record, before(), backup_bundle())), "an unresolved cutover cannot dispatch a second native effect")
+        Test.check(refuses_record(M.finish_recovery(record, M.EffectFence{target(), scope(), 8}, changed_to_target())), "a fence for a different review cannot finish recovery")
+        Test.check(refuses_record(M.finish_recovery(record, M.EffectFence{nonce(), target(), 8}, changed_to_target())), "a fence for another Windows folder cannot finish recovery")
+        Test.check(refuses_record(M.finish_recovery(record, M.EffectFence{nonce(), scope(), 9}, changed_to_target())), "a stale worker fence cannot finish recovery")
+        Test.check(observed_as(M.finish_recovery(record, worker_fenced(), before()), at_original), "fenced recovery can record the original settings without replaying the attempted switch")
+        Test.check(observed_as(M.finish_recovery(record, worker_fenced(), changed_to_target()), at_target), "fenced recovery records the observed target and exact original backup bundle")
+        Test.check(observed_as(M.finish_recovery(record, worker_fenced(), M.FolderState{scope(), 8, target(), target(), remote(), True{}}), diverged), "later local edits require review even when the target setting is present")
+        Test.check(observed_as(M.finish_recovery(record, worker_fenced(), M.FolderState{scope(), 9, target(), local(), remote(), True{}}), diverged), "a changed observation generation cannot confirm the target")
+        Test.check(terminal_record(M.finish_recovery(record, worker_fenced(), before())), "a terminal observation cannot dispatch or be overwritten")
+
 def main() -> IO(Unit):
   do IO<Unit>:
     Test.check(ready(M.admit(review(), before(), approval(), saved())), "exact confirmed OneDrive review with verified backup can be journaled")
@@ -83,4 +144,9 @@ def main() -> IO(Unit):
     Test.check(M.restore_matches("C:/Test/Documents", "C:/Test/Documents", local(), local()), "a confirmed local restore binds the folder and saved inventory")
     Test.check(Bool.not(M.restore_matches("C:/Test/Documents", "C:/Test/Other", local(), local())), "local restore cannot follow a moved Windows folder")
     Test.check(Bool.not(M.restore_matches("C:/Test/Documents", "C:/Test/Documents", local(), remote())), "local restore cannot use a substituted saved inventory")
+    Test.check(refuses_record(M.prepare_journal(review(), before(), None{}, backup_bundle())), "an unconfirmed review cannot create a journal record")
+    Test.check(refuses_record(M.prepare_journal(review(), before(), approval(), M.VerifiedBackup{"unfinished-bundle", M.Backup{nonce(), scope(), 8, local()}})), "preparation requires the identity of a verified recovery bundle")
+    Test.check(refuses_record(M.finish_recovery(M.AwaitingObservation{review(), "missing-bundle"}, worker_fenced(), before())), "recovery refuses a malformed persisted bundle identity")
+    journal_checks(M.prepare_journal(review(), before(), approval(), backup_bundle()))
+    recovery_checks(journal_attempt())
     IO.print("ALL ONEDRIVE MIGRATION MODEL TESTS PASSED")

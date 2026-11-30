@@ -107,12 +107,24 @@ leave it in place. Preserve hydrated files, unsynced edits and recovery during
 uninstall, and stop Writ before unregistering its roots.
 
 The [Bend cutover model](../../../writfs/drive/OneDriveMigration.bend) compares
-one folder at a time. The confirmed observation must retain the same proposed
-settings, scope, host generation and local and remote inventories. Admission
-requires a verified backup receipt covering that exact local inventory.
-Recovery reports original, target or diverged state. It cannot make an OS
-change. Authentication and construction of the scoped observations, the
-durable journal, and a final native compare at the effect remain host work.
+one folder at a time. For example, after a restart Writ may find Documents
+still points to the original directory. The journal can record that outcome
+without replaying the attempt. A new attempt requires a fresh confirmed review.
+The current app stops at comparison and local recovery.
+
+The journal prepares a confirmed review with the digest of the specific
+verified backup bundle. It checks the original settings, scope, generation,
+both inventories and that bundle again before it can enter the unresolved
+phase. The host must persist that transition atomically against the previous
+record and allow only the process that installed it to attempt the effect.
+The effect still needs a final native comparison before changing settings.
+
+Recovery requires the host to fence the original effect worker and bind that
+evidence to the same review, scope and generation. Independently observed
+settings and inventories then record the original, target or diverged state.
+That terminal record is evidence for review. It does not confer ownership or
+authorize retry or rollback. Authentication and collection of the observations,
+durable storage, worker fencing and the Windows effect remain host work.
 
 The Windows host can stage a local folder tree as a browsable copy. For
 example, a draft and its empty subfolder appear under the same relative

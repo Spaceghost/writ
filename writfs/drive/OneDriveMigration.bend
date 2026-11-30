@@ -27,6 +27,18 @@ type RecoveryState is Data:
   AtRecordedTarget{}
   NeedsReview{}
 
+type VerifiedBackup is Data:
+  VerifiedBackup{bundle: String, receipt: Backup}
+type Journal is Data:
+  Prepared{review: Review, bundle: String}
+  AwaitingObservation{review: Review, bundle: String}
+  Observed{review: Review, bundle: String, outcome: RecoveryState}
+
+# The trusted host obtains this only after fencing its effect worker so an
+# operation for the recorded review can no longer race recovery.
+type EffectFence is Data:
+  EffectFence{review: String, scope: String, epoch: U32}
+
 def digest(+value: String) -> Bool:
   Nat.is_eq(String.length(value), 64n) && Wire.hex_ok(value)
 
@@ -116,3 +128,44 @@ def recovery_state(+journaled: Review, +live: FolderState) -> RecoveryState:
   FolderState{_, _, original, _, _, _} = before
   observed(valid_review(journaled) && clean(before) && clean(live) && same_inventory(before, live),
     exact_settings(live, original), exact_settings(live, target))
+
+def journal_ready(admission: Admission) -> Bool:
+  match admission:
+    case ReadyToRecord{}: True{}
+    case _: False{}
+
+# Prepare one record under a unique review identity. The host authenticates
+# the receipt and the identity of the specific durable recovery bundle.
+def prepare_journal(+review: Review, live: FolderState, confirmation: Maybe<&2, Review>, backup: VerifiedBackup) -> Maybe<&2, Journal>:
+  VerifiedBackup{+bundle, receipt} = backup
+  do Maybe<&2, Journal>:
+    _ : Unit <- Wire.require(digest(bundle) && journal_ready(admit(review, live, confirmation, Some{receipt})))
+    return Prepared{review, bundle}
+
+# Compare and persist this transition atomically before attempting the native
+# effect. Only the caller that installed the transition may perform the
+# final native compare and effect. A recovered entry never permits a retry.
+def begin_effect(record: Journal, live: FolderState, backup: VerifiedBackup) -> Maybe<&2, Journal>:
+  match record:
+    case Prepared{+review, +bundle}:
+      VerifiedBackup{current, receipt} = backup
+      do Maybe<&2, Journal>:
+        _ : Unit <- Wire.require(digest(bundle) && String.eq(bundle, current) &&
+          journal_ready(admit(review, live, Some{review}, Some{receipt})))
+        return AwaitingObservation{review, bundle}
+    case _: None{}
+
+def fence_matches(review: Review, fence: EffectFence) -> Bool:
+  Review{id, FolderState{scope, epoch, _, _, _, _}, _} = review
+  EffectFence{seen_id, seen_scope, seen_epoch} = fence
+  String.eq(id, seen_id) && String.eq(scope, seen_scope) && U32.is_eq(epoch, seen_epoch)
+
+# Attribute only the observed settings and inventories to this record. The
+# resulting state conveys no ownership, retry, or rollback permission.
+def finish_recovery(record: Journal, fence: EffectFence, live: FolderState) -> Maybe<&2, Journal>:
+  match record:
+    case AwaitingObservation{+review, +bundle}:
+      do Maybe<&2, Journal>:
+        _ : Unit <- Wire.require(valid_review(review) && digest(bundle) && fence_matches(review, fence))
+        return Observed{review, bundle, recovery_state(review, live)}
+    case _: None{}

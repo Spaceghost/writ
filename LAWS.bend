@@ -19,6 +19,26 @@ import ./AuditExport.bend as AuditExport
 import ./Rendezvous.bend as Rendezvous
 import ./PlannerEnvelope.bend as PlannerEnvelope
 import ./PlannerPlanMatch.bend as PlannerPlanMatch
+import ./writfs/drive/OneDriveMigration.bend as Migration
+
+# A record left behind by an attempted Windows effect cannot generate a fresh
+# effect transition, whatever backup or live observation is offered.
+law cutover_unresolved_cannot_replay:
+  for review: Migration.Review
+  for bundle: String
+  for live: Migration.FolderState
+  for backup: Migration.VerifiedBackup
+  {Migration.begin_effect(Migration.AwaitingObservation{review, bundle}, live, backup) == None{} : Maybe<&2, Migration.Journal>}
+
+# Recovery preserves the terminal observation even if later Windows settings
+# or inventories change.
+law cutover_observed_cannot_be_replaced:
+  for review: Migration.Review
+  for bundle: String
+  for outcome: Migration.RecoveryState
+  for fence: Migration.EffectFence
+  for live: Migration.FolderState
+  {Migration.finish_recovery(Migration.Observed{review, bundle, outcome}, fence, live) == None{} : Maybe<&2, Migration.Journal>}
 
 # This theorem covers a failed check at ANY position in the commit guard.
 # It does not assert that the caller has supplied authentic registry state.

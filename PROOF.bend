@@ -12,6 +12,12 @@ import ./AuditQuery.bend as AuditQuery
 import ./AuditExport.bend as AuditExport
 import ./Rendezvous.bend as Rendezvous
 
+def Laws.cutover_unresolved_cannot_replay(review, bundle, live, backup):
+  {==}
+
+def Laws.cutover_observed_cannot_be_replaced(review, bundle, outcome, fence, live):
+  {==}
+
 def Laws.failed_check_denies(before, after):
   match before:
     case Guard.End{}:

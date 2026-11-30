@@ -117,3 +117,15 @@ and submitting the selected nested folder to comparison. On OPTIPLEX3000,
 A desktop API test used native recovery bytes and simulated Graph responses
 to verify nested selection, refusal of an unknown folder number, same-length
 byte changes and invalidation of folder browsing when the review closes.
+
+The Bend cutover journal binds the exact reviewed recovery bundle and checks
+it again immediately before transitioning to an unresolved attempt. The
+transition can only be installed once against the current durable record.
+`OneDriveMigrationTests.bend` checks stale inventories, replaced backups,
+replay refusal, worker fence scope and the three terminal observations.
+All 37 migration checks matched across Bend-generated C on Linux and
+JavaScript on Linux and OPTIPLEX3000. `LAWS.bend` and `PROOF.bend` cover
+the inability to replay an unresolved attempt or overwrite a terminal
+observation.
+The storage and fencing adapters, authenticated receipt issuance and actual
+Windows cutover are still open.

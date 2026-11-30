@@ -75,6 +75,13 @@ Rollback SHALL restore only settings that still match Writ's recorded result.
 - **THEN** Writ stops its providers and preserves downloaded files, unsynced
   edits and recovery, and the owner can restore eligible prior settings
 
+#### Scenario: The host restarts with an unresolved cutover attempt
+
+- **GIVEN** the host recorded an attempt before invoking the Windows effect
+- **WHEN** recovery has independent observations after the effect worker can no longer change the folder
+- **THEN** Writ records the exact original, exact target, or diverged state for that attempt
+- **AND** the unresolved record cannot authorize another attempt or a rollback
+
 #### Scenario: A restore destination is occupied
 
 - **GIVEN** the owner has chosen a saved file and its original location
