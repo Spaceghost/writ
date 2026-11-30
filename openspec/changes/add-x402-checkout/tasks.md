@@ -22,6 +22,8 @@ output. The core suite and existing proof driver also passed.
 and OPTIPLEX3000. It verifies the two Bend-backed 402 responses, refused
 payment, expiry, and an unknown route. The preview does not authenticate
 or settle payments.
+The x402 foundation's `@x402/core` 2.32.0 decoded and validated both HTTP
+challenges, including the resource media types and synthetic EVM token metadata.
 
 The Writ Drive file inspector can save and reopen a private price draft.
 `ModelTests.bend`, `CheckoutTests.bend`, and `BrowserSmoke.mjs` check

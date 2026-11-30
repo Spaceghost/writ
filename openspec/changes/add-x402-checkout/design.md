@@ -66,8 +66,9 @@ payee identities name trusted canonical provider configuration. It does not
 allocate quote identifiers, authenticate a payment or issue a witness.
 
 Run the loopback preview to inspect the HTTP challenge from synthetic file
-and folder quotes. It uses Bend terms and dummy identifiers. It refuses
-payment attempts and serves no file or folder payload. From the repository
+and folder quotes. It uses Bend terms, dummy identifiers and a synthetic token
+domain, and includes the media type for each resource. It refuses payment
+attempts and serves no file or folder payload. From the repository
 root, using Bend 2.0.39:
 
 ```sh

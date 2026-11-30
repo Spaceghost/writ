@@ -22,7 +22,8 @@ export async function startCheckoutPreview(policy, elapsed = () => Math.floor(pr
       return json(501, { error: 'This preview does not accept payments.' });
     try {
       const now = elapsed();
-      const terms = policy.terms(path === '/checkout/folder', now);
+      const folder = path === '/checkout/folder';
+      const terms = policy.terms(folder, now);
       if (!terms) return json(410, { error: 'This preview quote expired.' });
       const match = /^([1-9][0-9]{0,19})\t([0-9]{1,10})\t(eip155:[0-9]{1,10})\t(0x[0-9a-f]{40})\t(0x[0-9a-f]{40})\n$/.exec(terms);
       if (!match) throw Error();
@@ -30,8 +31,12 @@ export async function startCheckoutPreview(policy, elapsed = () => Math.floor(pr
       const message = 'Preview only. Do not send a payment.';
       const challenge = {
         x402Version: 2, error: message,
-        resource: { url: origin + path, description: path.endsWith('folder') ? 'Example folder snapshot' : 'Example file revision' },
-        accepts: [{ scheme: 'exact', network, asset, payTo, amount, maxTimeoutSeconds: Number(deadline) - now }]
+        resource: {
+          url: origin + path, description: folder ? 'Example folder snapshot' : 'Example file revision',
+          mimeType: folder ? 'application/zip' : 'application/octet-stream'
+        },
+        accepts: [{ scheme: 'exact', network, asset, payTo, amount, maxTimeoutSeconds: Number(deadline) - now,
+          extra: { assetTransferMethod: 'eip3009', name: 'Writ Demo Token', version: '1' } }]
       };
       return json(402, { error: message }, { 'PAYMENT-REQUIRED': Buffer.from(JSON.stringify(challenge)).toString('base64') });
     } catch {

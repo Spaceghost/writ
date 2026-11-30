@@ -17,11 +17,13 @@ try {
     const challenge = JSON.parse(Buffer.from(response.headers.get('payment-required'), 'base64').toString('utf8'));
     assert.equal(challenge.x402Version, 2);
     assert.equal(challenge.resource.url, url);
+    assert.equal(challenge.resource.mimeType, resource === 'folder' ? 'application/zip' : 'application/octet-stream');
     assert.equal(challenge.accepts.length, 1);
     assert.equal(challenge.accepts[0].scheme, 'exact');
     assert.equal(challenge.accepts[0].network, 'eip155:31337');
     assert.equal(challenge.accepts[0].amount, amount);
     assert.equal(challenge.accepts[0].maxTimeoutSeconds, 100);
+    assert.deepEqual(challenge.accepts[0].extra, { assetTransferMethod: 'eip3009', name: 'Writ Demo Token', version: '1' });
     assert.equal(response.headers.get('payment-response'), null);
     assert.deepEqual(await response.json(), { error: 'Preview only. Do not send a payment.' });
     console.log('PASS HTTP 402 carries the Bend quote for the example ' + resource);
