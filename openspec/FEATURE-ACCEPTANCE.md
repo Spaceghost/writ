@@ -11,9 +11,11 @@ observable behavior to its complete normative contract and unchecked task list.
 
 The [S3 desktop app proposal](changes/add-s3-desktop-overlay/proposal.md) adds
 an ordinary-file evaluation profile using the existing capability-to-commit
-gate. [SDO traceability](traceability/s3-desktop-overlay.md) separates local model,
-native S3, browser and package checks from unimplemented remote shell placeholders
-and protected-host qualification.
+gate. [SDO traceability](traceability/s3-desktop-overlay.md) records local model,
+native S3, browser and package checks. The [OptiPlex evidence](../verification/s3-desktop-overlay/explorer-optiplex.md)
+covers the read-only Windows S3 projection and installed recovery behavior.
+Explorer writeback, a Linux projection for the shared catalog, and protected-host
+qualification remain open.
 
 The [OneDrive migration contract](changes/add-native-onedrive-migration/specs/native-onedrive-migration/spec.md)
 requires live Graph accounts and a native Windows cutover, rollback and
@@ -21,10 +23,10 @@ uninstall run. The [acceptance tasks](changes/add-native-onedrive-migration/task
 remain open.
 
 The [paid file and folder checkout proposal](changes/add-x402-checkout/proposal.md)
-has a [Bend quote model](../writfs/drive/Checkout.bend) and synthetic
-[scope and expiry tests](../writfs/drive/CheckoutTests.bend). The
-[x402 acceptance tasks](changes/add-x402-checkout/tasks.md) require seller
-controls and real settlement and release tests.
+has private price drafts, a [Bend quote model](../writfs/drive/Checkout.bend),
+and synthetic [scope and expiry tests](../writfs/drive/CheckoutTests.bend).
+The [x402 acceptance tasks](changes/add-x402-checkout/tasks.md) track public
+seller controls, settlement and release tests still to run.
 
 The separate [public Windows sync milestone](changes/add-windows-public-sync/proposal.md)
 has [WPS traceability](traceability/windows-public-sync.md) and a runnable native

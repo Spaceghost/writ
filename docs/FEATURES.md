@@ -22,8 +22,17 @@ separate from the seven proposed protected-data features below.
 
 The [Windows OneDrive proposal](../openspec/changes/add-native-onedrive-migration/proposal.md)
 follows a user who wants to connect their existing drive, preview it in
-Explorer, and optionally switch selected folders with a way back. Its account
-connector, shell integration and cutover remain proposed.
+Explorer, and optionally switch selected folders with a way back. Writ Drive
+can show the current Windows folder locations and save a verified local
+recovery copy. A configured development build has a read-only Microsoft Graph
+review, exercised with fixtures. Live sign-in, OneDrive placeholders, writeback
+and an actual folder switch still need native acceptance.
+
+The [paid checkout proposal](../openspec/changes/add-x402-checkout/proposal.md)
+starts with private file and folder price drafts in Writ Drive. Drafts can be
+fixed prices, offer minimums or timed auction reserves. The HTTP example
+demonstrates a synthetic x402 challenge for an exact file or folder. Publishing,
+collecting payments and delivering paid downloads are still proposed.
 
 ## A summary without downloading the records
 

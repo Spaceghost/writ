@@ -70,3 +70,27 @@ Hosted run [46314105459](https://github.com/Spaceghost/writ/actions/runs/4631410
 failed before installing. The tray fixture had already used default Writ paths,
 and the installer probe correctly refused a used profile. The workflow now
 runs the installer probe first while the same S3 fixture is still available.
+
+## Folder sale drafts and recovery through uninstall
+
+OPTIPLEX3000 installed the exact Windows package from
+[run 46326851827](https://github.com/Spaceghost/writ/actions/runs/46326851827),
+source `84c5881d08624de8a0de27aa8521bf7cc9eb8d63`. The Setup SHA-256 was
+`b5b1780a339660cfaa8482ef0139907182cff61b6c36dfe8ed25956fd8ca24aa`.
+The automation used a disposable standard-user profile and checksum-verified
+packages from the development branch.
+
+Silent Setup skipped the OneDrive review with the task selected. The installed
+app started with an empty profile, connected to the fixture, showed the
+completed recovery copy, and saved and reopened the exact two-file folder
+auction draft. It hydrated one S3 placeholder and left the other online only.
+Uninstall stopped the app, removed its binaries and the online-only entry,
+and cleared the projection lease. It preserved the ordinary working file,
+the hydrated file, the recovery bundle and the saved price draft. The existing
+OneDrive process stayed running and the disposable account was disabled after
+the run.
+
+The native Windows and Linux package jobs both passed for this source.
+An earlier Linux run, [46325422178](https://github.com/Spaceghost/writ/actions/runs/46325422178),
+caught a nested path overflowing a narrow Activity row. The subsequent packages
+passed the narrow browser check after allowing long paths to wrap.
