@@ -338,6 +338,7 @@ async function showRecoveryCopies(signal) {
       const row = document.createElement('li'), label = document.createElement('span');
       const actions = document.createElement('div'), button = document.createElement('button'), compare = document.createElement('button');
       const comparison = document.createElement('p');
+      const restore = document.createElement('button'), restoreForm = document.createElement('form');
       const name = reviewFolders[copy.folder], date = format.format(new Date(copy.created));
       label.textContent = `${name} · ${date}`;
       button.type = 'button';
@@ -351,9 +352,18 @@ async function showRecoveryCopies(signal) {
       comparison.className = 'recovery-comparison';
       comparison.setAttribute('role', 'status');
       comparison.hidden = true;
+      restore.type = 'button';
+      restore.textContent = 'Restore a file';
+      restore.setAttribute('aria-label', `Restore a file from the ${name} recovery copy, ${date}`);
+      restore.setAttribute('aria-expanded', 'false');
+      restore.setAttribute('aria-controls', `restore-${copy.name}`);
+      restore.onclick = () => showRestoreForm(copy, name, restoreForm, restore, comparison, signal);
+      restoreForm.className = 'recovery-restore';
+      restoreForm.id = `restore-${copy.name}`;
+      restoreForm.hidden = true;
       actions.className = 'recovery-controls';
-      actions.append(compare, button);
-      row.append(label, actions, comparison);
+      actions.append(compare, restore, button);
+      row.append(label, actions, comparison, restoreForm);
       return row;
     }));
     group.hidden = copies.length === 0;
@@ -364,6 +374,51 @@ async function showRecoveryCopies(signal) {
     status.hidden = false;
     status.textContent = 'Writ couldn’t list the recovery copies. Open the Recovery folder to look for them.';
   }
+}
+async function showRestoreForm(copy, name, form, toggle, status, signal) {
+  if (!form.hidden) {
+    form.hidden = true;
+    toggle.setAttribute('aria-expanded', 'false');
+    return;
+  }
+  const expectedPath = reviewLocations[copy.folder];
+  if (!expectedPath) {
+    status.hidden = false;
+    status.textContent = 'The current Windows folder location is unavailable.';
+    return;
+  }
+  toggle.disabled = true;
+  try {
+    const { files, inventory } = await api('recovery-files', { name: copy.name, folder: copy.folder }, { signal });
+    if (signal.aborted) return;
+    if (!files.length) throw Error('This recovery copy has no files.');
+    form.innerHTML = '<label>Saved file<select required></select></label><p></p><button type="submit">Restore missing file</button>';
+    const picker = form.querySelector('select'), note = form.querySelector('p'), submit = form.querySelector('button');
+    picker.replaceChildren(new Option('Choose a file', ''), ...files.map(path => new Option(path, path)));
+    note.textContent = `Restore to ${name}. Existing files stay in place.`;
+    form.onsubmit = async event => {
+      event.preventDefault();
+      submit.disabled = true;
+      status.hidden = false;
+      status.textContent = 'Restoring the selected file…';
+      try {
+        await api('restore-recovery-file', { name: copy.name, folder: copy.folder,
+          expectedPath, inventory, member: picker.value }, { signal });
+        if (signal.aborted) return;
+        form.hidden = true;
+        toggle.setAttribute('aria-expanded', 'false');
+        status.textContent = `Restored ${picker.value} to ${name}.`;
+        toggle.focus();
+      } catch (error) {
+        if (!signal.aborted) status.textContent = error.message;
+      } finally { submit.disabled = false; }
+    };
+    form.hidden = false;
+    toggle.setAttribute('aria-expanded', 'true');
+    picker.focus();
+  } catch (error) {
+    if (!signal.aborted) { status.hidden = false; status.textContent = error.message; }
+  } finally { toggle.disabled = false; }
 }
 async function checkRecovery(copy, name, button, status, signal) {
   const expectedPath = reviewLocations[copy.folder];

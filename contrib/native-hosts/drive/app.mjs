@@ -167,12 +167,19 @@ const server = createServer(async (request, response) => {
       } finally { response.removeListener('close', cancel); }
       return;
     }
-    if (url.pathname === '/api/create-recovery-copy' || url.pathname === '/api/compare-recovery-copy') {
+    if (url.pathname === '/api/recovery-files') {
+      if (!explorerAvailable) return json(404, { error: 'Recovery copies are unavailable in this installation.' });
+      return json(200, await explorerModule.readWindowsRecoveryInventory(recoveryRoot, input.name, input.folder));
+    }
+    if (['/api/create-recovery-copy', '/api/compare-recovery-copy', '/api/restore-recovery-file'].includes(url.pathname)) {
       const compare = url.pathname === '/api/compare-recovery-copy';
+      const restore = url.pathname === '/api/restore-recovery-file';
       if (!explorerAvailable) return json(404, { error: 'Recovery copies are unavailable in this installation.' });
       if (recoveryJob) return json(409, { error: 'A recovery operation is already running.' });
       if (!['desktop', 'documents', 'pictures'].includes(input.folder) || typeof input.expectedPath !== 'string')
         return json(400, { error: 'Choose a Windows folder.' });
+      if (restore && (typeof input.member !== 'string' || input.member.length > 1024 || typeof input.inventory !== 'string'))
+        return json(400, { error: 'Choose a saved file.' });
       const controller = new AbortController();
       const cancel = () => controller.abort();
       response.once('close', cancel);
@@ -181,6 +188,16 @@ const server = createServer(async (request, response) => {
         const source = locations[input.folder];
         if (!source || source !== input.expectedPath) throw Error('The Windows folder moved. Reopen the review before continuing.');
         controller.signal.throwIfAborted();
+        if (restore) {
+          const { inventory, files } = await explorerModule.readWindowsRecoveryInventory(recoveryRoot, input.name, input.folder);
+          if (!policy.recovery_restore_matches(input.expectedPath, source, input.inventory, inventory))
+            throw Error('The saved inventory changed. Reopen the recovery copy before trying again.');
+          if (!files.includes(input.member)) throw Error('The file is missing from the saved inventory.');
+          controller.signal.throwIfAborted();
+          await explorerModule.restoreWindowsRecovery(explorerExecutable, source, recoveryRoot,
+            input.name, input.folder, input.member, inventory, controller.signal);
+          return { restored: true };
+        }
         if (compare) {
           const comparison = await explorerModule.compareWindowsRecovery(
             explorerExecutable, source, recoveryRoot, input.name, input.folder, controller.signal);

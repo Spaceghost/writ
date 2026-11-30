@@ -30,6 +30,13 @@ type RecoveryState is Data:
 def digest(+value: String) -> Bool:
   Nat.is_eq(String.length(value), 64n) && Wire.hex_ok(value)
 
+# A local restore confirmation selects the current Windows folder and one
+# saved inventory. The native effect still binds the exact member and cannot
+# replace an existing destination.
+def restore_matches(+confirmed_path: String, live_path: String, +confirmed_inventory: String, live_inventory: String) -> Bool:
+  Nat.is_lt(0n, String.length(confirmed_path)) && String.eq(confirmed_path, live_path) &&
+    digest(confirmed_inventory) && String.eq(confirmed_inventory, live_inventory)
+
 def valid_folder(folder: FolderState) -> Bool:
   FolderState{scope, epoch, settings, local, remote, _} = folder
   U32.is_gt(epoch, 0) && digest(scope) && digest(settings) && digest(local) && digest(remote)

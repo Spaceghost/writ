@@ -5,10 +5,14 @@ import ../../contrib/rclone/bend/Wire.bend as W
 import ../../lib/Sha256.bend as Sha
 import ./Authority.bend as A
 import ./Checkout.bend as Checkout
+import ./OneDriveMigration.bend as Migration
 import ../../examples/drive/Samples.bend as Samples
 
 def samples() -> String:
   Samples.manifest()
+
+def recovery_restore_matches(shown: String, live: String, selected: String, inventory: String) -> Bool:
+  Migration.restore_matches(shown, live, selected, inventory)
 
 # The authenticated local owner controls connection admission and ingress.
 # Native I/O supplies observations, never policies or output intents. Every

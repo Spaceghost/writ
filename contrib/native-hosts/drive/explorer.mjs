@@ -1,7 +1,7 @@
 // Private stdio bridge for the Windows Cloud Files projection. Bend decides
 // eligibility and revision; the child only maps those decisions to OS I/O.
 import { execFile, spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { lstat, open, readdir, unlink } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -172,6 +172,51 @@ export async function compareWindowsRecovery(executable, source, root, name, fol
   if (added + modified > 4096 || missing + modified > 4096)
     throw Error('Writ couldn’t read the folder comparison.');
   return { comparison: result[1], added, missing, modified };
+}
+
+export async function readWindowsRecoveryInventory(root, name, folder) {
+  if (typeof name !== 'string' || recoveryDetails(name)?.folder !== folder ||
+      !await completedWindowsRecovery(root, name)) throw Error('Choose a completed recovery copy for this folder.');
+  const handle = await open(join(root, name, 'observed'), 'r');
+  let bytes;
+  try {
+    const { size } = await handle.stat();
+    if (size < 6 || size > 16 * 1024 * 1024) throw Error('The saved recovery inventory is unavailable.');
+    const buffer = Buffer.alloc(size + 1);
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+    if (bytesRead !== size) throw Error('The saved recovery inventory changed.');
+    bytes = buffer.subarray(0, size);
+  } finally { await handle.close(); }
+  const rows = new TextDecoder('utf-8', { fatal: true }).decode(bytes).split('\n');
+  if (rows.shift() !== 'WRRT1' || rows.pop() !== '' || rows.length > 4096)
+    throw Error('The saved recovery inventory is unavailable.');
+  const files = [];
+  for (const row of rows) {
+    const tab = row.indexOf('\t');
+    if (tab < 2) throw Error('The saved recovery inventory is unavailable.');
+    if (row.startsWith('F ')) files.push(row.slice(tab + 1));
+  }
+  return { inventory: createHash('sha256').update(bytes).digest('hex'), files };
+}
+
+export async function restoreWindowsRecovery(executable, source, root, name, folder, member, inventory, signal) {
+  let stdout;
+  try {
+    ({ stdout } = await run(executable,
+      ['restore-recovery-file', source, join(root, name), member, folder, inventory], {
+        windowsHide: true, timeout: 120000, maxBuffer: 2048, signal
+      }));
+  } catch (error) {
+    const hint = {
+      'a file already exists at the restore location': 'A file already exists at that location. It was preserved.',
+      'the recovery inventory changed': 'The saved inventory changed. Reopen the recovery copy before trying again.',
+      'the saved file bytes changed': 'The saved file differs from its inventory. Writ couldn’t restore it.',
+      'the Windows folder moved': 'The Windows folder moved. Reopen the review.',
+      'recovery destination folder identity changed': 'The original destination folder was replaced. You can open the recovery copy in Explorer.'
+    }[error.stderr?.trim()];
+    throw Error(hint || 'Writ couldn’t restore the file. Check that its original folder still exists.');
+  }
+  if (!/^WRRS1\r?\n$/.test(stdout)) throw Error('Check the original folder for the restored file.');
 }
 
 const leaseName = /^\d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2} [a-f0-9]{8}$/;

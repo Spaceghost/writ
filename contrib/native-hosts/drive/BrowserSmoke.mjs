@@ -1,7 +1,7 @@
 // Native browser/control-channel probe. Credentials stay in local variables;
 // screenshots are captured only after the connection form has been cleared.
 import assert from 'node:assert/strict';
-import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { randomBytes } from 'node:crypto';
@@ -92,6 +92,31 @@ try {
         await copyRow.getByText('The recovery copy was changed (1 changed). Create a new recovery copy.', { exact: true }).waitFor();
         check('the review distinguishes edits inside the saved recovery copy');
       } finally { await writeFile(copy, originalBytes); }
+      await copyRow.getByRole('button', { name: /Restore a file from the Documents recovery copy/ }).click();
+      await copyRow.getByLabel('Saved file').selectOption('Recovery draft.txt');
+      const restore = copyRow.getByRole('button', { name: 'Restore missing file' });
+      const restoreReply = async () => {
+        const reply = page.waitForResponse(response => new URL(response.url()).pathname === '/api/restore-recovery-file');
+        await restore.click();
+        const response = await reply;
+        return { status: response.status(), ...await response.json() };
+      };
+      assert.deepEqual(await restoreReply(), { status: 409, error: 'A file already exists at that location. It was preserved.' });
+      await copyRow.getByText('A file already exists at that location. It was preserved.', { exact: true }).waitFor();
+      check('the recovery restore preserves an existing file', (await readFile(original)).equals(originalBytes));
+      await unlink(original);
+      try {
+        await writeFile(copy, Buffer.alloc(originalBytes.length, 89));
+        assert.deepEqual(await restoreReply(), { status: 409, error: 'The saved file differs from its inventory. Writ couldn’t restore it.' });
+        await copyRow.getByText('The saved file differs from its inventory. Writ couldn’t restore it.', { exact: true }).waitFor();
+        await assert.rejects(lstat(original), { code: 'ENOENT' });
+        check('a changed backup member cannot be restored');
+      } finally { await writeFile(copy, originalBytes); }
+      assert.deepEqual(await restoreReply(), { status: 200, restored: true });
+      await copyRow.getByText('Restored Recovery draft.txt to Documents.', { exact: true }).waitFor();
+      check('the disposable Windows Documents folder receives the exact verified bytes',
+        (await readFile(original)).equals(originalBytes) && (await readFile(copy)).equals(originalBytes));
+      await page.screenshot({ path: join(evidence, 'onedrive-restore.png'), fullPage: true });
       const incomplete = 'OneDrive-pictures-2020-01-01-00-00-00-0000000000';
       await mkdir(join(data, 'Recovery', incomplete, 'files'), { recursive: true });
       await page.keyboard.press('Escape');

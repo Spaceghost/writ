@@ -68,3 +68,12 @@ an unchanged copy, a same-length edit to the source, and changes made inside
 the copy. OPTIPLEX3000 passed 47 native checks and 48 browser checks with the
 disposable Windows profile. Authenticated cutover evidence and a live OneDrive
 comparison remain open.
+
+The local file restore binds the selected inventory and live Windows path in
+`OneDriveMigrationTests.bend`. `BrowserSmoke.mjs` exercises a successful
+restore to a disposable Documents folder, preservation of an existing file,
+and refusal of changed recovery bytes. The first success-path test hit
+Windows error 87 when renaming relative to the target directory through the
+Win32 wrapper. The corrected directory-relative native call passed on
+OPTIPLEX3000 with 51 browser checks and 47 native checks. This evidence covers
+local recovery, with cloud writeback and migration cutover still open.

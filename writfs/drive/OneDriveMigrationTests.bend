@@ -80,4 +80,7 @@ def main() -> IO(Unit):
     Test.check(at_target(M.recovery_state(review(), M.FolderState{scope(), 8, target(), local(), remote(), True{}})), "exact target and inventories can be reconciled after interruption")
     Test.check(diverged(M.recovery_state(review(), M.FolderState{scope(), 8, scope(), local(), remote(), True{}})), "third-party settings changes require a fresh review")
     Test.check(diverged(M.recovery_state(review(), M.FolderState{scope(), 8, target(), target(), remote(), True{}})), "local work added after cutover prevents automatic recovery")
+    Test.check(M.restore_matches("C:/Test/Documents", "C:/Test/Documents", local(), local()), "a confirmed local restore binds the folder and saved inventory")
+    Test.check(Bool.not(M.restore_matches("C:/Test/Documents", "C:/Test/Other", local(), local())), "local restore cannot follow a moved Windows folder")
+    Test.check(Bool.not(M.restore_matches("C:/Test/Documents", "C:/Test/Documents", local(), remote())), "local restore cannot use a substituted saved inventory")
     IO.print("ALL ONEDRIVE MIGRATION MODEL TESTS PASSED")

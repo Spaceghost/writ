@@ -57,6 +57,12 @@ edits that keep the same file size. If the original folder matches its saved
 inventory, Writ also checks the copy for changes. Online-only items must
 already be available on this device. The check leaves both folders in place.
 
+Use **Restore a file** to recover one missing file into its original folder.
+Choose the saved file and select **Restore missing file**. Writ checks the
+saved inventory and file bytes and requires the original Windows folder and
+parent to still be present. If a file already occupies that name, it stays
+in place. A restored file gets a new Windows file identity.
+
 To enable sign-in for a development build, launch Writ Drive with
 `WRIT_ONEDRIVE_CLIENT_ID` in its environment. Restart Writ Drive if it is
 already running so it can read the new setting.

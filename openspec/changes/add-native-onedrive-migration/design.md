@@ -107,6 +107,15 @@ tree's paths and bytes as well. Incomplete placeholders and links are refused.
 The result describes the observation during that check. Cutover admission
 still requires authenticated evidence and revalidation at the effect.
 
+For a missing file, the owner can select the saved relative path and restore
+it to its original Windows folder. Bend binds the confirmation to the live
+folder and exact saved inventory. The Windows helper checks the saved member's
+size and SHA-256, pins the original folder and parent, and rechecks the
+current known-folder location before installing the verified bytes. The
+rename uses the pinned parent and fails if the name is already occupied.
+Existing files and recovery copies stay in place. A restored file has a new
+Windows identity. [Windows rename contract](https://learn.microsoft.com/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_rename_information) [Native file information call](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/content/ntifs/nf-ntifs-ntsetinformationfile)
+
 ## Evidence
 
 Exercise the read and write adapters with dedicated, non-production personal

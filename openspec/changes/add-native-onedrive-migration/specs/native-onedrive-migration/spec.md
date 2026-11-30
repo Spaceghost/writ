@@ -55,3 +55,9 @@ Rollback SHALL restore only settings that still match Writ's recorded result.
 - **WHEN** the owner uninstalls Writ from a switched workspace
 - **THEN** Writ stops its providers and preserves downloaded files, unsynced
   edits and recovery, and the owner can restore eligible prior settings
+
+#### Scenario: A restore destination is occupied
+
+- **GIVEN** the owner has chosen a saved file and its original location
+- **WHEN** a file already occupies that location
+- **THEN** Writ preserves the existing file and reports that the restore could not proceed

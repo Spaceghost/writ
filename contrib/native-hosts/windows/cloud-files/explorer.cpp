@@ -3,6 +3,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <utility>
+#include <winternl.h>
 
 namespace writ {
 namespace {
@@ -326,6 +327,22 @@ void stage_recovery_tree(const fs::path& source, const fs::path& destination) {
 
 using RecoveryRows = std::unordered_map<std::string_view, std::string_view>;
 
+struct SavedRecovery {
+    RecoveryFile marker;
+    std::string inventory;
+};
+
+SavedRecovery read_saved_recovery(const fs::path& marker_path) {
+    auto marker = recovery_file(marker_path);
+    constexpr DWORD marker_limit = 16 * 1024 * 1024;
+    if (marker.count < 6 || marker.count > marker_limit)
+        throw Error("invalid recovery inventory length", ERROR_INVALID_DATA);
+    std::string saved(marker.count, '\0');
+    read_exact(marker.input, saved.data(), marker.count);
+    if (saved.compare(0, 6, "WRRT1\n")) throw Error("invalid recovery inventory", ERROR_INVALID_DATA);
+    return {std::move(marker), std::move(saved)};
+}
+
 RecoveryRows recovery_rows(std::string_view manifest) {
     RecoveryRows rows;
     manifest.remove_prefix(6); // WRRT1 and newline
@@ -365,20 +382,14 @@ void compare_recovery_tree(const fs::path& source, const fs::path& destination) 
     if (inside(source, destination)) throw Error("recovery trees overlap", ERROR_ACCESS_DENIED);
     auto marker_path = destination / L"observed";
     auto destination_pins = pin_ancestors(marker_path);
-    auto marker = recovery_file(marker_path);
-    constexpr DWORD marker_limit = 16 * 1024 * 1024;
-    if (marker.count < 6 || marker.count > marker_limit)
-        throw Error("invalid recovery inventory length", ERROR_INVALID_DATA);
-    std::string saved(marker.count, '\0');
-    read_exact(marker.input, saved.data(), marker.count);
-    if (saved.compare(0, 6, "WRRT1\n")) throw Error("invalid recovery inventory", ERROR_INVALID_DATA);
+    auto saved = read_saved_recovery(marker_path);
     auto source_pins = pin_ancestors(source);
     RecoveryTree original(source);
     original.capture();
     auto current = original.manifest(true);
-    if (current != saved) {
+    if (current != saved.inventory) {
         original.verify();
-        report_recovery_changes("changed", saved, current);
+        report_recovery_changes("changed", saved.inventory, current);
         return;
     }
     RecoveryTree copy(destination / L"files");
@@ -388,6 +399,121 @@ void compare_recovery_tree(const fs::path& source, const fs::path& destination) 
     auto original_contents = original.manifest(false), copy_contents = copy.manifest(false);
     if (original_contents == copy_contents) std::cout << "WRRC1 match\n";
     else report_recovery_changes("copy-changed", original_contents, copy_contents);
+}
+
+fs::path restore_relative(const std::wstring& input) {
+    fs::path path(input);
+    if (path.is_absolute() || path.has_root_path() || !path.has_filename())
+        throw Error("invalid recovery member path", ERROR_BAD_PATHNAME);
+    for (const auto& part : path) {
+        const auto& name = part.native();
+        if (name.empty() || name.back() == L'.' || name.back() == L' ' ||
+            name.find_first_of(L"<>:\"|*?") != std::wstring::npos ||
+            std::any_of(name.begin(), name.end(), [](wchar_t c) { return c < 32; }))
+            throw Error("invalid recovery member path", ERROR_BAD_PATHNAME);
+    }
+    return path;
+}
+
+void require_saved_directory(const RecoveryRows& rows, const fs::path& relative, HANDLE handle) {
+    auto info = file_attributes(handle);
+    require_local_data(info);
+    auto name = relative.generic_u8string();
+    auto row = rows.find(name);
+    if (!(info.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) || row == rows.end() ||
+        row->second != "D " + identity_row(recovery_id(handle)))
+        throw Error("recovery destination folder identity changed", ERROR_FILE_INVALID);
+}
+
+fs::path current_restore_folder(const wchar_t* folder) {
+    int id;
+    if (!wcscmp(folder, L"desktop")) id = CSIDL_DESKTOPDIRECTORY;
+    else if (!wcscmp(folder, L"documents")) id = CSIDL_PERSONAL;
+    else if (!wcscmp(folder, L"pictures")) id = CSIDL_MYPICTURES;
+    else throw Error("unknown Windows folder", ERROR_INVALID_PARAMETER);
+    wchar_t path[MAX_PATH]{};
+    hr(SHGetFolderPathW(nullptr, id | CSIDL_FLAG_DONT_VERIFY, nullptr, SHGFP_TYPE_CURRENT, path), "read current restore folder");
+    if (!*path) throw Error("the Windows folder moved", ERROR_FILE_INVALID);
+    return canonical(path);
+}
+
+// The source is a private staging file. The NTFS rename is relative to the
+// pinned target directory and never replaces a concurrently created name.
+void publish_restored_file(HANDLE staged, HANDLE parent, const std::wstring& name) {
+    using SetInformation = NTSTATUS (NTAPI*)(HANDLE, PIO_STATUS_BLOCK, PVOID, ULONG, FILE_INFORMATION_CLASS);
+    auto set_information = reinterpret_cast<SetInformation>(
+        GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtSetInformationFile"));
+    if (!set_information) throw Error("directory-relative rename is unavailable", ERROR_NOT_SUPPORTED);
+    constexpr auto rename_information = static_cast<FILE_INFORMATION_CLASS>(10);
+    constexpr NTSTATUS name_collision = static_cast<NTSTATUS>(0xC0000035L);
+    alignas(FILE_RENAME_INFO) unsigned char buffer[sizeof(FILE_RENAME_INFO) + MAX_PATH * sizeof(wchar_t)]{};
+    auto info = reinterpret_cast<FILE_RENAME_INFO*>(buffer);
+    info->RootDirectory = parent;
+    info->FileNameLength = static_cast<DWORD>(name.size() * sizeof(wchar_t));
+    memcpy(info->FileName, name.data(), info->FileNameLength);
+    IO_STATUS_BLOCK io{};
+    auto length = static_cast<ULONG>(offsetof(FILE_RENAME_INFO, FileName) + info->FileNameLength);
+    auto status = set_information(staged, &io, info, length, rename_information);
+    if (status == name_collision)
+        throw Error("a file already exists at the restore location", ERROR_FILE_EXISTS);
+    if (status != 0) throw Error("publish restored file", static_cast<DWORD>(status));
+}
+
+void restore_recovery_file(const fs::path& root, const fs::path& bundle, const fs::path& relative,
+    const wchar_t* folder, const std::string& expected) {
+    PlaceholderVisibility visible;
+    recovery_paths(root, bundle);
+    local_user_path(bundle);
+    if (inside(root, bundle)) throw Error("recovery trees overlap", ERROR_ACCESS_DENIED);
+    auto marker_path = bundle / L"observed";
+    auto bundle_pins = pin_ancestors(marker_path);
+    auto saved = read_saved_recovery(marker_path);
+    if (digest(saved.inventory.data(), saved.inventory.size()) != expected)
+        throw Error("the recovery inventory changed", ERROR_FILE_INVALID);
+    auto rows = recovery_rows(saved.inventory);
+    auto name = relative.generic_u8string();
+    auto row = rows.find(name);
+    if (row == rows.end() || row->second.substr(0, 2) != "F ")
+        throw Error("the recovery file is missing from the inventory", ERROR_FILE_NOT_FOUND);
+    auto source_path = writ::canonical(bundle / L"files" / relative);
+    auto source_pins = pin_ancestors(source_path);
+    auto source = recovery_file(source_path);
+    auto target = writ::canonical(root / relative);
+    auto target_pins = pin_ancestors(target);
+    auto root_handle = open(root, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
+        OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL | FILE_FLAG_BACKUP_SEMANTICS);
+    auto parent = open(target.parent_path(), FILE_READ_ATTRIBUTES | FILE_TRAVERSE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+        OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL | FILE_FLAG_BACKUP_SEMANTICS);
+    require_saved_directory(rows, {}, root_handle);
+    require_saved_directory(rows, relative.parent_path(), parent);
+    if (GetFileAttributesW(target.c_str()) != INVALID_FILE_ATTRIBUTES)
+        throw Error("a file already exists at the restore location", ERROR_FILE_EXISTS);
+    auto status = GetLastError();
+    if (status != ERROR_FILE_NOT_FOUND) throw Error("inspect restore destination", status);
+    Bytes bytes(std::max<DWORD>(source.count, 1));
+    auto hash = reread_digest(source.input, bytes, source.count);
+    auto suffix = " " + std::to_string(source.count) + " " + hash;
+    if (row->second.size() < suffix.size() || row->second.substr(row->second.size() - suffix.size()) != suffix)
+        throw Error("the saved file bytes changed", ERROR_INVALID_DATA);
+    auto temp = writ::canonical(bundle / ("restore-" + nonce()));
+    auto stage = open(temp, GENERIC_READ | GENERIC_WRITE | DELETE, 0, CREATE_NEW,
+        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH);
+    try {
+        write_exact(stage, bytes.data(), source.count);
+        check(FlushFileBuffers(stage), "flush restored bytes");
+        if (reread_digest(stage, bytes, source.count) != hash)
+            throw Error("restore readback mismatch", ERROR_WRITE_FAULT);
+        if (folded(current_restore_folder(folder)) != folded(root))
+            throw Error("the Windows folder moved", ERROR_FILE_INVALID);
+        require_saved_directory(rows, {}, root_handle);
+        require_saved_directory(rows, relative.parent_path(), parent);
+        publish_restored_file(stage, parent, target.filename().native());
+    } catch (...) {
+        FILE_DISPOSITION_INFO remove{TRUE};
+        SetFileInformationByHandle(stage, FileDispositionInfo, &remove, sizeof(remove));
+        throw;
+    }
+    std::cout << "WRRS1\n";
 }
 
 std::string registration_identity(const std::wstring& nonce) {
@@ -663,6 +789,8 @@ int wmain(int argc, wchar_t** argv) {
         else if (argc == 4 && !wcscmp(argv[1], L"stage-recovery-file")) stage_recovery_file(canonical(argv[2]), canonical(argv[3]));
         else if (argc == 4 && !wcscmp(argv[1], L"stage-recovery-tree")) stage_recovery_tree(canonical(argv[2]), canonical(argv[3]));
         else if (argc == 4 && !wcscmp(argv[1], L"compare-recovery-tree")) compare_recovery_tree(canonical(argv[2]), canonical(argv[3]));
+        else if (argc == 7 && !wcscmp(argv[1], L"restore-recovery-file"))
+            restore_recovery_file(canonical(argv[2]), canonical(argv[3]), restore_relative(argv[4]), argv[5], fs::path(argv[6]).u8string());
         else throw Error("expected an Explorer root and registration identity", ERROR_INVALID_PARAMETER);
         return 0;
     } catch (const std::exception& error) {
