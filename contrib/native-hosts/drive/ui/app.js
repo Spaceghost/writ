@@ -75,8 +75,19 @@ function closeFileMenu() {
   fileMenu.hidePopover();
   trigger.focus({ preventScroll: true });
 }
-window.addEventListener('resize', closeFileMenu);
-document.addEventListener('scroll', closeFileMenu, true);
+function positionFileMenu(pointer) {
+  if (!fileMenuTrigger) return;
+  const anchor = fileMenuTrigger.getBoundingClientRect();
+  if (anchor.bottom <= 0 || anchor.top >= innerHeight) { closeFileMenu(); return; }
+  const { width, height } = fileMenu.getBoundingClientRect();
+  const x = pointer?.x ?? anchor.right - width;
+  const y = pointer?.y ?? anchor.bottom + 4;
+  const top = y + height <= innerHeight - 8 ? y : (pointer?.y ?? anchor.top) - height - 4;
+  fileMenu.style.left = Math.max(8, Math.min(x, innerWidth - width - 8)) + 'px';
+  fileMenu.style.top = Math.max(8, top) + 'px';
+}
+window.addEventListener('resize', () => positionFileMenu());
+document.addEventListener('scroll', () => positionFileMenu(), true);
 function rowActions(name) {
   return `<td class="row-action"><button type="button" class="row-menu-trigger" aria-label="Actions for ${esc(name)}" aria-haspopup="menu" aria-expanded="false" aria-controls="file-menu">⋯</button></td>`;
 }
@@ -92,15 +103,10 @@ function bindRowActions(row, openLabel, open, price) {
     menuPrice.onclick = () => { closeFileMenu(); price(); };
     menuOpen.textContent = openLabel;
     menuOpen.onclick = () => { closeFileMenu(); open(); };
-    const anchor = trigger.getBoundingClientRect();
-    const pointer = event.type === 'contextmenu' && (event.clientX || event.clientY);
+    const pointer = event.type === 'contextmenu' && (event.clientX || event.clientY)
+      ? { x: event.clientX, y: event.clientY } : undefined;
     fileMenu.showPopover({ source: trigger });
-    const { width, height } = fileMenu.getBoundingClientRect();
-    const x = pointer ? event.clientX : anchor.right - width;
-    const y = pointer ? event.clientY : anchor.bottom + 4;
-    const top = y + height <= innerHeight - 8 ? y : (pointer ? y : anchor.top) - height - 4;
-    fileMenu.style.left = Math.max(8, Math.min(x, innerWidth - width - 8)) + 'px';
-    fileMenu.style.top = Math.max(8, top) + 'px';
+    positionFileMenu(pointer);
     menuPrice.focus({ preventScroll: true });
   }
   trigger.onclick = show;

@@ -394,6 +394,7 @@ try {
   await openExamples.click();
   check('narrow folder view retains the breadcrumb and stays within the window',
     await trail.isVisible() && await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await fileActions.evaluate(button => button.scrollIntoView({ block: 'center' }));
   await fileActions.click();
   await actionMenu.waitFor();
   check('the action button and open menu fit in a 390-pixel window', await actionMenu.evaluate(menu => {
@@ -403,6 +404,7 @@ try {
       list.scrollWidth <= list.clientWidth;
   }));
   await page.screenshot({ path: join(evidence, 'file-action-menu-narrow.png') });
+  assert(await actionMenu.isVisible(), 'the narrow action menu stays open after the viewport settles');
   await page.keyboard.press('Escape');
   const origin = new URL(session.url).origin;
   check('unauthenticated API calls are refused', (await fetch(origin + '/api/status')).status === 401);
