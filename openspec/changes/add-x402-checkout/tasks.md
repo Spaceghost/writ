@@ -49,3 +49,10 @@ closing once, the exact snapshot and the winner's checkout identity. All 19
 checks ran with Bend 2.0.39, generated C on Linux, and generated JavaScript on
 OPTIPLEX3000. An authenticated bid endpoint, durable awards and seller and
 buyer controls remain open.
+
+`PriceNegotiationTests.bend` covers a buyer proposal, a seller counter,
+acceptance by the other party, the seller's minimum, stale proposal sequences,
+and the scope and lifetime of the resulting buyer quote. All 18 checks matched
+across Bend 2.0.39, generated C on Linux, and generated JavaScript on the
+OptiPlex. Transport, durable agreements and seller and buyer controls remain
+open.

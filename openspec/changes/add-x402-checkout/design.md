@@ -23,6 +23,13 @@ and its single optional quote atomically. If closure misses the checkout
 window, it produces no quote. A changed offer or folder invalidates the award.
 The model has no bid transport, persistent journal or payment integration.
 
+The Bend negotiation model lets an authenticated buyer propose a price and
+either party counter the other. Only the recipient can accept the current
+proposal. Acceptance checks its exact sequence, the live seller settings and
+the configured minimum. It creates one quote at the agreed amount for the
+buyer and the reviewed scope. The monitor still needs a durable write that
+commits the decision and its quote together.
+
 Writ Drive now saves local file and folder price drafts. A file draft names
 its connection, identity, revision and verified content digest. A folder
 draft covers its exact connection, relative path and current member manifest.
