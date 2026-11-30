@@ -6,6 +6,7 @@ import ./CheckoutTests.bend as Checkout
 import ./AuctionTests.bend as Auction
 import ./PriceNegotiationTests.bend as Negotiation
 import ./SettlementJournalTests.bend as Settlement
+import ./SettlementCatalogTests.bend as SettlementCatalog
 import ../DirectorySyncTests.bend as Directory
 import ../../lib/Sha256StreamTests.bend as Stream
 
@@ -18,6 +19,7 @@ def main() -> IO(Unit):
     Auction.main()
     Negotiation.main()
     Settlement.main()
+    SettlementCatalog.main()
     Directory.main()
     Stream.main()
     IO.print("ALL DRIVE AND STORAGE TESTS PASSED")

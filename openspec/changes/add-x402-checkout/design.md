@@ -70,6 +70,13 @@ result must match the original request before its receipt is recorded, even
 when the quote has since expired. The model issues no payment witness.
 Durable storage, provider authentication and the release bridge remain open.
 
+`SettlementCatalog.bend` applies the per-request transitions to a trusted
+catalog revision. It rejects reuse of an authorization even across
+facilitators, and independently rejects duplicate invocation, quote and
+settlement-evidence identities. An evidence identity names one transfer,
+including its index if a transaction can include multiple transfers. The
+monitor must install the returned revision atomically before acting on it.
+
 The Bend model in `writfs/drive/Checkout.bend` compares exact terms. Asset and
 payee identities name trusted canonical provider configuration. It does not
 allocate quote identifiers, authenticate a payment or issue a witness.

@@ -59,6 +59,12 @@ matched across Bend 2.0.39, generated C on Linux, and generated JavaScript on
 the OptiPlex. Unique durable keys, atomic journal updates, provider
 authentication and release remain open.
 
+`SettlementCatalogTests.bend` exercises revision checks, authorization reuse
+across facilitators, duplicate quote and invocation identities, and receipt
+reuse across purchases. All 14 checks matched across Bend 2.0.39, generated C
+on Linux, and generated JavaScript on the OptiPlex. The host's atomic storage
+and provider checks remain required for live payment handling.
+
 The Writ Drive draft dialog now saves fixed prices, offer minimums and timed
 auction reserves and durations. `CheckoutTests.bend` checks the persisted
 record and compatibility with earlier amount-only drafts. The OptiPlex passed
