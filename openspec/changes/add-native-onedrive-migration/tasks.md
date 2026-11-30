@@ -97,3 +97,12 @@ simulated Graph transport. Exact and same-length changed cloud bytes produced
 distinct results, a local edit invalidated the comparison, and closing the
 review invalidated its key. Live provider comparison, sync-health evidence and
 cutover admission remain open.
+
+The Windows folder review now includes the provider and status reported by
+Cloud Files. `Smoke.mjs` checks a real registered Writ root, a plain directory
+whose name contains OneDrive, and the payload-fetch counters. `BrowserSmoke.mjs`
+checks the read-only review action and the unregistered disposable Documents
+folder. An independent attributes-only API probe on OPTIPLEX3000 observed
+OneDrive - Personal for the existing Desktop, Documents and Pictures.
+Provider metadata supplies no proof of current sync completion or cutover
+eligibility.

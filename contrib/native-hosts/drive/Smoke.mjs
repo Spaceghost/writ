@@ -207,14 +207,16 @@ if (process.platform === 'win32') {
   await assert.rejects(stageTree(tree, unsafeTree), { code: 1 });
   await assert.rejects(lstat(unsafeTree), { code: 'ENOENT' });
   check('folder recovery refuses linked entries before creating a bundle');
-  const scanFolder = join(parent, 'Check');
+  const scanFolder = join(parent, 'OneDrive (unregistered fixture)');
   const linkedFolder = join(scanFolder, 'Linked');
   await mkdir(scanFolder);
   await symlink(folder, linkedFolder, 'junction');
   const linked = await inspectWindowsFolder(executable, scanFolder);
   check('native folder check counts a junction without following it',
-    linked?.complete && linked.links === 1 && linked.files === 0 && linked.directories === 0 &&
+    linked?.summary?.complete && linked.summary.links === 1 && linked.summary.files === 0 && linked.summary.directories === 0 &&
     await inspectWindowsFolder(executable, linkedFolder) === null);
+  check('native provider check distinguishes an ordinary folder whose name mentions OneDrive',
+    linked?.provider.registration === 'none');
   const explorer = await serveExplorer(recovered, executable, root, ready);
   try {
     await Promise.race([online, explorer.done.then(() => { throw Error('Explorer closed before ready.'); })]);
@@ -222,7 +224,10 @@ if (process.platform === 'win32') {
       (await lstat(first)).size === stored.length && recovered.fetched === beforeList);
     const scan = await inspectWindowsFolder(executable, dirname(first));
     check('native folder check sees a partial placeholder without opening its payload',
-      scan?.complete && scan.partial > 0 && recovered.fetched === beforeList && requestedVersions.length === 0);
+      scan?.summary?.complete && scan.summary.partial > 0 && recovered.fetched === beforeList && requestedVersions.length === 0);
+    check('Windows reports a registered provider for a directory below its sync root',
+      scan?.provider.registration === 'registered' && scan.provider.name === 'Writ Drive' &&
+      Number.isInteger(scan.provider.status) && recovered.fetched === beforeList && requestedVersions.length === 0);
     const offlineRecovery = join(parent, 'Offline recovery');
     await assert.rejects(stageRecovery(first, offlineRecovery), { code: 1 });
     await assert.rejects(lstat(offlineRecovery), { code: 'ENOENT' });

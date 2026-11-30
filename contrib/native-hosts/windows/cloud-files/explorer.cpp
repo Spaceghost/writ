@@ -1,4 +1,5 @@
 #include "native.hpp"
+#include <iterator>
 #include <limits>
 #include <string_view>
 #include <unordered_map>
@@ -16,6 +17,28 @@ struct FindHandle {
     HANDLE value;
     ~FindHandle() { if (value != INVALID_HANDLE_VALUE) FindClose(value); }
 };
+
+// The Cloud Files registration and provider status are metadata supplied by
+// Windows. Read only directory attributes and never ask it to recall data.
+std::string folder_provider(const fs::path& path) {
+    Handle folder(CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+        FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL | FILE_FLAG_BACKUP_SEMANTICS, nullptr));
+    if (folder.value == INVALID_HANDLE_VALUE) return "unknown";
+    CF_SYNC_ROOT_PROVIDER_INFO info{};
+    auto result = CfGetSyncRootInfoByHandle(folder, CF_SYNC_ROOT_INFO_PROVIDER, &info, sizeof(info), nullptr);
+    if (result == not_registered) return "none";
+    if (result != S_OK) return "unknown";
+    const auto begin = std::begin(info.ProviderName), end = std::end(info.ProviderName);
+    const auto stop = std::find(begin, end, L'\0');
+    std::array<unsigned char, CF_MAX_PROVIDER_NAME_LENGTH * 3> utf8{};
+    int bytes = 0;
+    if (stop != begin && stop != end)
+        bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, begin, static_cast<int>(stop - begin),
+            reinterpret_cast<char*>(utf8.data()), static_cast<int>(utf8.size()), nullptr, nullptr);
+    return "registered " + std::to_string(static_cast<DWORD>(info.ProviderStatus)) +
+        " " + (bytes > 0 ? hex(utf8.data(), static_cast<size_t>(bytes)) : "-");
+}
 
 // Read only a directory's immediate names and attributes. Never traverse a
 // listed child, open a file body, or treat the result as a backup inventory.
@@ -36,6 +59,10 @@ void inspect_folder(const fs::path& root) {
         if (!(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || state == CF_PLACEHOLDER_STATE_INVALID ||
             ((info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && !(state & CF_PLACEHOLDER_STATE_PLACEHOLDER)))
             throw Error("linked folder cannot be checked", ERROR_REPARSE_TAG_MISMATCH);
+        if ((state & CF_PLACEHOLDER_STATE_PARTIAL) && *part == root) {
+            std::cout << "WRWF1 unavailable\n" << folder_provider(root) << '\n';
+            return;
+        }
         if (state & CF_PLACEHOLDER_STATE_PARTIAL)
             throw Error("folder metadata is incomplete", ERROR_CLOUD_FILE_NOT_IN_SYNC);
     }
@@ -60,8 +87,8 @@ void inspect_folder(const fs::path& root) {
         } while (FindNextFileW(list.value, &entry));
         if (complete && GetLastError() != ERROR_NO_MORE_FILES) check(false, "enumerate folder attributes");
     }
-    std::cout << files << ' ' << directories << ' ' << partial << ' ' << not_in_sync << ' '
-              << links << ' ' << (complete ? 1 : 0) << '\n';
+    std::cout << "WRWF1 " << files << ' ' << directories << ' ' << partial << ' ' << not_in_sync << ' '
+              << links << ' ' << (complete ? 1 : 0) << '\n' << folder_provider(root) << '\n';
 }
 
 FILE_ATTRIBUTE_TAG_INFO file_attributes(HANDLE file) {

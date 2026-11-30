@@ -39,10 +39,12 @@ Documents and Pictures, even before sign-in. OneDrive keeps syncing while you
 review its inventory. Moving folders and mounting OneDrive in Explorer remain
 in development.
 
-Choose **Check top-level files** to see how many immediate entries Windows
-lists, including placeholders whose contents are incomplete, placeholders
-that Windows has not marked in sync, and skipped links. The check does not
-open file contents, descend into subfolders, or verify a backup.
+Choose **Check sync providers and files** to see the Cloud Files provider
+Windows reports for each folder. For example, a plain folder named
+`OneDrive` can show **No Cloud Files provider found**. The same check counts
+top-level placeholders that are incomplete or have yet to be marked in sync,
+and skips links. The provider status and file attributes describe what Windows
+reported at the time of the check. A backup and comparison are separate steps.
 
 Choose a folder under **Back up a folder from this PC** and select
 **Create recovery copy**. After verification, the copy appears under
@@ -203,7 +205,7 @@ use the files-and-rules Quit button for this workspace.
 | `broker.mjs` | Local-owner configuration, private files, snapshots, S3 effects, durable observations and fixed Windows open, DPAPI and known-folder calls. The review displays configured paths only. Native observations used by policy are translated into Bend inputs. No confined-worker claim. |
 | `app.mjs` | Bounded loopback control requests, private process session, singleton and watcher lifetime. APIs name files and operations, not authority contexts. |
 | `launcher.cpp`, Linux `public-sync/provider.cpp` | Native process launch into the same packaged app; no policy decisions. Windows uses hidden `CreateProcessW`; Linux uses literal `execl`. |
-| `explorer.mjs`, Windows `cloud-files/explorer.cpp` | Windows Explorer read projection. The bridge sends a bounded snapshot of currently readable revisions via private stdio. The native process creates placeholders and releases verified bytes through Cloud Files. A private lease binds cleanup to one native registration. The review's folder check counts immediate Windows attributes for display. Native recovery probes stage a file or bounded folder tree in a new private directory and verify bytes before recording an observation. The read-only comparison reports differences against that observation and, when the source still matches, against the staged tree. |
+| `explorer.mjs`, Windows `cloud-files/explorer.cpp` | Windows Explorer read projection. The bridge sends a bounded snapshot of currently readable revisions via private stdio. The native process creates placeholders and releases verified bytes through Cloud Files. A private lease binds cleanup to one native registration. The review queries the provider through an attributes-only directory handle and counts immediate Windows file attributes for display. It passes no provider handle or credential to the browser. Native recovery probes stage a file or bounded folder tree in a new private directory and verify bytes before recording an observation. The read-only comparison reports differences against that observation and, when the source still matches, against the staged tree. |
 | `OneDriveProbe.mjs`, `onedrive-auth.mjs`, `onedrive.mjs` | One-shot system-browser sign-in and Graph I/O. The desktop review keeps its read token and inventory in memory for up to five minutes. The browser receives display data, an opaque review key and comparison counts. Signed download and upload URLs receive no Graph bearer. The opt-in write probe creates a distinct synthetic file, requires conflict failure, and independently compares the current item's bytes and revision. |
 | `ui/*` | Presentation and requests only. These controls are not authorization. |
 | `Smoke.mjs`, `BrowserSmoke.mjs`, `Lifecycle.mjs`, `S3Fixture.py`, `fixture-pins.json`, `browser-tools/*` | Native S3/disk/process/browser/installer probes. SeaweedFS and the Playwright probe dependency are pinned with integrity hashes. They are test infrastructure, not shipped runtime dependencies or Writ reference policy services. |

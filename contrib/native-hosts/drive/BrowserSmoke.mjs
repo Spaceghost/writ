@@ -34,9 +34,9 @@ try {
     check('Windows folder locations require the private app session',
       (await fetch(new URL('/api/windows-folder-locations', session.url))).status === 401);
     const folderScan = page.waitForResponse(response => new URL(response.url()).pathname === '/api/inspect-windows-folders');
-    await review.getByRole('button', { name: 'Check top-level files' }).click();
-    await review.getByText('The top-level check used filenames and attributes only.', { exact: true }).waitFor();
-    check('the review checks local metadata only after the explicit action',
+    await review.getByRole('button', { name: 'Check sync providers and files' }).click();
+    await review.getByText('Windows reported these providers and top-level file attributes. Sync may still be pending.', { exact: true }).waitFor();
+    check('the review checks registered providers and local metadata after the explicit action',
       (await folderScan).ok() && (await review.locator('[data-folder-check]:visible').count()) === 3);
     const staleCopy = await page.evaluate(async () => {
       const request = await fetch('/api/create-recovery-copy', {
@@ -50,6 +50,8 @@ try {
     if (process.env.WRIT_RECOVERY_FIXTURE) {
       const observed = await page.evaluate(() => fetch('/api/windows-folder-locations').then(response => response.json()));
       assert.equal(observed.documents, process.env.WRIT_RECOVERY_FIXTURE, 'copy only the disposable test folder');
+      check('the review identifies the disposable Documents folder as outside a recorded sync root',
+        (await review.locator('[data-folder-check="documents"]').textContent()).includes('No Cloud Files provider found'));
       const recovered = page.waitForResponse(response => new URL(response.url()).pathname === '/api/create-recovery-copy');
       await review.getByLabel('Back up a folder from this PC').selectOption('documents');
       await review.getByRole('button', { name: 'Create recovery copy', exact: true }).click();

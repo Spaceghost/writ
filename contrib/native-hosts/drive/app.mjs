@@ -167,7 +167,7 @@ const server = createServer(async (request, response) => {
       try {
         const locations = await windowsFolderLocations();
         const rows = await Promise.all(Object.entries(locations).map(async ([key, folder]) =>
-          [key, { folder, summary: await explorerModule.inspectWindowsFolder(explorerExecutable, folder, controller.signal) }]));
+          [key, { folder, ...await explorerModule.inspectWindowsFolder(explorerExecutable, folder, controller.signal) }]));
         if (!controller.signal.aborted) return json(200, Object.fromEntries(rows));
       } finally { response.removeListener('close', cancel); }
       return;

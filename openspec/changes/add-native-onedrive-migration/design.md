@@ -18,7 +18,11 @@ The review makes no cutover decision. It shows the current Windows locations of 
 Documents and Pictures using the Windows known-folder API. On request it
 can inspect up to 4,096 entries at the top of each folder. It reports
 Cloud Files metadata flags and skips linked entries and incomplete
-directories. This check reads no contents. The observed settings and
+directories. An attributes-only Windows handle queries the registered
+provider and its status. This distinguishes a directory inside a Cloud Files
+sync root from an ordinary directory that happens to be named OneDrive.
+The read-only query gives a separate provider observation even when the target
+directory's placeholder metadata is incomplete. The observed settings and
 counts do not establish identity, a complete comparison, sync health,
 or eligibility for cutover.
 

@@ -608,12 +608,22 @@ function reviewOneDrive() {
   showRecoveryCopies(localFoldersRequest.signal);
 }
 $('#review-onedrive').onclick = reviewOneDrive;
+function windowsProviderLabel(provider) {
+  if (provider?.registration === 'none') return 'No Cloud Files provider found';
+  if (provider?.registration !== 'registered') return 'Sync provider unavailable';
+  const status = {
+    0: 'disconnected', 1: 'idle', 2: 'listing files', 4: 'reading metadata', 8: 'fetching content',
+    16: 'syncing changes', 64: 'offline', 0xc0000001: 'stopped', 0xc0000002: 'reported an error'
+  }[provider.status];
+  const name = provider.name || 'Registered Cloud Files provider';
+  return status ? `${name} (${status})` : name;
+}
 $('#onedrive-check-local').onclick = async event => {
   const button = event.currentTarget, status = $('#onedrive-check-status');
   const signal = localFoldersRequest.signal;
   button.disabled = true;
   status.hidden = false;
-  status.textContent = 'Checking folder metadata…';
+  status.textContent = 'Checking sync providers and folder metadata…';
   try {
     const scans = await api('inspect-windows-folders', {}, { signal });
     if (signal.aborted) return;
@@ -624,15 +634,17 @@ $('#onedrive-check-local').onclick = async event => {
       for (const option of $('#onedrive-copy-folder').options)
         if (option.value === row.dataset.folderCheck) option.disabled = !scan.folder;
       row.previousElementSibling.textContent = scan.folder || 'Location unavailable';
-      const parts = info ? [counted(info.files, 'file'), counted(info.directories, 'folder')] : [];
+      const parts = [windowsProviderLabel(scan.provider)];
+      if (info) parts.push(counted(info.files, 'file'), counted(info.directories, 'folder'));
+      else parts.push('Top-level files unavailable');
       if (info?.partial) parts.push(`${info.partial.toLocaleString()} online or incomplete`);
       if (info?.notInSync) parts.push(`${info.notInSync.toLocaleString()} not marked in sync`);
       if (info?.links) parts.push(`${info.links.toLocaleString()} links or unknown entries skipped`);
       if (info && !info.complete) parts.push('scan limit reached');
-      row.textContent = info ? parts.join(' · ') : 'Could not check this folder';
+      row.textContent = parts.join(' · ');
       row.hidden = false;
     }
-    status.textContent = 'The top-level check used filenames and attributes only.';
+    status.textContent = 'Windows reported these providers and top-level file attributes. Sync may still be pending.';
   } catch {
     if (!signal.aborted) status.textContent = 'Writ couldn’t check these folders. Try again.';
   } finally {

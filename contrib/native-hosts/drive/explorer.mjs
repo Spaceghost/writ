@@ -83,17 +83,29 @@ export async function serveExplorer(broker, executable, root, onReady = () => {}
 }
 
 const run = promisify(execFile);
+function syncProvider(line) {
+  if (line === 'none' || line === 'unknown') return { registration: line };
+  const match = /^registered (\d{1,10}) (-|(?:[a-f0-9]{2}){1,765})$/.exec(line);
+  if (!match || Number(match[1]) > 0xffffffff) throw Error('Invalid sync provider observation.');
+  const name = match[2] === '-' ? '' : new TextDecoder('utf-8', { fatal: true })
+    .decode(Buffer.from(match[2], 'hex')).replace(/[\u0000-\u001f\u007f-\u009f]/gu, '').trim();
+  return { registration: 'registered', status: Number(match[1]), name };
+}
 export async function inspectWindowsFolder(executable, folder, signal) {
   if (!folder) return null;
   try {
     const { stdout } = await run(executable, ['inspect-folder', folder], {
-      windowsHide: true, timeout: 12000, maxBuffer: 1024, signal
+      windowsHide: true, timeout: 12000, maxBuffer: 2048, signal
     });
-    const match = /^([0-9]{1,4}) ([0-9]{1,4}) ([0-9]{1,4}) ([0-9]{1,4}) ([0-9]{1,4}) ([01])\r?\n$/.exec(stdout);
+    const [listing, providerLine, end, ...extra] = stdout.split(/\r?\n/);
+    if (end !== '' || extra.length) return null;
+    const provider = syncProvider(providerLine);
+    if (listing === 'WRWF1 unavailable') return { summary: null, provider };
+    const match = /^WRWF1 ([0-9]{1,4}) ([0-9]{1,4}) ([0-9]{1,4}) ([0-9]{1,4}) ([0-9]{1,4}) ([01])$/.exec(listing);
     if (!match) return null;
     const [files, directories, partial, notInSync, links, complete] = match.slice(1).map(Number);
     if (files + directories + links > 4096 || partial > files + directories || notInSync > files + directories) return null;
-    return { files, directories, partial, notInSync, links, complete: complete === 1 };
+    return { summary: { files, directories, partial, notInSync, links, complete: complete === 1 }, provider };
   } catch { return null; }
 }
 

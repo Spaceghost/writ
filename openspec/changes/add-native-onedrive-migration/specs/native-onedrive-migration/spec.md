@@ -50,6 +50,12 @@ Rollback SHALL restore only settings that still match Writ's recorded result.
 - **WHEN** review finds pending or conflicted work that Writ cannot reconcile
 - **THEN** Writ identifies the affected folder and leaves it under OneDrive
 
+#### Scenario: A registered sync root is detected during review
+
+- **WHEN** the owner checks whether a Windows known folder is under a Cloud Files sync root
+- **THEN** Writ displays the provider metadata reported by Windows when available
+- **AND** it uses Windows registration evidence rather than inferring a provider from the folder name
+
 #### Scenario: A recovery copy is checked after an edit
 
 - **GIVEN** Writ has saved a completed local recovery copy
