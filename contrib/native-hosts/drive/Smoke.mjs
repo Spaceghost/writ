@@ -177,7 +177,22 @@ if (process.platform === 'win32') {
   check('native folder recovery records a digest of the verified inventory',
     treeResult.trim() === 'WRRT1 ' + createHash('sha256').update(treeObservation).digest('hex') &&
     treeObservation.toString().includes(` ${stored.length} ${expectedHash}\tDrafts/Résumé.txt\n`));
+  const compareTree = async source => (await promisify(execFile)(executable,
+    ['compare-recovery-tree', source, stagedTree], { windowsHide: true, timeout: 30000 })).stdout.trim();
+  assert.equal(await compareTree(tree), 'WRRC1 match');
+  const stagedMember = join(stagedTree, 'files', 'Drafts', 'Résumé.txt');
+  await writeFile(stagedMember, Buffer.alloc(stored.length, 88));
+  assert.equal(await compareTree(tree), 'WRRC1 copy-changed 0 0 1');
+  await writeFile(stagedMember, stored);
+  check('native recovery comparison detects changed copy bytes at the same path and length');
   await writeFile(join(tree, 'New file'), 'new work');
+  assert.equal(await compareTree(tree), 'WRRC1 changed 1 0 0');
+  await unlink(join(tree, 'Empty file'));
+  assert.equal(await compareTree(tree), 'WRRC1 changed 1 1 0');
+  await writeFile(join(tree, 'Empty file'), '');
+  check('native recovery comparison detects added and missing source entries without editing either tree',
+    (await readFile(join(stagedTree, 'observed'))).equals(treeObservation) &&
+    (await readFile(join(tree, 'New file'), 'utf8')) === 'new work');
   await assert.rejects(stageTree(tree, stagedTree), { code: 1 });
   check('folder recovery preserves a prior bundle on retry',
     (await readFile(join(stagedTree, 'observed'))).equals(treeObservation));
@@ -187,6 +202,7 @@ if (process.platform === 'win32') {
   check('an incomplete destination has no completed recovery observation',
     (await lstat(interruptedTree)).isDirectory() && (await readFile(join(tree, 'New file'), 'utf8')) === 'new work');
   await symlink(tree, join(nested, 'Link'), 'junction');
+  await assert.rejects(compareTree(tree), { code: 1 });
   const unsafeTree = join(parent, 'Unsupported tree');
   await assert.rejects(stageTree(tree, unsafeTree), { code: 1 });
   await assert.rejects(lstat(unsafeTree), { code: 'ENOENT' });
@@ -214,6 +230,7 @@ if (process.platform === 'win32') {
       recovered.fetched === beforeList && requestedVersions.length === 0);
     const offlineTree = join(parent, 'Offline tree');
     await assert.rejects(stageTree(dirname(first), offlineTree), { code: 1 });
+    await assert.rejects(compareTree(dirname(first)), { code: 1 });
     await assert.rejects(lstat(offlineTree), { code: 'ENOENT' });
     check('folder recovery refuses incomplete placeholders without creating a bundle',
       recovered.fetched === beforeList && requestedVersions.length === 0);

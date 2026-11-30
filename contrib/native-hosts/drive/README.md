@@ -51,6 +51,12 @@ and leaves the original folder in place. Windows Setup keeps that directory
 when uninstalling Writ. The preview can copy locally available files, up to
 4,096 entries and 1 GiB in total.
 
+Choose **Check changes** beside a recovery copy to see whether files or
+folders were added, removed, or changed. Writ reads local contents to catch
+edits that keep the same file size. If the original folder matches its saved
+inventory, Writ also checks the copy for changes. Online-only items must
+already be available on this device. The check leaves both folders in place.
+
 To enable sign-in for a development build, launch Writ Drive with
 `WRIT_ONEDRIVE_CLIENT_ID` in its environment. Restart Writ Drive if it is
 already running so it can read the new setting.
@@ -175,7 +181,7 @@ use the files-and-rules Quit button for this workspace.
 | `broker.mjs` | Local-owner configuration, private files, snapshots, S3 effects, durable observations and fixed Windows open, DPAPI and known-folder calls. The review displays configured paths only. Native observations used by policy are translated into Bend inputs. No confined-worker claim. |
 | `app.mjs` | Bounded loopback control requests, private process session, singleton and watcher lifetime. APIs name files and operations, not authority contexts. |
 | `launcher.cpp`, Linux `public-sync/provider.cpp` | Native process launch into the same packaged app; no policy decisions. Windows uses hidden `CreateProcessW`; Linux uses literal `execl`. |
-| `explorer.mjs`, Windows `cloud-files/explorer.cpp` | Windows Explorer read projection. The bridge sends a bounded snapshot of currently readable revisions via private stdio. The native process creates placeholders and releases verified bytes through Cloud Files. A private lease binds cleanup to one native registration. The review's folder check counts immediate Windows attributes for display. Native recovery probes stage a file or bounded folder tree in a new private directory and verify bytes before recording an observation. |
+| `explorer.mjs`, Windows `cloud-files/explorer.cpp` | Windows Explorer read projection. The bridge sends a bounded snapshot of currently readable revisions via private stdio. The native process creates placeholders and releases verified bytes through Cloud Files. A private lease binds cleanup to one native registration. The review's folder check counts immediate Windows attributes for display. Native recovery probes stage a file or bounded folder tree in a new private directory and verify bytes before recording an observation. The read-only comparison reports differences against that observation and, when the source still matches, against the staged tree. |
 | `OneDriveProbe.mjs`, `onedrive-auth.mjs`, `onedrive.mjs` | One-shot system-browser sign-in and Graph I/O. Tokens stay in memory. The desktop review returns display names and counts from a complete scan. Current and historical download helpers produce private candidates without forwarding the Graph bearer to the signed URL. The current candidate also checks the reviewed ETag before and after download. |
 | `ui/*` | Presentation and requests only. These controls are not authorization. |
 | `Smoke.mjs`, `BrowserSmoke.mjs`, `Lifecycle.mjs`, `S3Fixture.py`, `fixture-pins.json`, `browser-tools/*` | Native S3/disk/process/browser/installer probes. SeaweedFS and the Playwright probe dependency are pinned with integrity hashes. They are test infrastructure, not shipped runtime dependencies or Writ reference policy services. |

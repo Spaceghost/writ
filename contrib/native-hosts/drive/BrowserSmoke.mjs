@@ -62,6 +62,36 @@ try {
       check('actual recovery action copies the selected Windows folder and preserves the original',
         reply.ok() &&
         (await readFile(copy, 'utf8')) === (await readFile(join(observed.documents, 'Recovery draft.txt'), 'utf8')));
+      const staleComparison = await page.evaluate(async name => {
+        const response = await fetch('/api/compare-recovery-copy', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name, folder: 'documents', expectedPath: 'C:\\old-documents-path' })
+        });
+        return { status: response.status, ...await response.json() };
+      }, name);
+      check('the recovery comparison refuses an old Windows folder location',
+        staleComparison.status === 409 && staleComparison.error.includes('folder moved'));
+      const copyRow = review.locator('#onedrive-recovery-list li')
+        .filter({ has: page.getByRole('button', { name: /Open Documents recovery copy/ }) });
+      const compare = copyRow.getByRole('button', { name: /Check changes since the Documents recovery copy/ });
+      await compare.click();
+      await copyRow.getByText('This copy matches the current Documents folder.', { exact: true }).waitFor();
+      check('the review shows the comparison beside the selected recovery copy', await copyRow.getByRole('status').isVisible());
+      const original = join(observed.documents, 'Recovery draft.txt');
+      const originalBytes = await readFile(original);
+      try {
+        await writeFile(original, Buffer.alloc(originalBytes.length, 88));
+        await compare.click();
+        await copyRow.getByText('This copy is out of date (1 changed). Create a new recovery copy.', { exact: true }).waitFor();
+        check('the review detects same-length edits to the Windows folder after backup');
+        await page.screenshot({ path: join(evidence, 'onedrive-recovery-changes.png'), fullPage: true });
+      } finally { await writeFile(original, originalBytes); }
+      try {
+        await writeFile(copy, Buffer.alloc(originalBytes.length, 89));
+        await compare.click();
+        await copyRow.getByText('The recovery copy was changed (1 changed). Create a new recovery copy.', { exact: true }).waitFor();
+        check('the review distinguishes edits inside the saved recovery copy');
+      } finally { await writeFile(copy, originalBytes); }
       const incomplete = 'OneDrive-pictures-2020-01-01-00-00-00-0000000000';
       await mkdir(join(data, 'Recovery', incomplete, 'files'), { recursive: true });
       await page.keyboard.press('Escape');

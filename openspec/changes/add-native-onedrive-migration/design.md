@@ -98,6 +98,15 @@ from their native completion markers, including after app restart. Incomplete
 copies are not offered for opening. The private recovery directory remains
 across uninstall.
 
+A recovery copy can be checked on demand against the current Windows folder.
+For example, an edited draft with the same byte count shows one changed item.
+The native helper verifies bounded inventories with local SHA-256 reads,
+including relative paths and empty directories. It reports differences in
+the original folder first. If the original matches, it checks the staged
+tree's paths and bytes as well. Incomplete placeholders and links are refused.
+The result describes the observation during that check. Cutover admission
+still requires authenticated evidence and revalidation at the effect.
+
 ## Evidence
 
 Exercise the read and write adapters with dedicated, non-production personal

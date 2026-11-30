@@ -335,14 +335,25 @@ async function showRecoveryCopies(signal) {
     if (signal.aborted || version !== recoveryListVersion) return;
     const format = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
     $('#onedrive-recovery-list').replaceChildren(...copies.map(copy => {
-      const row = document.createElement('li'), label = document.createElement('span'), button = document.createElement('button');
+      const row = document.createElement('li'), label = document.createElement('span');
+      const actions = document.createElement('div'), button = document.createElement('button'), compare = document.createElement('button');
+      const comparison = document.createElement('p');
       const name = reviewFolders[copy.folder], date = format.format(new Date(copy.created));
       label.textContent = `${name} · ${date}`;
       button.type = 'button';
       button.textContent = 'Open ↗';
       button.setAttribute('aria-label', `Open ${name} recovery copy, ${date}`);
       button.onclick = () => openRecovery('open-recovery-copy', { name: copy.name }, status);
-      row.append(label, button);
+      compare.type = 'button';
+      compare.textContent = 'Check changes';
+      compare.setAttribute('aria-label', `Check changes since the ${name} recovery copy, ${date}`);
+      compare.onclick = () => checkRecovery(copy, name, compare, comparison, signal);
+      comparison.className = 'recovery-comparison';
+      comparison.setAttribute('role', 'status');
+      comparison.hidden = true;
+      actions.className = 'recovery-controls';
+      actions.append(compare, button);
+      row.append(label, actions, comparison);
       return row;
     }));
     group.hidden = copies.length === 0;
@@ -352,6 +363,34 @@ async function showRecoveryCopies(signal) {
     group.hidden = false;
     status.hidden = false;
     status.textContent = 'Writ couldn’t list the recovery copies. Open the Recovery folder to look for them.';
+  }
+}
+async function checkRecovery(copy, name, button, status, signal) {
+  const expectedPath = reviewLocations[copy.folder];
+  status.hidden = false;
+  if (!expectedPath) {
+    status.textContent = 'The current Windows folder location is unavailable.';
+    return;
+  }
+  button.disabled = true;
+  status.textContent = `Checking this copy against ${name}…`;
+  try {
+    const { comparison, added, missing, modified } = await api('compare-recovery-copy',
+      { name: copy.name, folder: copy.folder, expectedPath }, { signal });
+    if (signal.aborted) return;
+    if (comparison === 'match') {
+      status.textContent = `This copy matches the current ${name} folder.`;
+    } else {
+      const changes = [[added, 'added'], [missing, 'missing'], [modified, 'changed']]
+        .filter(([count]) => count > 0).map(([count, label]) => `${count} ${label}`).join(', ');
+      const detail = changes ? ` (${changes})` : '';
+      const difference = comparison === 'changed' ? 'This copy is out of date' : 'The recovery copy was changed';
+      status.textContent = `${difference}${detail}. Create a new recovery copy.`;
+    }
+  } catch (error) {
+    if (!signal.aborted) status.textContent = error.message;
+  } finally {
+    button.disabled = false;
   }
 }
 async function openRecovery(action, input, status) {
@@ -399,6 +438,7 @@ async function showWindowsFolders(signal) {
 }
 function reviewOneDrive() {
   if (oneDriveDialog.open) return;
+  reviewLocations = {};
   const signIn = $('#onedrive-sign-in');
   signIn.hidden = !state.oneDriveReady;
   signIn.textContent = 'Sign in with Microsoft';

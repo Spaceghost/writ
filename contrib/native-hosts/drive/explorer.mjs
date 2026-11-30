@@ -152,6 +152,28 @@ export async function listWindowsRecovery(root) {
   return copies;
 }
 
+export async function compareWindowsRecovery(executable, source, root, name, folder, signal) {
+  if (typeof name !== 'string' || recoveryDetails(name)?.folder !== folder ||
+      !await completedWindowsRecovery(root, name)) throw Error('Choose a completed recovery copy for this folder.');
+  let stdout;
+  try {
+    ({ stdout } = await run(executable, ['compare-recovery-tree', source, join(root, name)], {
+      windowsHide: true, timeout: 300000, maxBuffer: 2048, signal
+    }));
+  } catch (error) {
+    if (error.stderr?.trim() === 'recovery source is not fully available locally')
+      throw Error('Some items are online only or incomplete. Make them available on this device before checking.');
+    throw Error('Writ couldn’t finish checking these folders. Try again after closing any open files.');
+  }
+  if (/^WRRC1 match\r?\n$/.test(stdout)) return { comparison: 'match' };
+  const result = /^WRRC1 (changed|copy-changed) ([0-9]{1,4}) ([0-9]{1,4}) ([0-9]{1,4})\r?\n$/.exec(stdout);
+  if (!result) throw Error('Writ couldn’t read the folder comparison.');
+  const [added, missing, modified] = result.slice(2).map(Number);
+  if (added + modified > 4096 || missing + modified > 4096)
+    throw Error('Writ couldn’t read the folder comparison.');
+  return { comparison: result[1], added, missing, modified };
+}
+
 const leaseName = /^\d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2} [a-f0-9]{8}$/;
 
 // A lease is written before the native child can register a root. The token

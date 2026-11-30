@@ -1,5 +1,6 @@
 #include "native.hpp"
 #include <limits>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 
@@ -267,19 +268,24 @@ private:
     }
 
 public:
-    std::string stage(const fs::path& destination) {
-        auto tree = destination / L"files";
-        std::string manifest = "WRRT1\n";
-        for (const auto& directory : directories) {
-            auto output = directory.relative.empty() ? tree : writ::canonical(tree / directory.relative);
-            check(CreateDirectoryW(output.c_str(), nullptr), "stage recovery directory");
-            manifest += "D " + identity_row(recovery_id(directory.pin)) + "\t" + directory.relative.generic_u8string() + "\n";
+    void capture(const fs::path& output = {}) {
+        if (!output.empty()) {
+            for (const auto& directory : directories) {
+                auto path = directory.relative.empty() ? output : writ::canonical(output / directory.relative);
+                check(CreateDirectoryW(path.c_str(), nullptr), "stage recovery directory");
+            }
         }
         for (auto& member : files) {
-            member.digest = copy_recovery(member.file, writ::canonical(tree / member.relative));
-            manifest += "F " + identity_row(member.file.id) + " " + std::to_string(member.file.count) + " " +
-                member.digest + "\t" + member.relative.generic_u8string() + "\n";
+            if (!output.empty()) {
+                member.digest = copy_recovery(member.file, writ::canonical(output / member.relative));
+            } else {
+                Bytes bytes(std::max<DWORD>(member.file.count, 1));
+                member.digest = reread_digest(member.file.input, bytes, member.file.count);
+            }
         }
+    }
+
+    void verify() const {
         for (const auto& member : files) {
             Bytes bytes(std::max<DWORD>(member.file.count, 1));
             if (reread_digest(member.file.input, bytes, member.file.count) != member.digest)
@@ -290,6 +296,16 @@ public:
             if (recovery_children(path) != directory.children)
                 throw Error("recovery folder changed during staging", ERROR_WRITE_FAULT);
         }
+    }
+
+    std::string manifest(bool include_ids) const {
+        std::string manifest = "WRRT1\n";
+        for (const auto& directory : directories)
+            manifest += "D " + (include_ids ? identity_row(recovery_id(directory.pin)) : "") +
+                "\t" + directory.relative.generic_u8string() + "\n";
+        for (const auto& member : files)
+            manifest += "F " + (include_ids ? identity_row(member.file.id) + " " : "") +
+                std::to_string(member.file.count) + " " + member.digest + "\t" + member.relative.generic_u8string() + "\n";
         return manifest;
     }
 };
@@ -301,9 +317,77 @@ void stage_recovery_tree(const fs::path& source, const fs::path& destination) {
     RecoveryTree tree(source);
     auto destination_pins = pin_ancestors(destination);
     auto destination_pin = recovery_output(destination);
-    auto observation = tree.stage(destination);
+    tree.capture(destination / L"files");
+    tree.verify();
+    auto observation = tree.manifest(true);
     publish_recovery(destination, observation);
     std::cout << "WRRT1 " << digest(observation.data(), observation.size()) << '\n';
+}
+
+using RecoveryRows = std::unordered_map<std::string_view, std::string_view>;
+
+RecoveryRows recovery_rows(std::string_view manifest) {
+    RecoveryRows rows;
+    manifest.remove_prefix(6); // WRRT1 and newline
+    while (!manifest.empty()) {
+        auto end = manifest.find('\n');
+        auto row = manifest.substr(0, end);
+        auto split = row.find('\t');
+        if (end == std::string_view::npos || split < 2 || split == std::string_view::npos ||
+            (row[0] != 'D' && row[0] != 'F') || row[1] != ' ' || rows.size() == recovery_entries ||
+            !rows.emplace(row.substr(split + 1), row.substr(0, split)).second)
+            throw Error("invalid recovery inventory row", ERROR_INVALID_DATA);
+        manifest.remove_prefix(end + 1);
+    }
+    return rows;
+}
+
+void report_recovery_changes(const char* kind, const std::string& before, const std::string& after) {
+    auto previous = recovery_rows(before);
+    auto current = recovery_rows(after);
+    size_t added = 0, missing = 0, modified = 0;
+    for (const auto& item : current) {
+        auto prior = previous.find(item.first);
+        if (prior == previous.end()) ++added;
+        else if (prior->second != item.second) ++modified;
+    }
+    for (const auto& item : previous)
+        if (current.find(item.first) == current.end()) ++missing;
+    std::cout << "WRRC1 " << kind << ' ' << added << ' ' << missing << ' ' << modified << '\n';
+}
+
+// Observe both local trees using the same traversal as recovery staging. The
+// saved marker records original identities. Copied files have their own IDs.
+void compare_recovery_tree(const fs::path& source, const fs::path& destination) {
+    PlaceholderVisibility visible;
+    recovery_paths(source, destination);
+    local_user_path(destination);
+    if (inside(source, destination)) throw Error("recovery trees overlap", ERROR_ACCESS_DENIED);
+    auto marker_path = destination / L"observed";
+    auto destination_pins = pin_ancestors(marker_path);
+    auto marker = recovery_file(marker_path);
+    constexpr DWORD marker_limit = 16 * 1024 * 1024;
+    if (marker.count < 6 || marker.count > marker_limit)
+        throw Error("invalid recovery inventory length", ERROR_INVALID_DATA);
+    std::string saved(marker.count, '\0');
+    read_exact(marker.input, saved.data(), marker.count);
+    if (saved.compare(0, 6, "WRRT1\n")) throw Error("invalid recovery inventory", ERROR_INVALID_DATA);
+    auto source_pins = pin_ancestors(source);
+    RecoveryTree original(source);
+    original.capture();
+    auto current = original.manifest(true);
+    if (current != saved) {
+        original.verify();
+        report_recovery_changes("changed", saved, current);
+        return;
+    }
+    RecoveryTree copy(destination / L"files");
+    copy.capture();
+    original.verify();
+    copy.verify();
+    auto original_contents = original.manifest(false), copy_contents = copy.manifest(false);
+    if (original_contents == copy_contents) std::cout << "WRRC1 match\n";
+    else report_recovery_changes("copy-changed", original_contents, copy_contents);
 }
 
 std::string registration_identity(const std::wstring& nonce) {
@@ -578,6 +662,7 @@ int wmain(int argc, wchar_t** argv) {
         else if (argc == 4 && !wcscmp(argv[1], L"cleanup")) cleanup(canonical(argv[2]), registration_identity(argv[3]));
         else if (argc == 4 && !wcscmp(argv[1], L"stage-recovery-file")) stage_recovery_file(canonical(argv[2]), canonical(argv[3]));
         else if (argc == 4 && !wcscmp(argv[1], L"stage-recovery-tree")) stage_recovery_tree(canonical(argv[2]), canonical(argv[3]));
+        else if (argc == 4 && !wcscmp(argv[1], L"compare-recovery-tree")) compare_recovery_tree(canonical(argv[2]), canonical(argv[3]));
         else throw Error("expected an Explorer root and registration identity", ERROR_INVALID_PARAMETER);
         return 0;
     } catch (const std::exception& error) {

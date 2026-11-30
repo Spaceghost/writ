@@ -44,6 +44,12 @@ Rollback SHALL restore only settings that still match Writ's recorded result.
 - **WHEN** review finds pending or conflicted work that Writ cannot reconcile
 - **THEN** Writ identifies the affected folder and leaves it under OneDrive
 
+#### Scenario: A recovery copy is checked after an edit
+
+- **GIVEN** Writ has saved a completed local recovery copy
+- **WHEN** the owner checks it after editing an original file without changing its size
+- **THEN** Writ reports a changed item and leaves the original folder and copy in place
+
 #### Scenario: Uninstall after cutover
 
 - **WHEN** the owner uninstalls Writ from a switched workspace

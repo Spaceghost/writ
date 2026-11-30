@@ -167,28 +167,37 @@ const server = createServer(async (request, response) => {
       } finally { response.removeListener('close', cancel); }
       return;
     }
-    if (url.pathname === '/api/create-recovery-copy') {
+    if (url.pathname === '/api/create-recovery-copy' || url.pathname === '/api/compare-recovery-copy') {
+      const compare = url.pathname === '/api/compare-recovery-copy';
       if (!explorerAvailable) return json(404, { error: 'Recovery copies are unavailable in this installation.' });
-      if (recoveryJob) return json(409, { error: 'A recovery copy is already running.' });
+      if (recoveryJob) return json(409, { error: 'A recovery operation is already running.' });
       if (!['desktop', 'documents', 'pictures'].includes(input.folder) || typeof input.expectedPath !== 'string')
-        return json(400, { error: 'Choose a Windows folder to copy.' });
+        return json(400, { error: 'Choose a Windows folder.' });
       const controller = new AbortController();
       const cancel = () => controller.abort();
       response.once('close', cancel);
       const done = (async () => {
         const locations = await windowsFolderLocations();
         const source = locations[input.folder];
-        if (!source || source !== input.expectedPath) throw Error('The Windows folder moved. Reopen the review before copying it.');
+        if (!source || source !== input.expectedPath) throw Error('The Windows folder moved. Reopen the review before continuing.');
         controller.signal.throwIfAborted();
+        if (compare) {
+          const comparison = await explorerModule.compareWindowsRecovery(
+            explorerExecutable, source, recoveryRoot, input.name, input.folder, controller.signal);
+          controller.signal.throwIfAborted();
+          if ((await windowsFolderLocations())[input.folder] !== source)
+            throw Error('The Windows folder moved during the check. Reopen the review.');
+          return comparison;
+        }
         const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
         const name = `OneDrive-${input.folder}-${stamp}-${randomBytes(5).toString('hex')}`;
         await explorerModule.stageWindowsRecovery(explorerExecutable, source, join(recoveryRoot, name), controller.signal);
-        return name;
+        return { name };
       })();
       recoveryJob = { controller, done };
       try {
-        const name = await done;
-        if (!controller.signal.aborted) return json(200, { name });
+        const result = await done;
+        if (!controller.signal.aborted) return json(200, result);
       } catch (error) {
         if (!controller.signal.aborted) return json(409, { error: error.message });
       } finally {

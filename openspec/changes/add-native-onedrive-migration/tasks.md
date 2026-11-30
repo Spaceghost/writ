@@ -59,3 +59,12 @@ refusal and exercises the copy with an explicitly prepared disposable folder.
 It also rediscovers a completed copy and hides an interrupted attempt.
 The Windows release lifecycle probe checks recovery-bundle retention on
 uninstall alongside the active Explorer view.
+
+The recovery comparison reuses the native traversal and checks the Windows
+folder location before and after the scan. `Smoke.mjs` checks additions,
+removals, copied bytes edited in place, and refusal without hydrating an
+incomplete placeholder. `BrowserSmoke.mjs` checks stale-location refusal,
+an unchanged copy, a same-length edit to the source, and changes made inside
+the copy. OPTIPLEX3000 passed 47 native checks and 48 browser checks with the
+disposable Windows profile. Authenticated cutover evidence and a live OneDrive
+comparison remain open.
