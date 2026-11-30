@@ -5,6 +5,7 @@ import ./OneDriveMigrationTests.bend as Migration
 import ./CheckoutTests.bend as Checkout
 import ./AuctionTests.bend as Auction
 import ./PriceNegotiationTests.bend as Negotiation
+import ./SettlementJournalTests.bend as Settlement
 import ../DirectorySyncTests.bend as Directory
 import ../../lib/Sha256StreamTests.bend as Stream
 
@@ -16,6 +17,7 @@ def main() -> IO(Unit):
     Checkout.main()
     Auction.main()
     Negotiation.main()
+    Settlement.main()
     Directory.main()
     Stream.main()
     IO.print("ALL DRIVE AND STORAGE TESTS PASSED")

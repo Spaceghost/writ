@@ -52,6 +52,13 @@ checks ran with Bend 2.0.39, generated C on Linux, and generated JavaScript on
 OPTIPLEX3000. An authenticated bid endpoint, durable awards and seller and
 buyer controls remain open.
 
+`SettlementJournalTests.bend` covers a stale quote at dispatch, the inability
+to dispatch again from an unresolved record, reconciliation of the exact
+authorization, and refusal of receipts for a changed request. All 14 checks
+matched across Bend 2.0.39, generated C on Linux, and generated JavaScript on
+the OptiPlex. Unique durable keys, atomic journal updates, provider
+authentication and release remain open.
+
 The Writ Drive draft dialog now saves fixed prices, offer minimums and timed
 auction reserves and durations. `CheckoutTests.bend` checks the persisted
 record and compatibility with earlier amount-only drafts. The OptiPlex passed

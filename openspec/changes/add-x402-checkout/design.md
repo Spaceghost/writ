@@ -61,6 +61,15 @@ binding. A durable settlement consumption key prevents replay and reconciles
 an ambiguous network response before any retry that can charge again. A
 settled request that cannot deliver needs an explicit remedy.
 
+`SettlementJournal.bend` models one monitor-owned attempt. The monitor must
+insert the prepared record under unique keys for the authorization and
+invocation. It must atomically move the current record to unresolved before
+sending once. An unresolved record can be looked up with the same facilitator
+and authorization. It cannot authorize another submission. An authenticated
+result must match the original request before its receipt is recorded, even
+when the quote has since expired. The model issues no payment witness.
+Durable storage, provider authentication and the release bridge remain open.
+
 The Bend model in `writfs/drive/Checkout.bend` compares exact terms. Asset and
 payee identities name trusted canonical provider configuration. It does not
 allocate quote identifiers, authenticate a payment or issue a witness.
