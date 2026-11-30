@@ -14,6 +14,12 @@ settings and show the same selected scope before publication.
 - **WHEN** the seller publishes a different snapshot
 - **THEN** the earlier quote cannot authorize a download of the new snapshot
 
+#### Scenario: Draft opened from a Writ Drive row action
+
+- **WHEN** the owner chooses **Set price** from the actions on a file or folder row
+- **THEN** the private draft opens for that file revision or that folder's reviewed manifest
+- **AND** saving the draft requires the reviewed scope to remain current
+
 ### Requirement: XCK-002 Scoped settlement and release
 
 The HTTP adapter SHALL authenticate settlement for the exact live offer,

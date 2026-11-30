@@ -46,6 +46,67 @@ function goToFolder(path) {
 function priceFolder(id, path) {
   return showPriceDraft({ path, connection: id, label: path ? `${path}/ · ${connName(id)}` : connName(id) });
 }
+function priceFile(file) {
+  return showPriceDraft({ version: file.version, label: `${file.path} · version ${file.version}` });
+}
+const fileMenu = $('#file-menu');
+const menuPrice = $('#menu-price'), menuOpen = $('#menu-open');
+let fileMenuTrigger;
+fileMenu.addEventListener('beforetoggle', event => {
+  if (event.newState !== 'closed') return;
+  fileMenuTrigger?.setAttribute('aria-expanded', 'false');
+  fileMenuTrigger = undefined;
+  menuPrice.onclick = menuOpen.onclick = null;
+});
+fileMenu.onkeydown = event => {
+  if (event.key === 'Escape' || event.key === 'Tab') {
+    if (event.key === 'Escape') event.preventDefault();
+    closeFileMenu();
+  } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+    event.preventDefault();
+    const target = event.key === 'Home' ? menuPrice : event.key === 'End' ? menuOpen
+      : document.activeElement === menuPrice ? menuOpen : menuPrice;
+    target.focus();
+  }
+};
+function closeFileMenu() {
+  if (!fileMenuTrigger) return;
+  const trigger = fileMenuTrigger;
+  fileMenu.hidePopover();
+  trigger.focus({ preventScroll: true });
+}
+window.addEventListener('resize', closeFileMenu);
+document.addEventListener('scroll', closeFileMenu, true);
+function rowActions(name) {
+  return `<td class="row-action"><button type="button" class="row-menu-trigger" aria-label="Actions for ${esc(name)}" aria-haspopup="menu" aria-expanded="false" aria-controls="file-menu">⋯</button></td>`;
+}
+function bindRowActions(row, openLabel, open, price) {
+  const trigger = row.querySelector('.row-menu-trigger');
+  function show(event) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (fileMenuTrigger === trigger && event.type === 'click') { closeFileMenu(); return; }
+    if (fileMenuTrigger) fileMenu.hidePopover();
+    fileMenuTrigger = trigger;
+    trigger.setAttribute('aria-expanded', 'true');
+    menuPrice.onclick = () => { closeFileMenu(); price(); };
+    menuOpen.textContent = openLabel;
+    menuOpen.onclick = () => { closeFileMenu(); open(); };
+    const anchor = trigger.getBoundingClientRect();
+    const pointer = event.type === 'contextmenu' && (event.clientX || event.clientY);
+    fileMenu.showPopover({ source: trigger });
+    const { width, height } = fileMenu.getBoundingClientRect();
+    const x = pointer ? event.clientX : anchor.right - width;
+    const y = pointer ? event.clientY : anchor.bottom + 4;
+    const top = y + height <= innerHeight - 8 ? y : (pointer ? y : anchor.top) - height - 4;
+    fileMenu.style.left = Math.max(8, Math.min(x, innerWidth - width - 8)) + 'px';
+    fileMenu.style.top = Math.max(8, top) + 'px';
+    menuPrice.focus({ preventScroll: true });
+  }
+  trigger.onclick = show;
+  row.oncontextmenu = show;
+  trigger.onkeydown = event => { if (event.key === 'ArrowDown') show(event); };
+}
 function renderFolders(files) {
   const parts = folderPath ? folderPath.split('/') : [];
   $('#folder-heading').textContent = parts.at(-1) || (connection ? connName(connection) : 'All files');
@@ -79,33 +140,41 @@ function renderFiles() {
     }
   }
   renderFolders(inside);
-  if (selected) selected = visible.find(entry => entry.file.id === selected.id)?.file || null;
+  const filesById = new Map(visible.map(({ file }) => [file.id, file]));
+  if (selected) selected = filesById.get(selected.id) || null;
   $('#no-files').hidden = !!inside.length;
-  $('#file-actions').hidden = !folders.size;
+  closeFileMenu();
   const list = $('#files'), focused = document.activeElement;
   const focusedRow = focused.closest('#files tr');
   const folderRows = [...folders].sort(([a], [b]) => a.localeCompare(b)).map(([name, count]) =>
-    `<tr data-folder="${esc(name)}"><td><button type="button" class="file-name" aria-label="Open ${esc(name)}"><span aria-hidden="true">▸</span> ${esc(name)}</button><small class="folder-count">${counted(count, 'file')}</small></td><td>${esc(connName(connection))}</td><td colspan="3"></td><td class="row-action"><button type="button" class="price-folder-row" aria-label="Set price on ${esc(name)}">Set price…</button></td></tr>`);
+    `<tr data-folder="${esc(name)}"><td><button type="button" class="file-name" aria-label="Open ${esc(name)}"><span aria-hidden="true">▸</span> ${esc(name)}</button><small class="folder-count">${counted(count, 'file')}</small></td><td class="detail-column">${esc(connName(connection))}</td><td class="detail-column" colspan="3"></td>${rowActions(name)}</tr>`);
   const fileRows = visible.map(({ file, name }) => {
     const active = selected?.id === file.id;
-    return `<tr data-file="${file.id}" class="${active ? 'selected' : ''}"><td><button type="button" class="file-name" aria-controls="inspector" aria-expanded="${active}"><span aria-hidden="true">▤</span> ${esc(name)}</button></td><td>${esc(connName(file.connection))}</td><td><span class="badge ${file.restrictions ? '' : 'public'}">${rules(file.restrictions)}</span></td><td>${esc(file.status)}</td><td>${bytes(file.size)}</td>${folders.size ? '<td></td>' : ''}</tr>`;
+    const storage = esc(connName(file.connection)), status = esc(file.status);
+    const badge = `<span class="badge ${file.restrictions ? '' : 'public'}">${rules(file.restrictions)}</span>`;
+    return `<tr data-file="${file.id}" class="${active ? 'selected' : ''}"><td><button type="button" class="file-name" aria-controls="inspector" aria-expanded="${active}"><span aria-hidden="true">▤</span> ${esc(name)}</button><small class="file-summary">${storage} · ${status} · ${bytes(file.size)} ${badge}</small></td><td class="detail-column">${storage}</td><td class="detail-column">${badge}</td><td class="detail-column">${status}</td><td class="detail-column">${bytes(file.size)}</td>${rowActions(name)}</tr>`;
   });
+  function restoreRowFocus(row) {
+    const key = row.hasAttribute('data-file') ? 'file' : 'folder';
+    if (row.dataset[key] !== focusedRow?.dataset[key]) return;
+    row.querySelector(focused.classList.contains('row-menu-trigger') ? '.row-menu-trigger' : '.file-name')
+      .focus({ preventScroll: true });
+  }
   list.innerHTML = folderRows.concat(fileRows).join('');
   list.querySelectorAll('[data-folder]').forEach(row => {
     const path = prefix + row.dataset.folder;
-    const open = row.querySelector('.file-name'), price = row.querySelector('.price-folder-row');
-    row.onclick = () => goToFolder(path);
-    price.onclick = event => { event.stopPropagation(); priceFolder(connection, path); };
-    if (row.dataset.folder === focusedRow?.dataset.folder)
-      (focused.classList.contains('price-folder-row') ? price : open).focus({ preventScroll: true });
+    const storage = connection;
+    const open = () => goToFolder(path);
+    row.onclick = open;
+    bindRowActions(row, 'Open folder', open, () => priceFolder(storage, path));
+    restoreRowFocus(row);
   });
   list.querySelectorAll('[data-file]').forEach(row => {
-    row.onclick = () => {
-      const file = visible.find(entry => entry.file.id === Number(row.dataset.file))?.file;
-      selected = file?.id === selected?.id ? null : file;
-      render();
-    };
-    if (row.dataset.file === focusedRow?.dataset.file) row.querySelector('button').focus({ preventScroll: true });
+    const file = filesById.get(Number(row.dataset.file));
+    const showDetails = () => { selected = file; render(); };
+    row.onclick = () => { selected = file.id === selected?.id ? null : file; render(); };
+    bindRowActions(row, 'File details', showDetails, () => priceFile(file));
+    restoreRowFocus(row);
   });
   inspect();
 }
@@ -157,7 +226,7 @@ function inspect() {
     $('#copy-explanation').textContent = `${f.path} carries ${rules(f.restrictions).toLowerCase()} restrictions. Writ checks the destination before uploading and preserves its origin on the copy.`;
     $('#copy-form .form-error').textContent = ''; $('#copy-dialog').showModal();
   };
-  $('#set-price').onclick = () => showPriceDraft({ version: f.version, label: `${f.path} · version ${f.version}` });
+  $('#set-price').onclick = () => priceFile(f);
   const parentFolder = f.path.split('/').slice(0, -1).join('/');
   const folderAction = $('#set-folder-price');
   folderAction.hidden = !!folderPath;

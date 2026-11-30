@@ -35,7 +35,9 @@ its connection, identity, revision and verified content digest. A folder
 draft covers its exact connection, relative path and current member manifest.
 The dialog shows the included paths and revisions. Saving checks the
 requested scope against the app's current catalog and a fresh storage read.
-Sellers can open the draft from a folder row or from the open folder's toolbar.
+The Writ Drive file browser opens the same draft from each file or folder's
+actions button or right-click menu. The open folder's toolbar and the file
+inspector also link to their respective drafts.
 The decimal USDC amount is stored as integer hundredths on this device.
 The draft can record a fixed price, a negotiation minimum, or an auction
 reserve and duration of one, three, or seven days. Earlier amount-only drafts

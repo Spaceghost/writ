@@ -45,6 +45,13 @@ and uploads to the current folder. The first narrow-window probe exposed a
 hidden storage selector. The corrected UI passed 39 browser checks and 45
 native checks on the OptiPlex, including navigation at 390 px.
 
+The Writ Drive file browser now opens the same private draft from a file or
+folder's actions button or right-click menu. `BrowserSmoke.mjs` verifies
+the folder scope, direct file pricing, keyboard navigation, focus return,
+and fit in a 390-pixel window. The OptiPlex passed 57 browser checks and
+47 native checks. Explorer shell integration, a public web editor and
+publication remain open.
+
 `AuctionTests.bend` exercises the Bend auction transitions with synthetic
 monitor inputs. It covers the deadline, reserve, tie order, replayed events,
 closing once, the exact snapshot and the winner's checkout identity. All 19

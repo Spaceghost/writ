@@ -16,11 +16,12 @@ remain included. Their storage formats and qualification are separate.
 
 Select a storage connection to browse its folders. Use the folder path to
 return to a parent. **Add files** uploads into the folder you have open.
-Select a file and choose **Set price** to save a private USDC draft against
-that exact version on this device. Use **Set price** on a folder row or
-**Set folder price** inside an open folder to review its files and revisions
-before saving. Choose a fixed price, a minimum for offers, or an auction
-reserve with a one-, three-, or seven-day duration. Adding a file or changing
+Open the **Actions** button on a file or folder, or right-click its row, and
+choose **Set price**. A file draft covers that exact version. A folder draft
+shows its included files and revisions before saving. The open folder's
+toolbar also has **Set folder price**. Choose a fixed price, a minimum for
+offers, or an auction reserve with a one-, three-, or seven-day duration.
+Adding a file or changing
 a member's revision creates a different snapshot. Saving a draft leaves file
 rules in place. The
 [x402 proposal](../../../openspec/changes/add-x402-checkout/proposal.md)

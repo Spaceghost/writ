@@ -13,7 +13,11 @@
 <div id="files-view">
 <div class="section-head"><div><h2 id="folder-heading" tabindex="-1">All files</h2><p id="folder-caption"></p></div><div><button id="examples">Try with sample files</button><button id="browse">Import existing objects</button></div></div>
 <div class="folder-bar" id="folder-bar" hidden><nav aria-label="Folder path"><ol id="folder-trail"></ol></nav><button id="price-current-folder">Set folder price…</button></div>
-<div class="file-layout"><div class="file-list"><table><thead><tr><th>Name</th><th>Storage</th><th>Rules</th><th>Status</th><th>Size</th><th id="file-actions" aria-label="Actions" hidden></th></tr></thead><tbody id="files"></tbody></table><p id="no-files" class="muted" hidden>Add a file, import an object, or try sample files to see Writ in use.</p></div><section id="inspector" hidden></section></div>
+<div class="file-layout"><div class="file-list"><table><thead><tr><th>Name</th><th class="detail-column">Storage</th><th class="detail-column">Rules</th><th class="detail-column">Status</th><th class="detail-column">Size</th><th aria-label="Actions"></th></tr></thead><tbody id="files"></tbody></table><p id="no-files" class="muted" hidden>Add a file, import an object, or try sample files to see Writ in use.</p></div><section id="inspector" hidden></section></div>
+<div id="file-menu" popover="auto" role="menu" aria-label="File and folder actions">
+<button type="button" role="menuitem" tabindex="-1" id="menu-price">Set price…</button>
+<button type="button" role="menuitem" tabindex="-1" id="menu-open"></button>
+</div>
 </div>
 <section id="activity-view" hidden><div class="metrics"><div><span id="file-count">0</span><small>files in your workspace</small></div><div><span id="downloaded">0 B</span><small>downloaded this session</small></div><div><span id="uploaded">0 B</span><small>uploaded this session</small></div></div><div class="section-head"><h2>Recent activity</h2><button id="recovery">Open recovery folder ↗</button></div><div id="activity"></div></section>
 <section id="storage-view" hidden><div class="section-head"><div><h2>Your storage, your approvals</h2><p>Connect the storage you use and choose which files each destination may receive.</p></div></div><div id="storage-cards"></div><p class="muted">The first connection coordinates your workspace. Keep it available while editing or copying files. Each connection stores the files you place there.</p></section></section>

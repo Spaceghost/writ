@@ -238,11 +238,21 @@ try {
     check('opening again reuses the same online folder', again.status === 200 && again.body.root === body.root);
   } else check('Linux dashboard leaves the Windows online folder control hidden', !await page.locator('#online-folder').isVisible());
   const price = page.getByRole('dialog', { name: 'Set a price draft' });
+  const actionMenu = page.getByRole('menu', { name: 'File and folder actions' });
+  const setPrice = actionMenu.getByRole('menuitem', { name: 'Set price…', exact: true });
+  const folderActions = page.getByRole('button', { name: 'Actions for Examples', exact: true });
+  await folderActions.press('ArrowDown');
+  await setPrice.press('ArrowDown');
+  const keyboardOpen = await actionMenu.getByRole('menuitem', { name: 'Open folder' }).evaluate(item => item === document.activeElement);
+  await page.keyboard.press('Escape');
+  check('the row menu supports arrows and Escape returns focus to the trigger', keyboardOpen &&
+    await folderActions.evaluate(button => button === document.activeElement && button.getAttribute('aria-expanded') === 'false'));
   const folderDraft = page.waitForResponse(response => new URL(response.url()).pathname === '/api/folder-price-draft');
-  await page.getByRole('button', { name: 'Set price on Examples', exact: true }).click();
+  await openExamples.click({ button: 'right' });
+  await setPrice.click();
   const reviewedFolder = await (await folderDraft).json();
   await price.getByText('2 files in this snapshot', { exact: true }).click();
-  check('folder row starts a price draft for the reviewed revisions without opening the folder',
+  check('right-clicking a folder opens a draft for its exact revisions without navigating into it',
     reviewedFolder.members.length === 2 && await page.locator('[data-folder="Examples"]').isVisible() &&
     await price.getByText(/Examples\/project-notes.txt · version/).isVisible());
   await price.getByLabel('Sale format').selectOption('auction');
@@ -259,14 +269,23 @@ try {
   await trail.getByRole('button', { name: 'Private workspace', exact: true }).click();
   check('breadcrumb returns to the storage root', await openExamples.isVisible() && !await fileButton.isVisible());
   await openExamples.click();
+  const fileActions = page.getByRole('button', { name: 'Actions for project-notes.txt', exact: true });
+  await fileActions.click();
+  await actionMenu.waitFor();
+  await page.screenshot({ path: join(evidence, 'file-action-menu.png'), fullPage: true });
+  await setPrice.click();
+  check('a file row can open its price draft directly without opening the inspector',
+    /Examples\/project-notes.txt · version \d+/.test(await price.locator('#price-file').textContent()) &&
+    !await page.locator('#inspector').isVisible());
+  await price.getByLabel('Price (USDC)').fill('1.05');
+  await price.getByRole('button', { name: 'Save draft' }).click();
+  await price.waitFor({ state: 'hidden' });
+  check('closing a row price draft restores its action button focus',
+    await fileActions.evaluate(button => button === document.activeElement));
   await fileButton.focus();
   await fileButton.press('Enter');
   check('keyboard selection keeps file focus and exposes its details', await fileButton.evaluate(button =>
     button === document.activeElement && button.getAttribute('aria-expanded') === 'true'));
-  await page.getByRole('button', { name: 'Set price…', exact: true }).click();
-  await price.getByLabel('Price (USDC)').fill('1.05');
-  await price.getByRole('button', { name: 'Save draft' }).click();
-  await price.waitFor({ state: 'hidden' });
   await page.getByRole('button', { name: 'Set price…', exact: true }).click();
   await page.waitForFunction(() => document.querySelector('#price-form [name=price]').value === '1.05');
   check('file price draft saves and reloads the exact decimal for the current version');
@@ -375,6 +394,16 @@ try {
   await openExamples.click();
   check('narrow folder view retains the breadcrumb and stays within the window',
     await trail.isVisible() && await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await fileActions.click();
+  await actionMenu.waitFor();
+  check('the action button and open menu fit in a 390-pixel window', await actionMenu.evaluate(menu => {
+    const box = menu.getBoundingClientRect();
+    const list = document.querySelector('.file-list');
+    return box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight &&
+      list.scrollWidth <= list.clientWidth;
+  }));
+  await page.screenshot({ path: join(evidence, 'file-action-menu-narrow.png') });
+  await page.keyboard.press('Escape');
   const origin = new URL(session.url).origin;
   check('unauthenticated API calls are refused', (await fetch(origin + '/api/status')).status === 401);
   const token = new URL(session.url).hash.split('=')[1];
