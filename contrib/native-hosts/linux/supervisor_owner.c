@@ -6,6 +6,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
+#include <linux/landlock.h>
 #include <linux/magic.h>
 #include <linux/openat2.h>
 #include <linux/sched.h>
@@ -284,6 +285,27 @@ static int worker_task_limit_protected(int group)
     return -1;
 }
 
+#ifndef LANDLOCK_ACCESS_FS_RESOLVE_UNIX
+#define LANDLOCK_ACCESS_FS_RESOLVE_UNIX (1ULL << 16)
+#endif
+
+/* A private network namespace still shares pathname sockets. A Landlock
+   domain without exceptions denies sockets created outside that domain. */
+static int restrict_worker_pathname_sockets(void)
+{
+    long abi = syscall(SYS_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION);
+    if (abi < 0) return -1;
+    if (abi < 9) { errno = EOPNOTSUPP; return -1; }
+    const struct landlock_ruleset_attr rules = { .handled_access_fs = LANDLOCK_ACCESS_FS_RESOLVE_UNIX };
+    int fd = (int)syscall(SYS_landlock_create_ruleset, &rules, sizeof rules.handled_access_fs, 0);
+    if (fd < 0) return -1;
+    long result = syscall(SYS_landlock_restrict_self, fd, 0);
+    int saved = errno;
+    close(fd);
+    if (result) { errno = saved; return -1; }
+    return 0;
+}
+
 /* In the child between clone3 and execve: only async-signal-safe calls.
    Every signal is still blocked (see spawn_child), so no handler inherited
    from the supervisor runs before the dispositions are reset. */
@@ -319,7 +341,7 @@ static _Noreturn void exec_child(pid_t parent, const char *path, char *const arg
            when every descriptor is marked close-on-exec. */
         if (chdir("/") || setsid() < 0) child_failed(status);
         if (!worker_migration_controls_protected(worker->group)) { errno = EACCES; child_failed(status); }
-        if (worker_task_limit_protected(worker->group)) child_failed(status);
+        if (worker_task_limit_protected(worker->group) || restrict_worker_pathname_sockets()) child_failed(status);
     }
     sigset_t none;
     sigemptyset(&none);

@@ -464,8 +464,12 @@ Both launches return `EACCES` and reap the tentative child. The same check
 rejects a missing, unlimited, or worker-writable `pids.max` before sampling
 the clock or exchanging a worker admission request. For a one-task limit,
 the executed probe's attempt to fork returns `EAGAIN`. The executed probe
-also verifies that it cannot connect to the launcher's loopback listener or
-resolve its System V message queue ID.
+also verifies that it cannot connect to the launcher's loopback listener,
+resolve its System V message queue ID, or connect to a launcher pathname
+Unix listener writable by the worker UID. The pathname listener check
+requires an `EACCES` response. `worker_identity_requires_landlock` makes
+Landlock unavailable and verifies that the prepared child is retired
+before any worker admission request or exec.
 `worker_identity_refuses_namespace_setup` removes `CAP_SYS_ADMIN` from the
 launcher and checks that namespace creation fails before the clock sample
 or worker executable runs. `worker_identity_reports_start_failure` also

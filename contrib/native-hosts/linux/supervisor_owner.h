@@ -164,7 +164,8 @@ int writ_supervisor_set_worker_cgroup(struct writ_supervisor *s, int dirfd);
    to create network and IPC namespaces. The child creates both before it
    clears supplementary groups and capabilities, enables no_new_privs,
    restores its parent-death signal and checks the original launch thread
-   through a thread pidfd. It also rejects writable
+   through a thread pidfd. Before reporting readiness it installs the
+   Landlock ABI 9 pathname Unix socket restriction and rejects writable
    migration controls on its cgroup and ancestors in the supplied mount.
    It inherits no descriptors.
    Setup and exec failures are reported to the caller before launch succeeds. */

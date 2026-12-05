@@ -342,7 +342,10 @@ on the supplied group and each ancestor in the same mount under the final
 worker credentials, and exits if write denial cannot be confirmed.
 The host sets a finite positive `pids.max` in the worker cgroup. The
 prelude verifies that limit using the worker's final credentials and
-requires read access and write denial before reporting readiness.
+requires read access and write denial before reporting readiness. It also
+requires Landlock ABI 9 with the pathname Unix socket right enabled and
+no exception rules. The installed domain denies resolving pathname
+sockets created outside the domain.
 The dedicated launch waits on a close-on-exec socket. After the trusted
 prelude reports readiness, the supervisor samples the clock and sends
 `WORKER` over the private pipe with the measured digest of the sealed image.
@@ -368,7 +371,7 @@ The host must reserve the UID, preserve the task limit and control
 permissions after launch, and account for any other mounted view of the
 hierarchy.
 The host also owns remaining I/O restrictions, including access to
-filesystem Unix sockets and shared files, and session binding.
+shared files, and session binding.
 See the [kernel's cgroup delegation rules](https://docs.kernel.org/admin-guide/cgroup-v2.html#delegation-containment).
 
 Terminal supervisor release also closes intake and confirms worker exit

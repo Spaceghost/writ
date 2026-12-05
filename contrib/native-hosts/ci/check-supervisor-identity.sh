@@ -20,7 +20,7 @@ owner=$1
 shift
 
 for control in protected cgroup.procs cgroup.threads missing-task-limit unlimited-tasks writable-task-limit \
-               namespace-denied missing-image-pin different-image-pin invalid-program early-exit timeout \
+               namespace-denied landlock-unavailable missing-image-pin different-image-pin invalid-program early-exit timeout \
                policy-timeout expired unknown-worker malformed-admission \
                clock-advances clock-crosses-expiry clock-unavailable worker-exit interpreter-exit role-exit; do
   parent="$root/writ-$control"

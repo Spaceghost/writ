@@ -38,10 +38,13 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/capability.h>
+#include <linux/filter.h>
 #include <linux/sched.h>
+#include <linux/seccomp.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <signal.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -52,6 +55,7 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/timerfd.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -1172,6 +1176,40 @@ static int open_fixture_listener(uint16_t *port)
     return listener;
 }
 
+static struct sockaddr_un fixture_pathname_address(const char *receipt)
+{
+    struct sockaddr_un address = { .sun_family = AF_UNIX };
+    int size = snprintf(address.sun_path, sizeof address.sun_path, "%s.sock", receipt);
+    if (size < 0 || (size_t)size >= sizeof address.sun_path) {
+        errno = ENAMETOOLONG;
+        die("launcher pathname socket");
+    }
+    return address;
+}
+
+static int open_fixture_pathname_socket(const struct sockaddr_un *address)
+{
+    int listener = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (listener < 0 || bind(listener, (const struct sockaddr *)address, sizeof *address) ||
+        chmod(address->sun_path, 0666) || listen(listener, 1)) die("create launcher pathname listener");
+    return listener;
+}
+
+/* Make the Landlock syscall unavailable only in this fixture process and
+   its descendants. The rest of launch can still use the real kernel. */
+static void deny_fixture_landlock(void)
+{
+    struct sock_filter code[] = {
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_landlock_create_ruleset, 0, 1),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | ENOSYS),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+    };
+    const struct sock_fprog filter = { .len = sizeof code / sizeof code[0], .filter = code };
+    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) || prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &filter))
+        die("deny Landlock in worker fixture");
+}
+
 static int fixture_queue = -1;
 
 static void discard_fixture_queue(void)
@@ -1179,7 +1217,7 @@ static void discard_fixture_queue(void)
     if (fixture_queue >= 0) (void)msgctl(fixture_queue, IPC_RMID, NULL);
 }
 
-static void check_worker_namespaces(uint16_t port, int queue)
+static void check_worker_ipc(const char *receipt, uint16_t port, int queue)
 {
     struct sockaddr_in address = fixture_loopback(port);
     int client = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
@@ -1189,6 +1227,11 @@ static void check_worker_namespaces(uint16_t port, int queue)
     if (close(client)) _exit(33);
     struct msqid_ds info;
     if (msgctl(queue, IPC_STAT, &info) == 0 || errno != EINVAL) _exit(34);
+    struct sockaddr_un pathname = fixture_pathname_address(receipt);
+    client = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (client < 0) _exit(35);
+    if (!connect(client, (struct sockaddr *)&pathname, sizeof pathname) || errno != EACCES) _exit(36);
+    if (close(client)) _exit(37);
 }
 
 static _Noreturn void identity_worker(const char *target, const char *receipt, const char *port, const char *queue)
@@ -1217,7 +1260,7 @@ static _Noreturn void identity_worker(const char *target, const char *receipt, c
     if (openat(group, "cgroup.procs", O_WRONLY | O_CLOEXEC) >= 0 || errno != EACCES ||
         openat(group, "cgroup.threads", O_WRONLY | O_CLOEXEC) >= 0 || errno != EACCES) _exit(25);
     if (close(group)) _exit(26);
-    if (port) check_worker_namespaces((uint16_t)strtoul(port, NULL, 10), (int)strtol(queue, NULL, 10));
+    if (port) check_worker_ipc(receipt, (uint16_t)strtoul(port, NULL, 10), (int)strtol(queue, NULL, 10));
     /* The group's one-task limit includes this process. */
     pid_t unexpected = fork();
     if (!unexpected) _exit(0);
@@ -1336,7 +1379,8 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
     int receipt_fd = mkostemp(receipt, O_CLOEXEC);
     if (receipt_fd < 0 || fchown(receipt_fd, TEST_WORKER_ID, TEST_WORKER_ID)) die("create worker execution receipt");
 
-    int cwd = -1, tty = -1, listener = -1;
+    int cwd = -1, tty = -1, listener = -1, pathname_listener = -1;
+    struct sockaddr_un pathname;
     char port_arg[16], queue_arg[16];
     if (replace_path) {
         cwd = open(".", O_PATH | O_DIRECTORY | O_CLOEXEC);
@@ -1344,6 +1388,8 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
         tty = attach_fixture_tty();
         uint16_t port;
         listener = open_fixture_listener(&port);
+        pathname = fixture_pathname_address(receipt);
+        pathname_listener = open_fixture_pathname_socket(&pathname);
         if (atexit(discard_fixture_queue)) die("register launcher queue cleanup");
         fixture_queue = msgget(IPC_PRIVATE, IPC_CREAT | 0644);
         if (fixture_queue < 0) die("create launcher message queue");
@@ -1361,6 +1407,7 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
     char *envp[] = { NULL };
     if (start_error == EIO || (start_error == ETIMEDOUT && !stalled_policy)) injected_start_error = start_error;
     watch_start_policy_wait = stalled_policy;
+    if (start_error == ENOSYS) deny_fixture_landlock();
     uint32_t before = s.sup.sequence;
     int pidfd = writ_supervisor_launch_worker(&s.sup, worker, NULL, argv, envp, &pid);
     int saved = errno;
@@ -1387,7 +1434,8 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
         const char *check_name = denied_prelude ? "worker_identity_refuses_cgroup_configuration" :
                                                  "worker_identity_reports_start_failure";
         if (namespace_setup_refused) check_name = "worker_identity_refuses_namespace_setup";
-        int checked_before_admission = !(denied_prelude || namespace_setup_refused) ||
+        if (start_error == ENOSYS) check_name = "worker_identity_requires_landlock";
+        int checked_before_admission = !(denied_prelude || namespace_setup_refused || start_error == ENOSYS) ||
                                        (s.sup.sequence == before && s.clock.next == 0);
         if (stalled_policy) printf("INFO worker admission pipe wait %d milliseconds\n", start_policy_wait_ms);
         check(pidfd == -1 && saved == start_error && pid == -1 && s.sup.workers == 0 &&
@@ -1401,12 +1449,14 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
         check(info.si_code == CLD_STOPPED && s.clock.next == sample_count && s.sup.sequence == sample_count &&
               group_members(group) == 1 && group_members(target) == 0 && !fstat(receipt_fd, &ran) && ran.st_size == 1,
               sample_count == 2 ? "worker_identity_denies_cgroup_controls" : "worker_activation_rechecks_current_clock",
-              detail ? detail : "sealed worker cannot reach launcher loopback or IPC and the cgroup denies a second task");
+              detail ? detail : "sealed worker cannot reach launcher loopback, IPC, or pathname socket and the cgroup denies a second task");
         if (info.si_code != CLD_STOPPED) fprintf(stderr, "isolated worker probe exit %d\n", info.si_status);
     }
     end(&s);
     retire(&existing);
     if (listener >= 0 && close(listener)) die("close launcher listener");
+    if (pathname_listener >= 0 && (close(pathname_listener) || unlink(pathname.sun_path)))
+        die("close launcher pathname listener");
     if (fixture_queue >= 0 && msgctl(fixture_queue, IPC_RMID, NULL)) die("remove launcher message queue");
     fixture_queue = -1;
     /* Closing the pty master can send SIGHUP to the launcher. */
@@ -2200,6 +2250,8 @@ int main(int argc, char **argv)
     if (argc == 8 && !strcmp(argv[1], "--identity-owner")) return identity_at(argv + 2, 1, 111, 0, NULL);
     if (argc == 9 && !strcmp(argv[1], "--identity-owner-refuses-migration"))
         return identity_at(argv + 2, 1, 111, EACCES, argv[8]);
+    if (argc == 8 && !strcmp(argv[1], "--identity-owner-landlock-unavailable"))
+        return identity_at(argv + 2, 1, 111, ENOSYS, "pathname socket restriction unavailable when Landlock syscalls are denied");
     if (argc == 8 && !strcmp(argv[1], "--identity-owner-namespace-denied"))
         return identity_namespace_denied(argv + 2);
     if (argc == 8 && !strcmp(argv[1], "--identity-owner-missing-task-limit"))

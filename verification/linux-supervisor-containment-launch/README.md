@@ -427,6 +427,20 @@ image. All 23 dedicated launch checks passed in a disposable Fedora
 guest. Removing either namespace flag separately made the corresponding
 loopback or queue check fail.
 
-Filesystem Unix sockets and shared files still require a filesystem
-confinement profile. See [Linux network namespaces](https://man7.org/linux/man-pages/man7/network_namespaces.7.html)
+Shared files still require a filesystem confinement profile.
+See [Linux network namespaces](https://man7.org/linux/man-pages/man7/network_namespaces.7.html)
 and [Linux IPC namespaces](https://man7.org/linux/man-pages/man7/ipc_namespaces.7.html).
+
+## Dedicated worker pathname Unix sockets
+
+The worker enters a Landlock ABI 9 domain with
+`LANDLOCK_ACCESS_FS_RESOLVE_UNIX` and no exceptions before it reports
+readiness. The executed worker receives `EACCES` from connecting to a
+launcher pathname Unix listener with mode 0666. A separate launch makes
+the Landlock syscall unavailable with a fixture-only seccomp filter.
+The supervisor returns the kernel error and retires the child before
+sampling the clock, requesting admission or executing the sealed image.
+All 24 dedicated launch checks passed in a disposable Fedora guest.
+Skipping the Landlock restriction made the pathname connection succeed
+and the worker probe fail.
+See [Linux Landlock pathname Unix sockets](https://docs.kernel.org/userspace-api/landlock.html#pathname-unix-sockets-abi-9).
