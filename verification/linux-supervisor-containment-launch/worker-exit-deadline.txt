@@ -1,0 +1,6 @@
+PASS worker_exit_interrupts_keep_deadline: interrupts at 3s and 5s leave 2s then no wait
+PASS worker_exit_after_interrupt: a readable pidfd within the remaining 2s succeeds
+RESULT PASS (0 failures)
+FAIL worker_exit_interrupts_keep_deadline: interrupts at 3s and 5s leave 2s then no wait
+FAIL worker_exit_after_interrupt: a readable pidfd within the remaining 2s succeeds
+RESULT FAIL (2 failures)

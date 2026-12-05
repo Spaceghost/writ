@@ -352,6 +352,15 @@ Bend wire test preserves provisioned administrative role launch for cleanup.
 Synchronous whole-instance containment and native session binding still
 need an enforcing host. See [the scoped run](../../verification/linux-supervisor-containment-launch/README.md).
 
+### Worker exit deadline
+
+Each stop uses a five-second exit wait. Poll interruptions consume that
+worker's original wait budget. `worker_exit_interrupts_keep_deadline`
+scripts two interruptions and checks expiry without a third poll.
+`worker_exit_after_interrupt` scripts an exit within the remaining time.
+The existing driver cases observe real exits through pidfds. See the
+[native worker exit checks](../../verification/linux-supervisor-containment-launch/README.md#worker-exit-deadline).
+
 ## Synthetic Rendezvous owner (LH-012, LH-013, LH-015 and LH-016)
 
 [LinuxJointOwnerTests.bend](../../hosts/linux/monitor/LinuxJointOwnerTests.bend)

@@ -1294,6 +1294,10 @@ produce byte-for-byte identical Bend and native CPU output in the Fedora
 verification run. The issuer and clock use synthetic fixtures, and
 whole-instance host containment remains open.
 
+The [worker exit deadline checks](verification/linux-supervisor-containment-launch/README.md#worker-exit-deadline)
+exercise interrupted waits in the same native driver. All 68 checks pass.
+Restoring a full timeout on each retry fails both new checks.
+
 The [linear stored-approval lookup record](verification/issuance-linear-lookup/README.md)
 replaces a quadratic duplicate scan in `Issuance.find_stored` with one pass
 that returns the same answer for every list. Six direct lookup checks and two

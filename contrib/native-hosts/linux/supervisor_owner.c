@@ -627,6 +627,33 @@ int writ_supervisor_serve_one(struct writ_supervisor *s, int fd, struct writ_own
     return writ_supervisor_control(s, &record, reply);
 }
 
+static int64_t stop_clock_ms(void)
+{
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now)) return -1;
+    return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
+#ifndef WRIT_OWNER_TESTING
+static
+#endif
+int writ_owner_wait_worker_exit(int pidfd)
+{
+    int64_t started = stop_clock_ms();
+    if (started < 0) return -1;
+    int64_t remaining = STOP_WAIT_MILLISECONDS;
+    struct pollfd p = { .fd = pidfd, .events = POLLIN };
+    while (remaining > 0) {
+        int ready = poll(&p, 1, (int)remaining);
+        if (ready >= 0 || errno != EINTR)
+            return ready == 1 && (p.revents & POLLIN) ? 0 : -1;
+        int64_t now = stop_clock_ms();
+        if (now < started) return -1;
+        remaining = STOP_WAIT_MILLISECONDS - (now - started);
+    }
+    return -1;
+}
+
 /* Signals the worker and acknowledges the stop only once its pidfd reports
    exit, within STOP_WAIT_MILLISECONDS. A worker that does not exit in time
    (for example blocked uninterruptibly) is a failed stop. The child is not
@@ -637,12 +664,7 @@ static int stop_worker(struct writ_supervisor *s, uint32_t worker)
         if (s->worker[i].worker != worker) continue;
         if (syscall(SYS_pidfd_send_signal, s->worker[i].pidfd, SIGKILL, NULL, 0) && errno != ESRCH)
             return -1;
-        struct pollfd p = { .fd = s->worker[i].pidfd, .events = POLLIN };
-        for (;;) {
-            int ready = poll(&p, 1, STOP_WAIT_MILLISECONDS);
-            if (ready < 0 && errno == EINTR) continue;
-            return ready == 1 && (p.revents & POLLIN) ? 0 : -1;
-        }
+        return writ_owner_wait_worker_exit(s->worker[i].pidfd);
     }
     return -1;
 }

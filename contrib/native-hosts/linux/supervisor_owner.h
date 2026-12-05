@@ -227,6 +227,8 @@ size_t writ_owner_format_provision(const struct stat *st, uint32_t euid, const u
    returns its length, or 0 when it cannot be formed. */
 size_t writ_owner_format_role(uint32_t index, const struct stat *st, uint32_t euid, const unsigned char digest[32],
                               char frame[WRIT_OWNER_FRAME_CAP]);
+/* Test seam: wait for a worker pidfd to report exit. */
+int writ_owner_wait_worker_exit(int pidfd);
 /* Test seam: decode one reply line (LF removed) expecting `sequence`. */
 int writ_owner_decode(char *line, uint32_t sequence, struct writ_owner_reply *reply);
 /* Test seam: the CONTROL frame (with LF) for one record and sample; returns

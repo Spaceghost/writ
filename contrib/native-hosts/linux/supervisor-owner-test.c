@@ -47,6 +47,7 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #define TIMEOUT_SECONDS 120u
@@ -1245,6 +1246,62 @@ static void reply_decoding(void)
           "decode_rejects", "non-stop effect, wrong sequence, trailing comma, leading zero, unknown outcome, bad flag");
 }
 
+/* Interpose only inside these cases. Later driver round trips use real pidfds. */
+static struct {
+    int active, ready_on_retry;
+    unsigned int clocks, polls;
+    int timeouts[2];
+} exit_wait;
+
+int __real_clock_gettime(clockid_t clock, struct timespec *time);
+int __wrap_clock_gettime(clockid_t clock, struct timespec *time)
+{
+    if (!exit_wait.active || clock != CLOCK_MONOTONIC) return __real_clock_gettime(clock, time);
+    const time_t seconds[] = { 20, 23, 25 };
+    if (exit_wait.clocks >= sizeof seconds / sizeof seconds[0]) {
+        errno = EIO;
+        return -1;
+    }
+    *time = (struct timespec){ .tv_sec = seconds[exit_wait.clocks++] };
+    return 0;
+}
+
+int __real_poll(struct pollfd *fds, nfds_t count, int timeout);
+int __wrap_poll(struct pollfd *fds, nfds_t count, int timeout)
+{
+    if (!exit_wait.active) return __real_poll(fds, count, timeout);
+    if (count != 1 || fds[0].fd != 42 || fds[0].events != POLLIN || exit_wait.polls >= 2) {
+        errno = EINVAL;
+        return -1;
+    }
+    exit_wait.timeouts[exit_wait.polls++] = timeout;
+    if (exit_wait.ready_on_retry && exit_wait.polls == 2) {
+        fds[0].revents = POLLIN;
+        return 1;
+    }
+    errno = EINTR;
+    return -1;
+}
+
+static void interrupted_exit_wait(void)
+{
+    exit_wait.active = 1;
+    int result = writ_owner_wait_worker_exit(42);
+    exit_wait.active = 0;
+    check(result == -1 && exit_wait.clocks == 3 && exit_wait.polls == 2 &&
+          exit_wait.timeouts[0] == 5000 && exit_wait.timeouts[1] == 2000,
+          "worker_exit_interrupts_keep_deadline", "interrupts at 3s and 5s leave 2s then no wait");
+
+    memset(&exit_wait, 0, sizeof exit_wait);
+    exit_wait.active = 1;
+    exit_wait.ready_on_retry = 1;
+    result = writ_owner_wait_worker_exit(42);
+    exit_wait.active = 0;
+    check(result == 0 && exit_wait.clocks == 2 && exit_wait.polls == 2 &&
+          exit_wait.timeouts[0] == 5000 && exit_wait.timeouts[1] == 2000,
+          "worker_exit_after_interrupt", "a readable pidfd within the remaining 2s succeeds");
+}
+
 static void boottime(void)
 {
     struct writ_clock_sample first = writ_clock_boottime(NULL), second = writ_clock_boottime(NULL);
@@ -1292,6 +1349,7 @@ int main(int argc, char **argv)
     role_programs();
     provisioning();
     boottime();
+    interrupted_exit_wait();
     ordered_revocation();
     approval_submission();
     regressing_clock();

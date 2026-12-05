@@ -47,3 +47,17 @@ The issuer, operator key and sampled times are synthetic. This run exercises
 the driver's worker launch gate and registered-worker drain on Linux.
 Synchronous whole-instance containment, session binding and protected-host
 qualification remain open under LH-010 through LH-017.
+
+## Worker exit deadline
+
+Follow-up on `e822981`. The native driver gives each worker one
+five-second monotonic exit wait. If `poll` is interrupted, it recomputes
+the remaining time from the original start. It still requires the pidfd
+to report exit. The stop caller handles expiry as a failed stop.
+
+The test executable's link wrappers simulate poll and monotonic time
+during two focused checks. All 68 native supervisor checks passed on the
+recorded Linux host. In a build that reset the full timeout on retries,
+exactly the two new cases failed. Outside those cases the wrappers call
+the real system functions, including during the existing pidfd drain
+tests. The Bend inputs for the recorded Fedora CPU run match this change.
