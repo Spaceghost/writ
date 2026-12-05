@@ -18,3 +18,14 @@ conditional writes. Local root identity and observed-remote markers prevent a
 replaced root or missing established manifest from becoming a fresh sync. They
 are exercised by the native smoke suite. OS credential isolation and the remote
 service remain trust dependencies; the fixture does not prove either service.
+
+
+The test HTTPS endpoint now hashes uploads into private staging files and
+streams downloads from disk. Its 1 GiB object and 4 MiB manifest bounds
+match the transport's separate limits. An independent SigV4 client sent
+and received 8 MiB plus 17 bytes with TLS verification enabled. Digest
+mismatch, duplicate creation, stale manifest CAS and oversized requests
+were refused. The Windows transport handles partial writes by advancing
+by the reported byte count. A C++ probe covered short writes, zero progress
+and invalid byte counts. The updated Windows native smoke and real bucket
+account remain unverified.

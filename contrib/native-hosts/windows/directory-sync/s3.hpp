@@ -53,6 +53,17 @@ inline std::string authorization(const Credentials& credentials, const std::stri
     return "AWS4-HMAC-SHA256 Credential=" + credentials.access + "/" + scope +
         ", SignedHeaders=" + signed_headers + ", Signature=" + writ::hex(signature.data(), signature.size());
 }
+// Both WinHTTP and the staging file report the number of bytes accepted.
+template<class Write>
+void write_body(const unsigned char* block, DWORD size, const char* error, Write write) {
+    while (size) {
+        DWORD written = 0;
+        writ::check(write(block, size, &written), error);
+        if (!written || written > size) throw writ::Error(error, ERROR_WRITE_FAULT);
+        block += written;
+        size -= written;
+    }
+}
 struct HttpResult { DWORD status = 0; std::string etag; Bytes body; DWORD bytes = 0; };
 class S3 {
     Connection config;
@@ -91,7 +102,9 @@ public:
         HANDLE upload = INVALID_HANDLE_VALUE, DWORD upload_size = 0, const std::string& upload_hash = "",
         const std::string& condition = "", bool create_only = false,
         HANDLE download = INVALID_HANDLE_VALUE, DWORD maximum = 4 * 1024 * 1024) {
-        if (key.size() > 1024 || key.empty() || key.front() == '/' || maximum > 1073741824)
+        constexpr DWORD file_limit = 1073741824, manifest_limit = 4 * 1024 * 1024;
+        if (key.size() > 1024 || key.empty() || key.front() == '/' || maximum > file_limit ||
+            upload_size > file_limit || body.size() > manifest_limit)
             throw writ::Error("S3 request bound", ERROR_INVALID_PARAMETER);
         auto resource = uri("/" + config.bucket + "/" + config.prefix + "/" + key);
         SYSTEMTIME now; GetSystemTime(&now); char timestamp[32];
@@ -130,11 +143,12 @@ public:
         std::array<unsigned char, 65536> block{}; DWORD offset = 0;
         if (file_body) { LARGE_INTEGER start{}; writ::check(SetFilePointerEx(upload, start, nullptr, FILE_BEGIN), "Rewind upload snapshot"); }
         while (offset < size) {
-            DWORD count = std::min<DWORD>(size - offset, static_cast<DWORD>(block.size())), wrote = 0;
-            if (file_body) {
-                DWORD read = 0; writ::check(ReadFile(upload, block.data(), count, &read, nullptr) && read == count, "Read upload snapshot");
-            } else memcpy(block.data(), body.data() + offset, count);
-            writ::check(WinHttpWriteData(request.value, block.data(), count, &wrote) && wrote == count, "Upload S3 bytes");
+            DWORD count = std::min<DWORD>(size - offset, static_cast<DWORD>(block.size()));
+            if (file_body) writ::read_exact(upload, block.data(), count);
+            else memcpy(block.data(), body.data() + offset, count);
+            write_body(block.data(), count, "Upload S3 bytes", [&](const void* data, DWORD length, DWORD* written) {
+                return WinHttpWriteData(request.value, data, length, written);
+            });
             offset += count;
         }
         writ::check(WinHttpReceiveResponse(request.value, nullptr), "Receive S3 response");
@@ -149,8 +163,11 @@ public:
             writ::check(WinHttpReadData(request.value, block.data(), static_cast<DWORD>(block.size()), &got), "Read S3 response");
             if (!got) break;
             if (got > bound - result.bytes) throw writ::Error("S3 response exceeds expected size", ERROR_FILE_TOO_LARGE);
-            if (to_file) { DWORD wrote = 0; writ::check(WriteFile(download, block.data(), got, &wrote, nullptr) && wrote == got, "Write download snapshot"); }
-            else if (result.status < 300) result.body.insert(result.body.end(), block.begin(), block.begin() + got);
+            if (to_file) {
+                write_body(block.data(), got, "Write download snapshot", [&](const void* data, DWORD length, DWORD* written) {
+                    return WriteFile(download, data, length, written, nullptr);
+                });
+            } else if (result.status < 300) result.body.insert(result.body.end(), block.begin(), block.begin() + got);
             result.bytes += got;
         }
         return result;

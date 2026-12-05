@@ -26,6 +26,11 @@ The current limits are 2,048 tracked paths, including deletion records, and
 scan or fifteen seconds after an error. This is an early public preview, with
 capacity bounds rather than a large-folder throughput qualification.
 
+Uploads and downloads use 64 KiB buffers. The WinHTTP binding finishes a
+partial write before advancing to the next chunk and stops if a write cannot
+make progress. Files use the 1 GiB object bound. The directory manifest has
+its own 4 MiB limit.
+
 Concurrent different edits produce **Needs attention** and preserve the local
 file and the previously published remote version. There is no automatic
 last-writer overwrite. Resolve a conflict by retaining a copy of the local edit,
@@ -95,6 +100,11 @@ does not establish execution against an actual Cloudflare R2 account. That
 account-specific test requires separately provisioned credentials and remains
 unrun. Protected-data host qualification and interactive editor acceptance are
 separate gates.
+
+The fixture now streams an 8 MiB plus 17-byte case in the Windows smoke
+suite. The updated fixture was checked with an independent signed HTTPS
+client, including exact readback, conditional write refusal and digest
+mismatch. The updated native Windows smoke remains pending.
 
 The required S3 conditional semantics are documented by
 [Amazon S3](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html)

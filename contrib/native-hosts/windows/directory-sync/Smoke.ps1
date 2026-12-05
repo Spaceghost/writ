@@ -66,10 +66,17 @@ try {
     [IO.File]::WriteAllText((Join-Path $a 'notes\hello.txt'), 'first version')
     [IO.File]::WriteAllText((Join-Path $a 'notes\café.txt'), 'Unicode filename')
     [IO.File]::WriteAllText((Join-Path $a 'delete.txt'), 'keep a recovery copy')
-    $binary = [byte[]]::new(1048577)
-    for ($i=0; $i -lt $binary.Length; $i++) { $binary[$i] = [byte]($i % 251) }
-    [IO.File]::WriteAllBytes((Join-Path $a 'large.bin'), $binary)
+    $block = [byte[]]::new(65536)
+    for ($i=0; $i -lt $block.Length; $i++) { $block[$i] = [byte]($i % 251) }
+    $binary = [IO.File]::Create((Join-Path $a 'large.bin'))
+    try {
+        for ($i=0; $i -lt 128; $i++) { $binary.Write($block, 0, $block.Length) }
+        $binary.Write($block, 0, 17)
+    } finally {
+        $binary.Dispose()
+    }
     Client A; Client B
+    Assert ((Get-Item (Join-Path $b 'large.bin')).Length -eq 8388625) 'Full 8 MiB plus 17-byte object download'
     Assert ((Hash (Join-Path $a 'large.bin')) -eq (Hash (Join-Path $b 'large.bin'))) 'Multi-chunk binary download matches independent SHA-256'
     Assert ([IO.File]::ReadAllText((Join-Path $b 'notes\café.txt')) -eq 'Unicode filename') 'Unicode nested filename round trips'
     Assert (Test-Path (Join-Path $b 'empty') -PathType Container) 'Empty directory syncs'
