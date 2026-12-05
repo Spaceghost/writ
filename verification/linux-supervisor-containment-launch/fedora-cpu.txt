@@ -1,0 +1,9 @@
+7.1.10-200.fc44.x86_64
+NAME="Fedora Linux"
+clang version 22.1.8 (Fedora 22.1.8-4.fc44)
+25769803776
+Generated C SHA-256: e4194da86f40b28280c1d3f8cfce1e3be239e9505678842f726ff7ef77942b6b
+Guest cgroup memory peak in bytes: 13573910528
+Native and Bend core output SHA-256: 44c911a577c5d10c28d19a9c77e6e680151bd69aa9aca2c7b816f14b530b875a
+Native and Bend output matched byte for byte. The disposable guest was retired.
+Verified 3289 core checks; final success marker present.

@@ -24,9 +24,12 @@ to allow provisioned administrative role launch for cleanup.
 The complete Bend suite passed all 3,289 assertions. Ordinary proof checks
 and the Lean-built BendTT verdict passed. A verdict run selecting
 `BENDTT=/bin/false` failed. Strict OpenSpec 1.16.0 validation passed all 50
-items. The full native CPU corpus generated C successfully. Its local
-Clang build was stopped during heavy paging and did not produce a test
-result. The native supervisor test above completed independently.
+items. The full native CPU corpus generated C successfully on Alienware.
+I stopped the local Clang build during heavy paging. In a disposable
+Fedora 44 guest limited to 24 GiB, Clang 22.1.8 compiled the same generated
+C at `-O0`. The binary passed all 3,289 assertions with
+`+RTS --threads 4 --gpu off`. Its complete output matched the Bend output
+byte for byte. See [the Fedora CPU run](fedora-cpu.txt).
 
 ## Reproduce
 
