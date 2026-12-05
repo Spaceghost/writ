@@ -2269,6 +2269,10 @@ static void reply_decoding(void)
           writ_owner_decode(comma, 3, &r) && writ_owner_decode(zero, 3, &r) &&
           writ_owner_decode(name, 3, &r) && writ_owner_decode(flag, 3, &r),
           "decode_rejects", "non-stop effect, wrong sequence, trailing comma, leading zero, unknown outcome, bad flag");
+    char deliver[] = "LINUXSUP1\t3\tSERVED\t0\tD1:60:1:1:1";
+    char reconcile[] = "LINUXSUP1\t3\tSERVED\t0\tC1:1:2:3:4:5:6:7:8:2:3";
+    check(writ_owner_decode(deliver, 3, &r) && writ_owner_decode(reconcile, 3, &r),
+          "decode_refuses_unimplemented_effects", "input delivery and reconciliation require a native consumer");
 }
 
 /* Interpose only inside these cases. Later driver round trips use real pidfds. */

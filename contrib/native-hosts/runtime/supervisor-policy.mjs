@@ -9,7 +9,9 @@ import { isAbsolute } from 'node:path';
 const MAX_FRAME = 8300;
 const MAX_REPLY = 256;
 const MAX_REQUESTS = 100000;
-const REPLY = /^LINUXSUP1\t([1-9][0-9]{0,5})\t([A-Z_]{1,32})\t([01])\t(-|[SRDC](?:0|[1-9][0-9]*)(?:,[SRDC](?:0|[1-9][0-9]*))*)\n$/;
+const DECIMAL = '(?:0|[1-9][0-9]*)';
+const EFFECT = `(?:[SR]${DECIMAL}|D${DECIMAL}(?::${DECIMAL}){4}|C${DECIMAL}(?::${DECIMAL}){10})`;
+const REPLY = new RegExp(String.raw`^LINUXSUP1\t([1-9][0-9]{0,5})\t[A-Z_]{1,32}\t[01]\t(?:-|${EFFECT}(?:,${EFFECT})*)\n$`);
 
 function stopped() {
   process.stderr.write('Writ supervisor transport stopped.\n');
@@ -42,7 +44,7 @@ async function run() {
       sequence += 1;
       if (typeof reply !== 'string' || Buffer.byteLength(reply, 'ascii') > MAX_REPLY) throw Error();
       const parsed = REPLY.exec(reply);
-      if (!parsed || Number(parsed[1]) !== sequence) throw Error();
+      if (!parsed || parsed[0] !== reply || Number(parsed[1]) !== sequence) throw Error();
       await new Promise((resolve, reject) => {
         process.stdout.write(reply, error => error ? reject(error) : resolve());
       });

@@ -5,6 +5,8 @@ import ./SupervisorRoleLaunch.bend as SR
 import ./LocalChannel.bend as C
 import ./LinuxHost.bend as LH
 import ../../../HostPrimitives.bend as P
+import ../../../HostWire.bend as HW
+import ../../../Transfer.bend as T
 import ../../../contrib/rclone/bend/Wire.bend as Wire
 
 # Private-pipe protocol `LINUXSUP1` between the native supervisor driver
@@ -71,7 +73,11 @@ import ../../../contrib/rclone/bend/Wire.bend as Wire
 # Reply: `LINUXSUP1 <sequence> <outcome> <contain> <effects>` and LF.
 # `contain` is 1 when the host must contain the whole instance. `effects` is
 # `-` or a comma-separated list of `S<worker>` (StopEffects), `R<worker>`
-# (Reclaim), `D<worker>` (DeliverInputs) or `C<invocation>` (Reconcile).
+# (Reclaim), `D<worker>:<host>:<incarnation>:<slot>:<generation>`
+# (DeliverInputs), or `C<invocation>:<a>:<b>:<c>:<d>:<e>:<f>:<g>:<h>:<object>:<version>`
+# (Reconcile). Digest words a through h appear in CodeId field order.
+# Numbers are canonical unsigned decimal. Delivery retains the full input
+# reference, and reconciliation retains the artifact and destination.
 #
 # Failure behavior. A malformed or unknown frame is the driver's own fault: it
 # replies `ERROR`, requires containment and stops the interpreter; every later
@@ -257,8 +263,13 @@ def effect_token(effect: P.Effect) -> String:
   match effect:
     case P.StopEffects{worker}: "S" ++ Nat.show(worker)
     case P.Reclaim{worker}: "R" ++ Nat.show(worker)
-    case P.DeliverInputs{worker, _}: "D" ++ Nat.show(worker)
-    case P.Reconcile{invocation, _, _}: "C" ++ Nat.show(invocation)
+    case P.DeliverInputs{worker, HW.Ref{host, incarnation, slot, generation}}:
+      String.join(["D" ++ Nat.show(worker), U32.show(host), U32.show(incarnation), U32.show(slot),
+        U32.show(generation)], ":")
+    case P.Reconcile{invocation, T.CodeId{a, b, c, d, e, f, g, h}, T.ObjectVersion{object, version}}:
+      String.join(["C" ++ Nat.show(invocation), U32.show(a), U32.show(b), U32.show(c),
+        U32.show(d), U32.show(e), U32.show(f), U32.show(g), U32.show(h),
+        Nat.show(object), Nat.show(version)], ":")
 
 def effect_tokens(effects: +List<P.Effect>) -> List<&2, String>:
   match effects:

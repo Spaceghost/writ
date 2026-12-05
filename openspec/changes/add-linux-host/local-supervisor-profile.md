@@ -322,6 +322,12 @@ establish exclusive membership and block migration out. It must also
 correlate lifetimes with sessions and order protected effect handoffs.
 Those host obligations remain open.
 
+On the private supervisor pipe, Bend includes the worker number and full
+input reference (host, incarnation, slot and generation) in a delivery
+effect. A reconciliation effect includes the invocation, all eight words
+of the code digest and the destination object version. The native driver
+currently supports stop effects and enters fail-stop on either record.
+
 A root supervisor can configure a dedicated worker UID and GID through
 `writ_supervisor_set_worker_identity` after configuring the group and
 before launching workers. It supplies a separate root-owned runtime

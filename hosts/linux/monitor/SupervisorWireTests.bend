@@ -5,7 +5,11 @@ import ./SupervisorProvision.bend as SP
 import ./SupervisorOwnerTests.bend as OT
 import ./LinuxJointOwnerTests.bend as JO
 import ./LinuxHost.bend as LH
+import ./LinuxHostTests.bend as LT
 import ../../../HostPrimitives.bend as P
+import ../../../HostWire.bend as HW
+import ../../../Transfer.bend as T
+import ../../../contrib/rclone/bend/Wire.bend as Wire
 import ../../../Test.bend as Test
 
 # LINUXSUP1 framing over the synthetic joint owner's running stage (clock 110,
@@ -120,6 +124,45 @@ def effects_render() -> Bool:
   String.eq(SW.render_effects([P.StopEffects{1n}, P.Reclaim{2n}, P.StopEffects{30n}]), "S1,R2,S30") &&
   String.eq(SW.render_effects([]), "-")
 
+def effects_keep_full_identity() -> Bool:
+  String.eq(SW.render_effects([P.DeliverInputs{7n, HW.Ref{60, 3, 19, 42}},
+    P.Reconcile{28n, T.CodeId{1, 2, 3, 4, 5, 6, 7, 4294967295}, T.ObjectVersion{30n, 31n}}]),
+    "D7:60:3:19:42,C28:1:2:3:4:5:6:7:4294967295:30:31")
+
+def payload_hex(+bytes: +List<U32>) -> String:
+  match bytes:
+    case []: ""
+    case +byte <> +rest:
+      SCon{Wire.hex_digit((byte / 16 : U32)),
+        SCon{Wire.hex_digit((byte % 16 : U32)), payload_hex(rest)}}
+
+# The wire frame matches the joint-owner fixture's trusted Barrier facts.
+def delivery_fact_frame(fact: LH.LinuxFact, +request: +List<U32>) -> String:
+  match fact:
+    case LH.LinuxFact{subject, token, incarnation, launch, peer, LH.Launched{}, families, controls, []}:
+      +tail = {0 <> 0 <> families <> controls <> 0 <>
+        U32.from_nat(List.length(&2, U32, request)) <> request : +List<U32>}
+      +body = {1 <> U32.from_nat(subject) <> LT.synthetic_words_of_token(token, U32.from_nat(incarnation) <>
+        LT.synthetic_words_of_credential(launch, LT.synthetic_words_of_credential(peer, tail))) : +List<U32>}
+      frame("FRAME", "0", "0", "0", "110", payload_hex(LT.synthetic_framed(LH.frame_barrier(), body)))
+    case _: ""
+
+def delivery_frame(input: HW.Ref) -> String:
+  +use = {HW.Use{input, HW.operation_execute(), 4, HW.ClaimedSubject{0}} : HW.Message}
+  delivery_fact_frame(JO.fact(), HW.encode_bytes(use))
+
+def delivery_ref() -> HW.Ref:
+  HW.Ref{60, 1, 1, 1}
+
+def delivery_preserves_exact_ref(+s: JO.Stages) -> Bool:
+  +barrier = delivery_frame(delivery_ref())
+  String.eq(run(wire_state(JO.stage_issued(s)), [barrier, barrier]),
+    line("1", "SERVED", "0", "D1:60:1:1:1") ++ line("2", "SERVED", "0", "-"))
+
+def delivery_refuses_other_generation(+s: JO.Stages) -> Bool:
+  String.eq(run(wire_state(JO.stage_issued(s)), [delivery_frame(HW.Ref{60, 1, 1, 2})]),
+    line("1", "SERVED", "0", "-"))
+
 def tick(clock: String, now: String) -> String:
   frame("TICK", "0", "0", clock, now, "-")
 
@@ -221,6 +264,9 @@ def wire_checks(+s: JO.Stages) -> IO(Unit):
     Test.check(frames_share_owner(s), "SupervisorWire monitor frames and control messages share one owner and watermark")
     Test.check(bounded_and_stopped(s), "SupervisorWire exhausted and stopped interpreters require containment")
     Test.check(effects_render(), "SupervisorWire renders effects in order")
+    Test.check(effects_keep_full_identity(), "SupervisorWire retains full input and recovery effect identities")
+    Test.check(delivery_preserves_exact_ref(s), "SupervisorWire Barrier emits one exact input reference across replay")
+    Test.check(delivery_refuses_other_generation(s), "SupervisorWire Barrier for another input generation returns no effect")
     Test.check(tick_worker_expiry(s), "SupervisorWire clock tick contains at the running worker lease boundary")
     Test.check(tick_grant_expiry(s), "SupervisorWire clock tick checks joint grant expiry without running workers")
     Test.check(tick_earlier_worker(s), "SupervisorWire checks an older worker lease when the newest remains live")
@@ -235,7 +281,7 @@ def wire_checks(+s: JO.Stages) -> IO(Unit):
     Test.check(worker_start_requires_pin(s), "SupervisorWire contains a worker launch without a provisioned image pin")
     Test.check(worker_start_matches_pin(s), "SupervisorWire contains when the measured worker image differs from the pin")
     Test.check(worker_start_is_private(s), "SupervisorWire worker activation rejects channel claims and extra fields")
-    IO.print("SupervisorWire: 20 checks passed")
+    IO.print("SupervisorWire: 23 checks passed")
 
 def main() -> IO(Unit):
   wire_checks(JO.owner_stages())
