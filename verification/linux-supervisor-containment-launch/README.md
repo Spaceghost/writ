@@ -266,3 +266,19 @@ owned processes and exercises one abrupt shutdown under systemd.
 The local suite passed all 100 driver checks and the service crash check.
 Selecting `KillMode=process` reproduced a populated worker cgroup after
 the same supervisor crash.
+
+## Dedicated worker identity
+
+A disposable root-owned service creates two empty sibling cgroups, then
+runs `supervisor-owner-test --identity-owner NODE BRIDGE MODULE FAKE
+WORKER_GROUP SIBLING_GROUP`. Use a guest where UID and GID 1001 are reserved
+for the fixture and the sibling's `cgroup.procs` and `cgroup.threads`
+are writable only by the service owner. The test deliberately places an
+open writable cgroup descriptor in the supervisor's stdin slot during
+launch. The worker checks it inherited no descriptors, verifies its real,
+effective and saved IDs and empty groups and capabilities, and checks
+for `no_new_privs` and a re-armed parent-death signal. The sibling denies
+both write opens and remains empty. The usual Fedora CI suite uses the
+unprivileged runner and exercises the original launch path.
+The identity fixture passed in a disposable Fedora 44 guest. The native
+GCC build and synthetic retirement-error suite passed in that guest.

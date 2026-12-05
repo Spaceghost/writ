@@ -22,7 +22,7 @@ all: $(OUT)/writfs-linux $(OUT)/transport-probe $(OUT)/crash-probe
 $(OUT):
 	mkdir -p "$@"
 
-$(OUT)/writfs-linux: writfs.c policy_pipe.c policy_pipe.h worker.c worker.h | $(OUT)
+$(OUT)/writfs-linux: writfs.c policy_pipe.c policy_pipe.h worker.c worker.h worker_identity.h | $(OUT)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(FUSE_CFLAGS) writfs.c policy_pipe.c worker.c $(FUSE_LIBS) -o "$@"
 
 $(OUT)/transport-probe: transport_probe.c policy_pipe.c policy_pipe.h | $(OUT)
@@ -33,11 +33,11 @@ $(OUT)/crash-probe: crash_probe.c | $(OUT)
 
 # Nonprivileged synthetic scheduling test. Includes the production callbacks;
 # it mocks FUSE/OS/policy calls and does not mount or probe native identity.
-$(OUT)/handoff-order-test: handoff-order-test.c writfs.c policy_pipe.c policy_pipe.h worker.c worker.h | $(OUT)
+$(OUT)/handoff-order-test: handoff-order-test.c writfs.c policy_pipe.c policy_pipe.h worker.c worker.h worker_identity.h | $(OUT)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(FUSE_CFLAGS) handoff-order-test.c policy_pipe.c worker.c $(FUSE_LIBS) -o "$@"
 
 # Includes production worker.c with mocked process and descriptor operations.
-$(OUT)/retire-error-test: retire-error-test.c worker.c worker.h | $(OUT)
+$(OUT)/retire-error-test: retire-error-test.c worker.c worker.h worker_identity.h | $(OUT)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -ffunction-sections -Wl,--gc-sections retire-error-test.c -o "$@"
 
 # Owned-process kernel test (board question 23): two disposable clone3
@@ -53,5 +53,5 @@ $(OUT)/supervisor-channel-test: supervisor-channel-test.c supervisor_channel.c s
 # Owned-process test of the supervisor driver against the generated Bend
 # owner (SYNTHETIC provisioning module); clone3 children and private sockets.
 # The test (not the driver) links libcrypto to sign its SYNTHETIC records.
-$(OUT)/supervisor-owner-test: supervisor-owner-test.c supervisor_owner.c supervisor_owner.h supervisor_channel.c supervisor_channel.h policy_pipe.c policy_pipe.h sha256.c sha256.h | $(OUT)
+$(OUT)/supervisor-owner-test: supervisor-owner-test.c supervisor_owner.c supervisor_owner.h worker_identity.h supervisor_channel.c supervisor_channel.h policy_pipe.c policy_pipe.h sha256.c sha256.h | $(OUT)
 	$(CC) $(CPPFLAGS) -DWRIT_OWNER_TESTING $(CFLAGS) $(shell $(PKG_CONFIG) --cflags libcrypto) supervisor-owner-test.c supervisor_owner.c supervisor_channel.c policy_pipe.c sha256.c -pthread -Wl,--wrap=poll,--wrap=clock_gettime,--wrap=timerfd_settime $(shell $(PKG_CONFIG) --libs libcrypto) -o "$@"

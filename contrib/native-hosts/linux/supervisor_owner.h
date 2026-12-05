@@ -106,6 +106,8 @@ struct writ_supervisor {
     int policy_pidfd;                  /* retained until release */
     int clock_timer;                   /* idle authority sampling timer */
     int worker_group, worker_group_kill, worker_group_events;
+    uid_t worker_uid;
+    gid_t worker_gid;
     uint32_t sequence;                 /* replies accepted so far */
     writ_clock_source clock;
     void *clock_context;
@@ -149,6 +151,15 @@ int writ_supervisor_provision(struct writ_supervisor *s, int dirfd, const char *
    requires the subtree to report empty as well as worker pidfd exit.
    Administrative roles and the interpreter remain outside the group. */
 int writ_supervisor_set_worker_cgroup(struct writ_supervisor *s, int dirfd);
+
+/* A root host may configure a dedicated nonzero UID and GID once, after
+   supplying the worker cgroup and before launching workers. The host must
+   reserve the identity for the worker and keep cgroup migration controls
+   unwritable by it. The child clears supplementary groups and capabilities,
+   enables no_new_privs, restores its parent-death signal and checks the
+   original launch thread through a thread pidfd. It inherits no descriptors.
+   Setup failure exits the child with status 127 before executing the program. */
+int writ_supervisor_set_worker_identity(struct writ_supervisor *s, uid_t uid, gid_t gid);
 
 /* Starts `path` with `argv` and `envp` as a child of this process (clone3
    with CLONE_PIDFD, then execve) and registers its pidfd as worker `worker`

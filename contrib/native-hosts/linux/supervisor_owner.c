@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "supervisor_owner.h"
 #include "sha256.h"
+#include "worker_identity.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -127,6 +128,18 @@ int writ_supervisor_set_worker_cgroup(struct writ_supervisor *s, int dirfd)
     return 0;
 }
 
+int writ_supervisor_set_worker_identity(struct writ_supervisor *s, uid_t uid, gid_t gid)
+{
+    if (!uid || !gid || uid == (uid_t)-1 || gid == (gid_t)-1) { errno = EINVAL; return -1; }
+    if (s->contained || s->workers || s->worker_group < 0 || s->worker_uid || geteuid() != 0) {
+        errno = EPERM;
+        return -1;
+    }
+    s->worker_uid = uid;
+    s->worker_gid = gid;
+    return 0;
+}
+
 /* 0 when `worker` can be registered: nonzero, not yet registered, room left. */
 static int worker_room(const struct writ_supervisor *s, uint32_t worker)
 {
@@ -185,6 +198,9 @@ int writ_supervisor_add_worker(struct writ_supervisor *s, uint32_t worker, int p
 #ifndef CLOSE_RANGE_CLOEXEC
 #define CLOSE_RANGE_CLOEXEC (1u << 2)
 #endif
+#ifndef PIDFD_THREAD
+#define PIDFD_THREAD O_EXCL
+#endif
 
 /* The child's descriptors. A worker keeps only 0 to 2. A role process gets
    `input` as descriptor 0 and `channel` (its end of the supervisor channel)
@@ -194,6 +210,7 @@ int writ_supervisor_add_worker(struct writ_supervisor *s, uint32_t worker, int p
    execve writes its errno there, and a successful execve closes it.
    `program` is the sealed memory file the role child executes. */
 struct child_fds { int input, channel, status, program; };
+struct worker_launch { int group, parent_thread; uid_t uid; gid_t gid; };
 
 static _Noreturn void child_failed(int status)
 {
@@ -206,7 +223,7 @@ static _Noreturn void child_failed(int status)
    Every signal is still blocked (see spawn_child), so no handler inherited
    from the supervisor runs before the dispositions are reset. */
 static _Noreturn void exec_child(pid_t parent, const char *path, char *const argv[], char *const envp[],
-                                 const struct child_fds *fds)
+                                 const struct child_fds *fds, const struct worker_launch *worker)
 {
     int status = -1;
     int program = -1;
@@ -220,6 +237,14 @@ static _Noreturn void exec_child(pid_t parent, const char *path, char *const arg
        launched it. */
     if (prctl(PR_SET_PDEATHSIG, SIGKILL)) child_failed(status);
     if (getppid() != parent) { errno = ESRCH; child_failed(status); }
+    int isolated = worker && worker->uid;
+    if (isolated) {
+        if (writ_drop_worker_identity(worker->uid, worker->gid, parent)) child_failed(status);
+        /* A credential change clears PDEATHSIG. Check the original thread
+           after rearming it, even if another thread has become our parent. */
+        struct pollfd launcher = { .fd = worker->parent_thread, .events = POLLIN };
+        if (poll(&launcher, 1, 0) != 0) child_failed(status);
+    }
     sigset_t none;
     sigemptyset(&none);
     if (sigprocmask(SIG_SETMASK, &none, NULL)) child_failed(status);
@@ -236,7 +261,9 @@ static _Noreturn void exec_child(pid_t parent, const char *path, char *const arg
         syscall(SYS_execveat, program, "", argv, envp, AT_EMPTY_PATH);
         child_failed(status);
     }
-    if (syscall(SYS_close_range, 3u, ~0u, 0u)) _exit(127);
+    /* An isolated worker must not inherit a supervisor-opened control file,
+       even if a caller placed it in a standard descriptor slot. */
+    if (syscall(SYS_close_range, isolated ? 0u : 3u, ~0u, 0u)) _exit(127);
     execve(path, argv, envp);
     _exit(127);
 }
@@ -244,7 +271,7 @@ static _Noreturn void exec_child(pid_t parent, const char *path, char *const arg
 /* clone3 with every signal blocked in the caller across it; returns the
    child's pid with `*pidfd` set, or -1 with errno. */
 static long spawn_child(const char *path, char *const argv[], char *const envp[],
-                        const struct child_fds *fds, int cgroup, int *pidfd)
+                        const struct child_fds *fds, const struct worker_launch *worker, int *pidfd)
 {
     sigset_t all, old;
     sigfillset(&all);
@@ -254,14 +281,14 @@ static long spawn_child(const char *path, char *const argv[], char *const envp[]
     struct clone_args args;
     memset(&args, 0, sizeof args);
     args.flags = CLONE_PIDFD;
-    if (cgroup >= 0) {
+    if (worker && worker->group >= 0) {
         args.flags |= CLONE_INTO_CGROUP;
-        args.cgroup = (uint64_t)cgroup;
+        args.cgroup = (unsigned int)worker->group;
     }
     args.pidfd = (uint64_t)(uintptr_t)pidfd;
     args.exit_signal = SIGCHLD;
     long child = syscall(SYS_clone3, &args, sizeof args);
-    if (child == 0) exec_child(parent, path, argv, envp, fds);
+    if (child == 0) exec_child(parent, path, argv, envp, fds, worker);
     int saved = errno;
     (void)sigprocmask(SIG_SETMASK, &old, NULL);
     errno = saved;
@@ -275,8 +302,17 @@ int writ_supervisor_launch_worker(struct writ_supervisor *s, uint32_t worker, co
        workers stay registered for the owner's drain. */
     if (!s->provisioned || s->contained) { errno = EPERM; return -1; }
     if (worker_room(s, worker)) return -1;
+    struct worker_launch launch = { .group = s->worker_group, .parent_thread = -1,
+                                    .uid = s->worker_uid, .gid = s->worker_gid };
+    if (launch.uid) {
+        launch.parent_thread = (int)syscall(SYS_pidfd_open, syscall(SYS_gettid), PIDFD_THREAD);
+        if (launch.parent_thread < 0) return -1;
+    }
     int pidfd;
-    long child = spawn_child(path, argv, envp, NULL, s->worker_group, &pidfd);
+    long child = spawn_child(path, argv, envp, NULL, &launch, &pidfd);
+    int saved = errno;
+    if (launch.parent_thread >= 0) close(launch.parent_thread);
+    errno = saved;
     if (child < 0) return -1;
     register_worker(s, worker, pidfd, 1);
     *pid = (pid_t)child;
@@ -688,7 +724,7 @@ int writ_supervisor_launch_role(struct writ_supervisor *s, uint32_t index, int c
     if (pipe2(status, O_CLOEXEC)) { close(program); return fail_stop(s); }
     struct child_fds fds = { input, channel, status[1], program };
     int pidfd;
-    long child = spawn_child(NULL, argv, envp, &fds, -1, &pidfd);
+    long child = spawn_child(NULL, argv, envp, &fds, NULL, &pidfd);
     int saved = errno;
     close(status[1]);
     close(program);

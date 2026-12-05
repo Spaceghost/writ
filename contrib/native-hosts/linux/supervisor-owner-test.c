@@ -18,8 +18,9 @@
    with --worker or --role); a third sender is an unregistered child of the
    test.
 
-   Every process, socket and descriptor here is created by this test. It
-   requests no privilege, signals only its own children (the drained worker
+   Every process, socket and descriptor here is created by this test. The
+   normal suite requests no privilege. The separate identity fixture runs
+   with a root launcher in a disposable cgroup. The suite signals only its own children (the drained worker
    through its pidfd and its own interpreter), changes no namespace, mounts
    nothing, probes nothing host-wide and starts no VM. Clock samples are
    scripted because the synthetic issuer's times are not a host time base;
@@ -36,6 +37,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/capability.h>
 #include <linux/sched.h>
 #include <poll.h>
 #include <signal.h>
@@ -1039,6 +1041,71 @@ static _Noreturn void crash_owner(char **args)
     for (;;) pause();
 }
 
+/* Disposable host fixture identity. It has no delegation under the service. */
+#define TEST_WORKER_ID 1001
+
+static _Noreturn void identity_worker(const char *target)
+{
+    uid_t uid, euid, suid;
+    gid_t gid, egid, sgid;
+    int death;
+    struct __user_cap_header_struct header = { .version = _LINUX_CAPABILITY_VERSION_3 };
+    struct __user_cap_data_struct caps[_LINUX_CAPABILITY_U32S_3];
+    if (getresuid(&uid, &euid, &suid) || getresgid(&gid, &egid, &sgid) ||
+        uid != TEST_WORKER_ID || uid != euid || uid != suid ||
+        gid != TEST_WORKER_ID || gid != egid || gid != sgid || getgroups(0, NULL) != 0 ||
+        syscall(SYS_capget, &header, caps) || prctl(PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) != 1 ||
+        prctl(PR_GET_PDEATHSIG, &death) || death != SIGKILL) _exit(21);
+    for (size_t i = 0; i < _LINUX_CAPABILITY_U32S_3; ++i)
+        if (caps[i].effective || caps[i].permitted || caps[i].inheritable) _exit(22);
+    if (count_own_fds() != 0) _exit(23);
+    int group = open(target, O_PATH | O_DIRECTORY | O_CLOEXEC);
+    if (group < 0) _exit(24);
+    if (openat(group, "cgroup.procs", O_WRONLY | O_CLOEXEC) >= 0 || errno != EACCES ||
+        openat(group, "cgroup.threads", O_WRONLY | O_CLOEXEC) >= 0 || errno != EACCES) _exit(25);
+    if (close(group)) _exit(26);
+    raise(SIGSTOP);
+    for (;;) pause();
+}
+
+static int identity_owner(char **args)
+{
+    node = args[0]; bridge = args[1]; module = args[2]; fake = args[3];
+    make_records();
+    struct scenario s;
+    begin_raw(&s, NULL, 0, 0, NULL);
+    struct writ_owner_reply reply;
+    if (writ_supervisor_provision(&s.sup, records, "canary", &reply)) die("provision identity fixture");
+    int group = open(args[4], O_PATH | O_DIRECTORY | O_CLOEXEC);
+    int target = open(args[5], O_PATH | O_DIRECTORY | O_CLOEXEC);
+    if (group < 0 || target < 0) die("open owned identity fixture groups");
+    if (writ_supervisor_set_worker_cgroup(&s.sup, group) ||
+        writ_supervisor_set_worker_identity(&s.sup, TEST_WORKER_ID, TEST_WORKER_ID)) die("configure worker identity");
+
+    /* Even a preopened writable migration control must not reach the worker. */
+    int control = openat(target, "cgroup.procs", O_WRONLY | O_CLOEXEC);
+    int stdin_copy = fcntl(STDIN_FILENO, F_DUPFD_CLOEXEC, 3);
+    if (control < 0 || stdin_copy < 0 || dup2(control, STDIN_FILENO) < 0) die("supply worker inheritance fixture");
+    pid_t pid;
+    char *argv[] = { "supervisor-owner-worker", "--identity-worker", args[5], NULL };
+    char *envp[] = { NULL };
+    int pidfd = writ_supervisor_launch_worker(&s.sup, 1, "/proc/self/exe", argv, envp, &pid);
+    int saved = errno;
+    if (dup2(stdin_copy, STDIN_FILENO) < 0 || close(stdin_copy) || close(control)) die("restore supervisor stdin");
+    if (pidfd < 0) { errno = saved; die("launch isolated worker"); }
+    s.w = (struct child){ pidfd, -1, 1 };
+    siginfo_t info;
+    if (waitid(P_PIDFD, (id_t)pidfd, &info, WSTOPPED | WEXITED | WNOWAIT)) die("wait isolated worker probe");
+    check(info.si_code == CLD_STOPPED && group_members(group) == 1 && group_members(target) == 0,
+          "worker_identity_denies_cgroup_controls", "dedicated credentials and no inherited handles deny the sibling migration controls");
+    if (info.si_code != CLD_STOPPED) fprintf(stderr, "isolated worker probe exit %d\n", info.si_status);
+    end(&s);
+    close(group);
+    close(target);
+    remove_records();
+    return failures ? 1 : 0;
+}
+
 static void release_retries_unconfirmed_exit(void)
 {
     struct scenario s;
@@ -1749,6 +1816,8 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--worker-tree")) worker_main(1);
     if (argc == 2 && !strcmp(argv[1], "--role")) role_main();
     if (argc == 7 && !strcmp(argv[1], "--crash-owner")) crash_owner(argv + 2);
+    if (argc == 3 && !strcmp(argv[1], "--identity-worker")) identity_worker(argv[2]);
+    if (argc == 8 && !strcmp(argv[1], "--identity-owner")) return identity_owner(argv + 2);
     setvbuf(stdout, NULL, _IOLBF, 0);
     alarm(TIMEOUT_SECONDS);
     if (argc < 5 || argc > 8 || argv[1][0] != '/' || argv[2][0] != '/' ||

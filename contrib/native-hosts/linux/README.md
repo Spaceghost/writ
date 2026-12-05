@@ -139,6 +139,7 @@ actual kernel, library/runtime versions, source hashes and failed outcomes.
 | `writfs.c` | libfuse callbacks, sealed memfd ownership, native requester/lifetime mapping, serialized reader detachment, bounded event capture and canary orchestration |
 | `policy_pipe.c`, `policy_pipe.h` | Private process/pipe setup, sanitized environment, canonical bounded replies, sequence checks, deadlines and teardown; `writ_policy_exchange` carries one raw LINUXSUP1 line with the same deadline and kill-on-failure |
 | `worker.c`, `worker.h` | Trusted launch prelude and fixed native escape/read/revocation probes; these do not decide Writ authority |
+| `worker_identity.h` | Shared child-only credential drop for the canary reader and the supervisor's dedicated worker identity. The host supplies the UID and GID and controls the worker's cgroup delegation. |
 | `transport_probe.c` | Real C-to-Bend transport checks, owned policy-process loss and explicitly malformed test peers with no filesystem/data-serving route |
 | `handoff-order-test.c` | Nonprivileged mocked scheduling and failure checks of the real callbacks and supervisor helpers; no native identity or mount claim |
 | `channel-identity-test.c` | Unprivileged owned-process kernel test of `SCM_PIDFD` attribution across endpoint transfer and receive rejections ([record](../../../verification/linux-channel-identity/README.md)); no broker, mount or authority decision |

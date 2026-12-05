@@ -437,6 +437,12 @@ administrative roles and the unregistered child outside the group.
 Exclusive membership and migration controls remain host admission
 requirements. See the [cgroup evidence](../../verification/linux-supervisor-containment-launch/README.md#worker-cgroup-containment).
 
+`worker_identity_denies_cgroup_controls` runs a worker under a separate
+numeric UID and GID in a disposable Fedora guest. It checks the credential
+drop and that an owned sibling's migration control files deny write opens.
+The host remains responsible for the worker identity's delegation and any
+additional confinement.
+
 `worker_cgroup_empties_on_release` verifies that terminal release confirms
 the exit of an orphan whose registered parent was already reaped.
 `failed_release_retains_supervisor_handles` and

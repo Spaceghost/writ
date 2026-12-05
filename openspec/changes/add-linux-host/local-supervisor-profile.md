@@ -314,6 +314,18 @@ interpreter and administrative roles run outside it. The host must
 establish exclusive membership and block migration out. It must also
 correlate lifetimes with sessions and order protected effect handoffs.
 Those host obligations remain open.
+
+A root supervisor can configure a dedicated worker UID and GID through
+`writ_supervisor_set_worker_identity` after configuring the group and
+before launching workers. The worker enters the cgroup at clone time,
+clears supplementary groups and capabilities, enables `no_new_privs`,
+re-arms the parent-death signal and checks the launch thread's pidfd. It
+closes inherited descriptors before executing its
+program. The host must reserve the UID and keep migration controls
+unwritable by it, including controls on shared ancestors and destinations.
+The host also owns other I/O restrictions and session binding.
+See the [kernel's cgroup delegation rules](https://docs.kernel.org/admin-guide/cgroup-v2.html#delegation-containment).
+
 Terminal supervisor release also closes intake and confirms worker exit
 and optional cgroup emptiness before disposing of the retained handles.
 If confirmation fails, release returns an error and keeps the handles so

@@ -1,9 +1,9 @@
 #define _GNU_SOURCE
 #include "worker.h"
+#include "worker_identity.h"
 
 #include <errno.h>
 #include <fcntl.h>
-#include <grp.h>
 #include <inttypes.h>
 #include <limits.h>
 #include <linux/audit.h>
@@ -137,22 +137,6 @@ static int limit(int resource, rlim_t amount)
 {
     const struct rlimit limit = { amount, amount };
     return setrlimit(resource, &limit);
-}
-
-static int drop_identity(uid_t uid, gid_t gid, pid_t parent)
-{
-    if (!uid || !gid || setgroups(0, NULL) || prctl(PR_SET_KEEPCAPS, 0) ||
-        prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0)) return -1;
-    for (unsigned int capability = 0; capability < 64; ++capability) {
-        if (prctl(PR_CAPBSET_DROP, capability, 0, 0, 0)) {
-            if (errno == EINVAL) break;
-            return -1;
-        }
-    }
-    if (setresgid(gid, gid, gid) || setresuid(uid, uid, uid) ||
-        prctl(PR_SET_DUMPABLE, 0) || prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) ||
-        prctl(PR_SET_PDEATHSIG, SIGKILL) || getppid() != parent) return -1;
-    return 0;
 }
 
 static int landlock_readonly(int root_fd, unsigned int required)
@@ -400,7 +384,7 @@ int writ_spawn_worker(struct writ_child *child, const char *root, uid_t uid, gid
             limit(RLIMIT_NOFILE, 16) || limit(RLIMIT_AS, 128 * 1024 * 1024) ||
             limit(RLIMIT_CPU, 5)) setup_fail(1);
         if (outsider) {
-            if (drop_identity(uid, gid, parent)) setup_fail(2);
+            if (writ_drop_worker_identity(uid, gid, parent)) setup_fail(2);
             outsider_probes(root);
         }
         if (unshare(CLONE_NEWNS | CLONE_NEWNET | CLONE_NEWIPC | CLONE_NEWUTS)) setup_fail(3);
@@ -408,7 +392,7 @@ int writ_spawn_worker(struct writ_child *child, const char *root, uid_t uid, gid
         if (chroot(root) || chdir("/")) setup_fail(5);
         int root_fd = open("/", O_PATH | O_DIRECTORY | O_CLOEXEC);
         if (root_fd < 0) setup_fail(6);
-        if (drop_identity(uid, gid, parent)) setup_fail(7);
+        if (writ_drop_worker_identity(uid, gid, parent)) setup_fail(7);
         int abi = landlock_readonly(root_fd, required_landlock);
         close(root_fd);
         if (abi < 0) setup_fail(8);
