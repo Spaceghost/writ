@@ -397,6 +397,18 @@ a control message, observes the worker exit at the expired grant sample,
 and drains the retained registration.
 See the [native cases](../../verification/linux-supervisor-containment-launch/README.md#selected-grant-expiry-during-idle-waits).
 
+### Running worker leases
+
+The shared joint clock check re-resolves every running worker's input
+on its recorded session. A worker lease can expire before the selected
+grant. A tick at 119 permits the fixture worker to continue, and a tick
+at its exclusive lease cutoff of 120 requires containment. The same
+boundary applies on a control datagram. The two-worker fixture expires
+the older worker while the newer worker is still current, and drain
+returns both retained stops. An issued lease with no running worker
+does not mask subsequent selected-grant expiry checks.
+See the [lease checks](../../verification/linux-supervisor-containment-launch/README.md#running-worker-lease-expiry).
+
 ### Worker exit deadline
 
 Each stop uses a five-second exit wait. Poll interruptions consume that

@@ -1,0 +1,5 @@
+PASS idle_tick_keeps_current_worker: timer samples a live worker lease without a datagram
+PASS idle_tick_contains_on_lease_expiry: timer samples the expired worker lease and stops the worker with no control message
+PASS idle_expiry_drains_retained_worker: cleanup still accounts for the expired worker
+RESULT PASS (0 failures)
+FAIL: SupervisorWire checks an older worker lease when the newest remains live

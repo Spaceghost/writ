@@ -141,3 +141,25 @@ All 81 native supervisor checks and all 3,293 Bend core checks passed.
 All 12 SupervisorWire checks passed in the focused native CPU build.
 Ignoring the timer fd failed the two timer checks and their cleanup
 check. See the [captured cases](idle-grant-expiry.txt).
+
+## Running worker lease expiry
+
+The joint owner re-resolves the input of each running worker on the
+worker's retained session. If any resolution fails, the joint owner
+requires containment. This check runs for both clock-only ticks and
+ordinary control requests. An unconsumed issued slot and a worker
+past Running do not enter this worker-lease check.
+
+The synthetic input lease is live at 119 and expires at 120, five
+seconds before the selected grant. An idle timer sample at 120 now
+stops the worker and leaves its registration available for drain.
+In the two-worker Bend fixture, the older lease expires at 120 while
+the newest remains current through 122. Both stop effects are
+retained for drain. A separate test observes the selected grant
+expiring at 125 with no running workers. These results cover the
+authorization cutoff at a sample. The native loop still samples
+once per second and completes shutdown through pidfds.
+
+All 81 native supervisor checks and all 3,296 Bend core checks passed.
+A variant that inspected only the newest running worker failed the
+older-worker expiry test. See the [captured cases](running-worker-lease-expiry.txt).

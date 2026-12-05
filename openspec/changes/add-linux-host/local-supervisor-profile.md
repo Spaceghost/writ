@@ -309,12 +309,14 @@ FAILSTOP remains visible. The line does not carry stop identities, so a
 line-only consumer cannot operate this variant. When the serialized
 control loop uses `writ_supervisor_wait_one`, a one-second CLOCK_BOOTTIME
 timer supplies samples over the private pipe even without a datagram.
-Bend rechecks the selected provider and reader with the same retained
-clock and authority checks used for control. The driver shuts down its
-registered workers on the resulting containment directive. Timer samples
-cover the joint authority checked by Bend. An exact deadline for each
-worker lease, alignment of the host clock with the issuer, and
-whole-instance progress guarantees remain open.
+Bend rechecks the selected provider, reader, and each running worker's
+retained input lease with the same checks used for control. Each lease
+must still resolve on its recorded session. The driver shuts down its
+registered workers on the resulting containment directive. The lease
+cutoff is exact at the sampled time. Detection and worker exit can lag
+wall-clock expiry because sampling, scheduling, and shutdown take time.
+Aligning the host clock with the issuer and guaranteeing whole-instance
+progress remain open.
 
 ## Clock, denial and recovery
 

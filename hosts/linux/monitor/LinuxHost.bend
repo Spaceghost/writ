@@ -632,11 +632,28 @@ def clock_fault(state: State) -> Outcome:
     case State{p, records, time, owner}:
       ContainmentRequired{State{p, records, clock_poison(time), contain_owner(owner)}}
 
+def lease_resolved(resolution: I.Resolution) -> Bool:
+  match resolution:
+    case I.Resolved{_, _}: True{}
+    case I.Unresolved{_}: False{}
+
+# Every running worker must still resolve its own recorded input reference
+# on its retained session. Issued slots that never started a worker and
+# workers already past Running are handled by their own lifecycle rules.
+def worker_leases_current(workers: P.Workers, +p: P.State, +now: Nat) -> Bool:
+  match workers:
+    case P.NoWorkers{}: True{}
+    case P.Workers{P.Worker{id, session, input, profile, P.Running{}, limit, used}, tail}:
+      lease_resolved(P.reresolve(p, P.Worker{id, session, input, profile, P.Running{}, limit, used}, now))
+        && worker_leases_current(tail, p, now)
+    case P.Workers{_, tail}: worker_leases_current(tail, p, now)
+
 def joint_sample_current(state: State, +now: Nat) -> Bool:
   match state:
     case State{_, _, _, JA.NoJoint{}}: True{}
-    case State{_, _, _, JA.Joint{+issuer, +rendezvous, _, +transfer, +negotiation, +context, _, JA.JointActive{}, JA.NoJoint{}}}:
-      Iss.valid(issuer) && R.valid(rendezvous) && JA.policies_current(issuer, transfer, context)
+    case State{+p, _, _, JA.Joint{+issuer, +rendezvous, _, +transfer, +negotiation, +context, _, JA.JointActive{}, JA.NoJoint{}}}:
+      worker_leases_current(P.workers(p), p, now)
+        && Iss.valid(issuer) && R.valid(rendezvous) && JA.policies_current(issuer, transfer, context)
         && R.selection_current(rendezvous, JA.joint_snapshot(issuer, rendezvous, transfer, now))
         && JA.reader_current(issuer, rendezvous, negotiation, context,
           JA.joint_snapshot(issuer, rendezvous, transfer, now), now)

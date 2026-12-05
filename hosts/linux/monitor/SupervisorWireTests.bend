@@ -4,6 +4,7 @@ import ./SupervisorRoleLaunch.bend as SR
 import ./SupervisorProvision.bend as SP
 import ./SupervisorOwnerTests.bend as OT
 import ./LinuxJointOwnerTests.bend as JO
+import ./LinuxHost.bend as LH
 import ../../../HostPrimitives.bend as P
 import ../../../Test.bend as Test
 
@@ -11,8 +12,11 @@ import ../../../Test.bend as Test
 # worker 1 grant expiring at 120, approval 5 issued by principal 101) and the
 # synthetic role map 1 -> 101, 2 -> 102. Expected replies are exact strings.
 
+def wire_state(state: LH.State) -> SW.State:
+  SW.provisioned(OT.owner_of(state), OT.authority())
+
 def wire(+s: JO.Stages) -> SW.State:
-  SW.provisioned(OT.owner_of(JO.stage_running(s)), OT.authority())
+  wire_state(JO.stage_running(s))
 
 def replies(frames: List<&2, String>, state: SW.State) -> String:
   match frames:
@@ -119,9 +123,26 @@ def effects_render() -> Bool:
 def tick(clock: String, now: String) -> String:
   frame("TICK", "0", "0", clock, now, "-")
 
-def tick_expiry(+s: JO.Stages) -> Bool:
-  String.eq(run(wire(s), [tick("0", "124"), tick("0", "125"), drain()]),
+def tick_worker_expiry(+s: JO.Stages) -> Bool:
+  String.eq(run(wire(s), [tick("0", "119"), tick("0", "120"), drain()]),
     line("1", "CLOCK_CURRENT", "0", "-") ++ line("2", "CONTAINED", "1", "-") ++ line("3", "DRAIN_STEP", "1", "S1"))
+
+def tick_grant_expiry(+s: JO.Stages) -> Bool:
+  String.eq(run(wire_state(JO.stage_issued(s)), [tick("0", "120"), tick("0", "124"), tick("0", "125")]),
+    line("1", "CLOCK_CURRENT", "0", "-") ++ line("2", "CLOCK_CURRENT", "0", "-") ++ line("3", "CONTAINED", "1", "-"))
+
+def mixed_worker_leases(+s: JO.Stages) -> LH.State:
+  +second = LH.JointAction.state(LH.joint_issue(JO.stage_issued(s), 1n, 4, 123n, 110n))
+  JO.deliver_slot(JO.deliver_slot(second, 1), 2)
+
+def tick_earlier_worker(+s: JO.Stages) -> Bool:
+  String.eq(run(wire_state(mixed_worker_leases(s)), [tick("0", "119"), tick("0", "120"), drain(), drain()]),
+    line("1", "CLOCK_CURRENT", "0", "-") ++ line("2", "CONTAINED", "1", "-") ++
+    line("3", "DRAIN_STEP", "1", "S2") ++ line("4", "DRAIN_STEP", "1", "S1"))
+
+def control_at_worker_expiry(+s: JO.Stages) -> Bool:
+  String.eq(run(wire(s), [from_role("2", "119", revoke5()), from_role("2", "120", revoke5())]),
+    line("1", "REVOKE_REFUSED", "0", "-") ++ line("2", "CONTAINED", "1", "-"))
 
 def tick_regression(+s: JO.Stages) -> Bool:
   String.eq(run(wire(s), [tick("0", "115"), from_role("2", "114", revoke5())]),
@@ -144,11 +165,14 @@ def wire_checks(+s: JO.Stages) -> IO(Unit):
     Test.check(frames_share_owner(s), "SupervisorWire monitor frames and control messages share one owner and watermark")
     Test.check(bounded_and_stopped(s), "SupervisorWire exhausted and stopped interpreters require containment")
     Test.check(effects_render(), "SupervisorWire renders effects in order")
-    Test.check(tick_expiry(s), "SupervisorWire clock tick detects expiry and leaves cleanup available")
+    Test.check(tick_worker_expiry(s), "SupervisorWire clock tick contains at the running worker lease boundary")
+    Test.check(tick_grant_expiry(s), "SupervisorWire clock tick checks joint grant expiry without running workers")
+    Test.check(tick_earlier_worker(s), "SupervisorWire checks an older worker lease when the newest remains live")
+    Test.check(control_at_worker_expiry(s), "SupervisorWire control checks the same running worker lease")
     Test.check(tick_regression(s), "SupervisorWire clock tick advances the shared watermark")
     Test.check(tick_fault(s), "SupervisorWire unavailable clock tick contains without later recovery")
     Test.check(tick_invalid(s), "SupervisorWire clock tick refuses channel identity and payload")
-    IO.print("SupervisorWire: 12 checks passed")
+    IO.print("SupervisorWire: 15 checks passed")
 
 def main() -> IO(Unit):
   wire_checks(JO.owner_stages())
