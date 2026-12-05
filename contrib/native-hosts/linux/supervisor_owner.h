@@ -171,8 +171,8 @@ int writ_supervisor_set_worker_cgroup(struct writ_supervisor *s, int dirfd);
    through a thread pidfd. Before reporting readiness it installs the
    Landlock ABI 9 pathname Unix socket and signal restrictions and rejects
    writable migration controls on its cgroup and ancestors in the supplied mount.
-   It inherits no descriptors.
-   Setup and exec failures are reported to the caller before launch succeeds. */
+   It inherits no descriptors and installs the x86-64 worker syscall
+   allowlist before readiness. Setup and exec failures are reported to the caller before launch succeeds. */
 int writ_supervisor_set_worker_identity(struct writ_supervisor *s, uid_t uid, gid_t gid);
 
 /* Supply a trusted runtime directory after setting the worker identity.

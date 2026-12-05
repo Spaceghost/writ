@@ -511,6 +511,12 @@ a realtime scheduling request. The probe then consumes about 50 ms of
 thread CPU time with a 5 ms quota per 20 ms period. The worker cgroup
 reports a positive `nr_throttled` count before fixture teardown.
 
+`worker_identity_requires_seccomp` blocks filter installation and verifies
+that the child never reaches the clock sample or executes. In the positive
+fixture, the sealed worker and its loader run under the x86-64 allowlist.
+`getpriority` and `io_uring_setup` return `EPERM`. The existing socket,
+signal, CPU and memory cases continue to exercise the other controls.
+
 The dedicated worker waits before exec for a private `WORKER_ADMITTED`
 reply. The Bend wire checks cover the exact running worker number, expiry
 at the lease boundary, rejection of channel-supplied worker requests, and

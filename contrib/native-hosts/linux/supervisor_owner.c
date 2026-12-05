@@ -6,14 +6,18 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
+#include <linux/audit.h>
+#include <linux/filter.h>
 #include <linux/landlock.h>
 #include <linux/magic.h>
 #include <linux/mount.h>
 #include <linux/openat2.h>
 #include <linux/sched.h>
+#include <linux/seccomp.h>
 #include <poll.h>
 #include <sched.h>
 #include <signal.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
@@ -379,6 +383,107 @@ static int enter_worker_root(int dirfd)
     return 0;
 }
 
+#define WORKER_ALLOW(n) \
+    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (n), 0, 1), \
+    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW)
+
+static int install_worker_filter(void)
+{
+#if defined(__x86_64__) && !defined(__ILP32__)
+    const uint32_t clone_flags = (uint32_t)(SIGCHLD | CLONE_VM | CLONE_FS | CLONE_FILES |
+        CLONE_SIGHAND | CLONE_THREAD | CLONE_SYSVSEM | CLONE_SETTLS | CLONE_PARENT_SETTID |
+        CLONE_CHILD_SETTID | CLONE_CHILD_CLEARTID);
+    struct sock_filter filter[] = {
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch)),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_X86_64, 1, 0),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+        /* x32 shares AUDIT_ARCH_X86_64 but uses another syscall table. */
+        BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, 0x40000000u, 0, 1),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
+        /* libc can fall back to clone. Allow ordinary forks and threads
+           under the existing namespaces and cgroup. */
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_clone3, 0, 1),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | ENOSYS),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_clone, 0, 7),
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0]) + 4),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 4),
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0])),
+        BPF_STMT(BPF_ALU | BPF_AND | BPF_K, ~clone_flags),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 1),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM),
+        /* Resource queries are for the current process only. */
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_prlimit64, 0, 8),
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0])),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 5),
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[2])),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 3),
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[2]) + 4),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 1),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM),
+        /* Scheduling changes are restricted to the caller. The kernel
+           enforces the worker's zero realtime priority allowance. */
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_sched_setscheduler, 0, 4),
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0])),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 1),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_prctl, 0, 5),
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0])),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, PR_GET_NO_NEW_PRIVS, 1, 0),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, PR_GET_PDEATHSIG, 0, 1),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM),
+        /* These address families are already scoped by the private
+           network namespace and the Landlock Unix socket rules. */
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_socket, 0, 6),
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0])),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AF_UNIX, 2, 0),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AF_INET, 1, 0),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AF_INET6, 0, 1),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM),
+        /* The loader and worker use the curated runtime within the
+           filesystem, namespace and Landlock boundaries. */
+        WORKER_ALLOW(SYS_execveat),
+        WORKER_ALLOW(SYS_openat), WORKER_ALLOW(SYS_open), WORKER_ALLOW(SYS_close),
+        WORKER_ALLOW(SYS_read), WORKER_ALLOW(SYS_write), WORKER_ALLOW(SYS_pread64),
+        WORKER_ALLOW(SYS_lseek), WORKER_ALLOW(SYS_fcntl), WORKER_ALLOW(SYS_getdents64),
+        WORKER_ALLOW(SYS_fstat), WORKER_ALLOW(SYS_newfstatat), WORKER_ALLOW(SYS_statx),
+        WORKER_ALLOW(SYS_access), WORKER_ALLOW(SYS_faccessat2), WORKER_ALLOW(SYS_readlink),
+        WORKER_ALLOW(SYS_readlinkat), WORKER_ALLOW(SYS_getcwd),
+        WORKER_ALLOW(SYS_mmap), WORKER_ALLOW(SYS_mprotect), WORKER_ALLOW(SYS_munmap),
+        WORKER_ALLOW(SYS_mremap), WORKER_ALLOW(SYS_madvise), WORKER_ALLOW(SYS_brk),
+        WORKER_ALLOW(SYS_arch_prctl), WORKER_ALLOW(SYS_set_tid_address),
+        WORKER_ALLOW(SYS_set_robust_list), WORKER_ALLOW(SYS_rseq), WORKER_ALLOW(SYS_futex),
+        WORKER_ALLOW(SYS_getrandom), WORKER_ALLOW(SYS_clock_gettime), WORKER_ALLOW(SYS_poll),
+        WORKER_ALLOW(SYS_clock_nanosleep), WORKER_ALLOW(SYS_pause),
+        WORKER_ALLOW(SYS_getpid), WORKER_ALLOW(SYS_getppid), WORKER_ALLOW(SYS_gettid),
+        WORKER_ALLOW(SYS_getsid), WORKER_ALLOW(SYS_getpgrp),
+        WORKER_ALLOW(SYS_getuid), WORKER_ALLOW(SYS_geteuid), WORKER_ALLOW(SYS_getresuid),
+        WORKER_ALLOW(SYS_getgid), WORKER_ALLOW(SYS_getegid), WORKER_ALLOW(SYS_getresgid),
+        WORKER_ALLOW(SYS_getgroups), WORKER_ALLOW(SYS_capget), WORKER_ALLOW(SYS_getrlimit),
+        WORKER_ALLOW(SYS_sched_getscheduler), WORKER_ALLOW(SYS_sched_yield),
+        WORKER_ALLOW(SYS_connect), WORKER_ALLOW(SYS_msgctl),
+        WORKER_ALLOW(SYS_kill), WORKER_ALLOW(SYS_tgkill), WORKER_ALLOW(SYS_pidfd_open),
+        WORKER_ALLOW(SYS_pidfd_send_signal), WORKER_ALLOW(SYS_wait4),
+        WORKER_ALLOW(SYS_rt_sigaction), WORKER_ALLOW(SYS_rt_sigprocmask),
+        WORKER_ALLOW(SYS_rt_sigreturn), WORKER_ALLOW(SYS_sigaltstack),
+        WORKER_ALLOW(SYS_exit), WORKER_ALLOW(SYS_exit_group),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM)
+    };
+    const struct sock_fprog program = { .len = sizeof filter / sizeof filter[0], .filter = filter };
+    return (int)syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, 0, &program);
+#else
+    errno = EOPNOTSUPP;
+    return -1;
+#endif
+}
+
+#undef WORKER_ALLOW
+
 /* In the child between clone3 and execve: only async-signal-safe calls.
    Every signal is still blocked (see spawn_child), so no handler inherited
    from the supervisor runs before the dispositions are reset. */
@@ -441,7 +546,8 @@ static _Noreturn void exec_child(pid_t parent, const char *path, char *const arg
     /* An isolated worker must not inherit a supervisor-opened control file,
        even if a caller placed it in a standard descriptor slot. */
     if (isolated) {
-        if (syscall(SYS_close_range, 0u, ~0u, CLOSE_RANGE_CLOEXEC)) child_failed(status);
+        if (syscall(SYS_close_range, 0u, ~0u, CLOSE_RANGE_CLOEXEC) || install_worker_filter())
+            child_failed(status);
         if (write_exec_status(status, 0)) _exit(127);
         char permit;
         ssize_t got;

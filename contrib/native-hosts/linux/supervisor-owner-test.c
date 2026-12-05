@@ -1321,6 +1321,8 @@ static _Noreturn void identity_worker(const char *host_probe_path, const char *p
                                       const char *queue, const char *signal_peer)
 {
     mark_worker_execution();
+    if (syscall(SYS_getpriority, PRIO_PROCESS, 0) != -1 || errno != EPERM) _exit(51);
+    if (syscall(SYS_io_uring_setup, 0, NULL) != -1 || errno != EPERM) _exit(52);
     if (open(host_probe_path, O_RDONLY | O_CLOEXEC) >= 0 || errno != ENOENT) _exit(24);
     if (open(probe_path, O_WRONLY | O_CLOEXEC) >= 0 || errno != EROFS) _exit(20);
     int probe = open(probe_path, O_RDONLY | O_CLOEXEC);
@@ -1549,6 +1551,7 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
     watch_start_policy_wait = stalled_policy;
     if (start_error == ENOSYS) deny_fixture_syscall(SYS_landlock_create_ruleset, ENOSYS);
     if (start_error == EOPNOTSUPP) deny_fixture_syscall(SYS_sched_setscheduler, EOPNOTSUPP);
+    if (start_error == ENOTTY) deny_fixture_syscall(SYS_seccomp, ENOTTY);
     uint32_t before = s.sup.sequence;
     int pidfd = writ_supervisor_launch_worker(&s.sup, worker, NULL, argv, envp, &pid);
     int saved = errno;
@@ -1575,8 +1578,9 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
         if (privileged_setup_refused) check_name = "worker_identity_refuses_privileged_setup";
         if (start_error == ENOSYS) check_name = "worker_identity_requires_landlock";
         if (start_error == EOPNOTSUPP) check_name = "worker_identity_requires_cpu_scheduler_setup";
+        if (start_error == ENOTTY) check_name = "worker_identity_requires_seccomp";
         int checked_before_admission = !(denied_prelude || privileged_setup_refused ||
-                                         start_error == ENOSYS || start_error == EOPNOTSUPP) ||
+                                         start_error == ENOSYS || start_error == EOPNOTSUPP || start_error == ENOTTY) ||
                                        (s.sup.sequence == before && s.clock.next == 0);
         if (stalled_policy) printf("INFO worker admission pipe wait %d milliseconds\n", start_policy_wait_ms);
         check(pidfd == -1 && saved == start_error && pid == -1 && s.sup.workers == 0 &&
@@ -2414,6 +2418,8 @@ int main(int argc, char **argv)
     if (argc == 9 && !strcmp(argv[1], "--identity-owner")) return identity_at(argv + 2, 1, 111, 0, NULL);
     if (argc == 10 && !strcmp(argv[1], "--identity-owner-refuses-migration"))
         return identity_at(argv + 2, 1, 111, EACCES, argv[9]);
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-seccomp-unavailable"))
+        return identity_at(argv + 2, 1, 111, ENOTTY, "worker could not install its syscall filter");
     if (argc == 9 && !strcmp(argv[1], "--identity-owner-landlock-unavailable"))
         return identity_at(argv + 2, 1, 111, ENOSYS, "pathname socket restriction unavailable when Landlock syscalls are denied");
     if (argc == 9 && !strcmp(argv[1], "--identity-owner-namespace-denied"))

@@ -531,3 +531,19 @@ scheduling. It runs for 50 ms of thread CPU time with a 5 ms quota per
 20 ms period. The worker cgroup's `cpu.stat` recorded 10 throttled periods
 in the verified run. All 38 dedicated launch checks passed in Fedora.
 See the [Linux cgroup CPU controller](https://docs.kernel.org/admin-guide/cgroup-v2.html#cpu).
+
+## Dedicated worker syscall allowlist
+
+The trusted prelude installs seccomp on x86-64 before reporting readiness.
+It denies unlisted syscalls, checks the syscall architecture, and rejects
+the x32 table. The allowlist covers the validated loader and worker probe.
+It limits resource queries and scheduling changes to the calling process,
+restricts socket families, and allows ordinary clone flags without
+namespace creation. The sealed launch uses `execveat`. Later images in
+the curated runtime remain under the same filter.
+
+The executed worker gets `EPERM` from an unlisted priority query and from
+`io_uring_setup`. A separate fixture disables the seccomp installation
+syscall. Launch then stops before the clock sample, Bend admission, or
+execution. All 39 dedicated launch checks passed in Fedora. Skipping the
+filter made the priority-query probe fail. See [Linux seccomp filters](https://docs.kernel.org/userspace-api/seccomp_filter.html).

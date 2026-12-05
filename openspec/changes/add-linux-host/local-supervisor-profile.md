@@ -357,7 +357,11 @@ requires Landlock ABI 9 with the pathname Unix socket right and signal
 scope enabled. Each launch gets its own domain. Pathname sockets created
 outside the domain are inaccessible, and the worker can send signals only
 within its own domain or a nested domain. The supervisor still signals
-workers through its retained pidfds.
+workers through its retained pidfds. The prelude installs an x86-64
+seccomp allowlist before reporting readiness. The filter covers the
+loader and validated worker operations and denies unlisted syscalls.
+The allowlist permits `execveat` for the sealed launch, and any later
+image in the curated runtime inherits the filter.
 The dedicated launch waits on a close-on-exec socket. After the trusted
 prelude reports readiness, the supervisor samples the clock and sends
 `WORKER` over the private pipe with the measured digest of the sealed image.
