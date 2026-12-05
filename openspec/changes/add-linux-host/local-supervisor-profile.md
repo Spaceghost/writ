@@ -329,11 +329,15 @@ closes inherited descriptors before executing its
 program. Before execution it checks `cgroup.procs` and `cgroup.threads`
 on the supplied group and each ancestor in the same mount under the final
 worker credentials, and exits if write denial cannot be confirmed.
-The dedicated launch waits for startup confirmation over a close-on-exec
-pipe. A refused prelude, failed exec or unconfirmed startup returns a
-launch error and enters fail-stop. The driver reaps a failed tentative
-child where possible and keeps its pidfd for release if exit cannot be
-confirmed.
+The dedicated launch waits on a close-on-exec socket. After the trusted
+prelude reports readiness, the supervisor samples the clock and sends
+`WORKER` over the private pipe. Bend admits only a current joint owner and
+a number that names exactly one running worker. The child executes its
+program only after an admission within the native startup window. Expiry or
+a mismatched worker number requires containment with no effects. The driver
+reaps the tentative child and preserves the interpreter for drain on a
+valid containment reply. A refused prelude, failed exec, unconfirmed startup
+or inconsistent policy reply instead enters fail-stop.
 The host must reserve the UID, preserve those permissions after launch,
 and account for any other mounted view of the hierarchy.
 The host also owns other I/O restrictions and session binding.

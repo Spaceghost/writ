@@ -91,7 +91,8 @@ enum writ_owner_outcome {
     WRIT_OWNER_APPROVAL_REFUSED,
     WRIT_OWNER_ROLE_ADMITTED,
     WRIT_OWNER_ROLE_REFUSED,
-    WRIT_OWNER_CLOCK_CURRENT
+    WRIT_OWNER_CLOCK_CURRENT,
+    WRIT_OWNER_WORKER_ADMITTED
 };
 
 struct writ_owner_reply {
@@ -176,9 +177,12 @@ int writ_supervisor_set_worker_identity(struct writ_supervisor *s, uid_t uid, gi
    including fail-stop),
    EINVAL (worker 0 or already registered) or ENOSPC before anything is
    started, or with a kernel launch error. A failed execve shows as the
-   child exiting with status 127 in ordinary mode. Dedicated-identity mode
-   waits up to five seconds for startup. On setup or exec failure it fails
-   closed and returns -1 with the error. If the tentative child cannot be
+   child exiting with status 127 in ordinary mode. A dedicated child waits
+   for the supervisor to receive WORKER_ADMITTED from Bend before exec.
+   The native startup deadline is five seconds, and the policy exchange
+   has its own bound. A valid denial returns EPERM after containment and
+   preserves the interpreter for drain. Setup or exec failure enters
+   fail-stop and returns -1 with the error. If the tentative child cannot be
    reaped, the supervisor retains its pidfd for release and sets `*pid`
    for the caller to reap. Bend still decides the recorded stop effects. */
 int writ_supervisor_launch_worker(struct writ_supervisor *s, uint32_t worker, const char *path,

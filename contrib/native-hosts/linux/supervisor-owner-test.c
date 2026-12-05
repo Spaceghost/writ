@@ -1085,8 +1085,10 @@ static _Noreturn void crash_owner(char **args)
 #define TEST_WORKER_ID 1001
 static int injected_start_error;
 
-static _Noreturn void identity_worker(const char *target)
+static _Noreturn void identity_worker(const char *target, const char *receipt)
 {
+    int ran = open(receipt, O_WRONLY | O_CLOEXEC);
+    if (ran < 0 || write(ran, "1", 1) != 1 || close(ran)) _exit(20);
     uid_t uid, euid, suid;
     gid_t gid, egid, sgid;
     int death;
@@ -1109,12 +1111,13 @@ static _Noreturn void identity_worker(const char *target)
     for (;;) pause();
 }
 
-static int identity_owner(char **args, int start_error, const char *detail)
+static int identity_owner(char **args, uint32_t worker, uint32_t now, int start_error, const char *detail)
 {
     node = args[0]; bridge = args[1]; module = args[2]; fake = args[3];
     make_records();
     struct scenario s;
-    begin_raw(&s, NULL, 0, 0, NULL);
+    const struct writ_clock_sample sample = at(now);
+    begin_raw(&s, &sample, 1, start_error == EPROTO, NULL);
     struct writ_owner_reply reply;
     if (writ_supervisor_provision(&s.sup, records, "canary", &reply)) die("provision identity fixture");
     int group = open(args[4], O_PATH | O_DIRECTORY | O_CLOEXEC);
@@ -1123,34 +1126,54 @@ static int identity_owner(char **args, int start_error, const char *detail)
     if (writ_supervisor_set_worker_cgroup(&s.sup, group) ||
         writ_supervisor_set_worker_identity(&s.sup, TEST_WORKER_ID, TEST_WORKER_ID)) die("configure worker identity");
 
+    char receipt[4096];
+    const char *tmp = getenv("TMPDIR");
+    int length = snprintf(receipt, sizeof receipt, "%s/writ-worker-exec-XXXXXX", tmp ? tmp : "/tmp");
+    if (length < 0 || (size_t)length >= sizeof receipt) die("worker execution receipt path");
+    int receipt_fd = mkostemp(receipt, O_CLOEXEC);
+    if (receipt_fd < 0 || fchown(receipt_fd, TEST_WORKER_ID, TEST_WORKER_ID)) die("create worker execution receipt");
+
     /* Even a preopened writable migration control must not reach the worker. */
     int control = openat(target, "cgroup.procs", O_WRONLY | O_CLOEXEC);
     int stdin_copy = fcntl(STDIN_FILENO, F_DUPFD_CLOEXEC, 3);
     if (control < 0 || stdin_copy < 0 || dup2(control, STDIN_FILENO) < 0) die("supply worker inheritance fixture");
     pid_t pid = -1;
-    char *argv[] = { "supervisor-owner-worker", "--identity-worker", args[5], NULL };
+    char *argv[] = { "supervisor-owner-worker", "--identity-worker", args[5], receipt, NULL };
     char *envp[] = { NULL };
     const char *path = start_error == ENOENT ? "/proc/self/fd/not-a-program" : "/proc/self/exe";
     if (start_error == EIO || start_error == ETIMEDOUT) injected_start_error = start_error;
-    int pidfd = writ_supervisor_launch_worker(&s.sup, 1, path, argv, envp, &pid);
+    int pidfd = writ_supervisor_launch_worker(&s.sup, worker, path, argv, envp, &pid);
     int saved = errno;
     injected_start_error = 0;
     if (dup2(stdin_copy, STDIN_FILENO) < 0 || close(stdin_copy) || close(control)) die("restore supervisor stdin");
     if (pidfd >= 0) s.w = (struct child){ pidfd, -1, 1 };
-    if (start_error) {
+    struct stat ran;
+    if (start_error == EPERM) {
+        int denied = pidfd == -1 && saved == EPERM && pid == -1 && s.sup.contained && !s.sup.failed &&
+                     s.policy.live && s.clock.next == 1 && s.sup.workers == 1 &&
+                     group_members(group) == 0 && group_members(target) == 0 &&
+                     !fstat(receipt_fd, &ran) && ran.st_size == 0;
+        if (denied && worker == 1)
+            denied = writ_supervisor_drain(&s.sup, &reply) == 0 && is(&reply, WRIT_OWNER_DRAIN_STEP, 1, 1) &&
+                     reply.stop[0] == worker;
+        check(denied, "worker_activation_denied_before_exec", detail);
+    } else if (start_error) {
         check(pidfd == -1 && saved == start_error && pid == -1 && s.sup.workers == 0 &&
-              s.sup.contained && s.sup.failed && group_members(group) == 0 && group_members(target) == 0,
+              s.sup.contained && s.sup.failed && group_members(group) == 0 && group_members(target) == 0 &&
+              !fstat(receipt_fd, &ran) && ran.st_size == 0,
               start_error == EACCES ? "worker_identity_refuses_writable_ancestor" : "worker_identity_reports_start_failure",
               detail);
     } else {
         if (pidfd < 0) { errno = saved; die("launch isolated worker"); }
         siginfo_t info;
         if (waitid(P_PIDFD, (id_t)pidfd, &info, WSTOPPED | WEXITED | WNOWAIT)) die("wait isolated worker probe");
-        check(info.si_code == CLD_STOPPED && group_members(group) == 1 && group_members(target) == 0,
+        check(info.si_code == CLD_STOPPED && s.clock.next == 1 && s.sup.sequence == 2 &&
+              group_members(group) == 1 && group_members(target) == 0 && !fstat(receipt_fd, &ran) && ran.st_size == 1,
               "worker_identity_denies_cgroup_controls", "dedicated credentials and no inherited handles deny the sibling migration controls");
         if (info.si_code != CLD_STOPPED) fprintf(stderr, "isolated worker probe exit %d\n", info.si_status);
     }
     end(&s);
+    if (close(receipt_fd) || unlink(receipt)) die("remove worker execution receipt");
     close(group);
     close(target);
     remove_records();
@@ -1818,8 +1841,8 @@ int __wrap_poll(struct pollfd *fds, nfds_t count, int timeout)
     if (injected_start_error && count == 1 && fds[0].events == POLLIN) {
         struct stat st;
         if (!fstat(fds[0].fd, &st)) {
-            if (injected_start_error == EIO && !timeout && !S_ISFIFO(st.st_mode)) _exit(102);
-            if (injected_start_error == ETIMEDOUT && timeout > 0 && S_ISFIFO(st.st_mode)) {
+            if (injected_start_error == EIO && !timeout && !S_ISSOCK(st.st_mode)) _exit(102);
+            if (injected_start_error == ETIMEDOUT && timeout > 0 && S_ISSOCK(st.st_mode)) {
                 injected_start_error = 0;
                 return 0;
             }
@@ -1896,12 +1919,22 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--worker-tree")) worker_main(1);
     if (argc == 2 && !strcmp(argv[1], "--role")) role_main();
     if (argc == 7 && !strcmp(argv[1], "--crash-owner")) crash_owner(argv + 2);
-    if (argc == 3 && !strcmp(argv[1], "--identity-worker")) identity_worker(argv[2]);
-    if (argc == 8 && !strcmp(argv[1], "--identity-owner")) return identity_owner(argv + 2, 0, NULL);
-    if (argc == 9 && !strcmp(argv[1], "--identity-owner-refuses-migration")) return identity_owner(argv + 2, EACCES, argv[8]);
-    if (argc == 8 && !strcmp(argv[1], "--identity-owner-missing-program")) return identity_owner(argv + 2, ENOENT, "execve failed");
-    if (argc == 8 && !strcmp(argv[1], "--identity-owner-early-exit")) return identity_owner(argv + 2, EIO, "child died before readiness");
-    if (argc == 8 && !strcmp(argv[1], "--identity-owner-timeout")) return identity_owner(argv + 2, ETIMEDOUT, "startup confirmation timed out");
+    if (argc == 4 && !strcmp(argv[1], "--identity-worker")) identity_worker(argv[2], argv[3]);
+    if (argc == 8 && !strcmp(argv[1], "--identity-owner")) return identity_owner(argv + 2, 1, 111, 0, NULL);
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-refuses-migration"))
+        return identity_owner(argv + 2, 1, 111, EACCES, argv[8]);
+    if (argc == 8 && !strcmp(argv[1], "--identity-owner-missing-program"))
+        return identity_owner(argv + 2, 1, 111, ENOENT, "execve failed");
+    if (argc == 8 && !strcmp(argv[1], "--identity-owner-early-exit"))
+        return identity_owner(argv + 2, 1, 111, EIO, "child died before readiness");
+    if (argc == 8 && !strcmp(argv[1], "--identity-owner-timeout"))
+        return identity_owner(argv + 2, 1, 111, ETIMEDOUT, "startup confirmation timed out");
+    if (argc == 8 && !strcmp(argv[1], "--identity-owner-expired"))
+        return identity_owner(argv + 2, 1, 120, EPERM, "running worker lease expired at activation");
+    if (argc == 8 && !strcmp(argv[1], "--identity-owner-unknown-worker"))
+        return identity_owner(argv + 2, 2, 111, EPERM, "worker number has no matching running record");
+    if (argc == 8 && !strcmp(argv[1], "--identity-owner-malformed-admission"))
+        return identity_owner(argv + 2, 1, 111, EPROTO, "peer returned inconsistent activation success");
     setvbuf(stdout, NULL, _IOLBF, 0);
     alarm(TIMEOUT_SECONDS);
     if (argc < 5 || argc > 9 || argv[1][0] != '/' || argv[2][0] != '/' ||

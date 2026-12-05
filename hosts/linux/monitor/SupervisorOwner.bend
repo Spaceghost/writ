@@ -241,6 +241,7 @@ type OwnerInput is Data:
   ControlMessage{fact: C.ChannelFact, bytes: +List<U32>}
   MonitorFrame{bytes: +List<U32>}
   ClockTick{}
+  WorkerStart{id: Nat}
   SessionLost{}
   Drain{}
 
@@ -281,6 +282,7 @@ type OwnerResult is Data:
   Control{handled: Handled}
   Monitor{served: LH.Served}
   CheckedClock{check: ClockCheck}
+  CheckedWorker{state: LH.State, admitted: Bool}
   Cleanup{drain: LH.JointDrain}
 
 def drain_state(drain: LH.JointDrain) -> LH.State:
@@ -310,6 +312,7 @@ def OwnerResult.state(result: OwnerResult) -> LH.State:
     case Control{handled}: Handled.state(handled)
     case Monitor{served}: LH.next(served)
     case CheckedClock{check}: ClockCheck.state(check)
+    case CheckedWorker{state, _}: state
     case Cleanup{drain}: drain_state(drain)
 
 # Public entry point: the only effects the host may execute for one step. A
@@ -319,6 +322,7 @@ def effects(result: OwnerResult) -> +List<P.Effect>:
   match result:
     case Control{_}: []
     case CheckedClock{_}: []
+    case CheckedWorker{_, _}: []
     case Monitor{served}: LH.served_effects(served)
     case Cleanup{drain}: drain_effects(drain)
 
@@ -328,6 +332,7 @@ def requires_containment(result: OwnerResult) -> Bool:
     case Control{RevokeApplied{_}}: True{}
     case Control{Contained{_}}: True{}
     case CheckedClock{ClockContained{_}}: True{}
+    case CheckedWorker{_, False{}}: True{}
     case Monitor{LH.Served{LH.ContainmentRequired{_}}}: True{}
     case Cleanup{_}: True{}
     case _: False{}
@@ -402,6 +407,21 @@ def checked_clock(state: LH.State, sample: LH.ClockSample) -> ClockCheck:
     case _ _:
       ClockContained{LH.Outcome.state(LH.clock_fault(state))}
 
+def running_worker(found: P.WorkerLookup) -> Bool:
+  match found:
+    case P.OneWorker{P.Worker{_, _, _, _, P.Running{}, _, _}}: True{}
+    case _: False{}
+
+# The prepared host child is waiting before exec. Its number must name
+# one existing running worker in a current joint instance.
+def worker_start(check: ClockCheck, id: Nat) -> OwnerResult:
+  match check:
+    case Current{+state, _}:
+      Bool.pick(OwnerResult, Bool.not(LH.standalone(state)) &&
+        running_worker(P.worker_at(P.workers(LH.portable(state)), id)),
+        CheckedWorker{state, True{}}, CheckedWorker{LH.contain_state(state), False{}})
+    case ClockContained{state}: CheckedWorker{state, False{}}
+
 def handle_checked(+roles: C.RoleMap, check: ClockCheck, +fact: C.ChannelFact, +bytes: +List<U32>) -> Handled:
   match check:
     case Current{state, now}:
@@ -421,6 +441,7 @@ def result_of(+roles: C.RoleMap, state: LH.State, event: OwnerInput, sample: LH.
     case ControlMessage{fact, bytes}: Control{handle(roles, state, fact, bytes, sample)}
     case MonitorFrame{bytes}: Monitor{LH.serve(state, bytes, sample, authority)}
     case ClockTick{}: CheckedClock{checked_clock(state, sample)}
+    case WorkerStart{id}: worker_start(checked_clock(state, sample), id)
     case SessionLost{}: Monitor{LH.Served{LH.session_lost(state)}}
     case Drain{}: Cleanup{LH.joint_drain(state)}
 

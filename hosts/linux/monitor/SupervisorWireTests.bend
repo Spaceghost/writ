@@ -159,10 +159,41 @@ def lost_session_drains(+s: JO.Stages) -> Bool:
   String.eq(run(wire(s), [frame("SESSION_LOST", "0", "0", "0", "0", "-"), drain(), drain()]),
     line("1", "SERVED", "1", "-") ++ line("2", "DRAIN_STEP", "1", "S1") ++ line("3", "DRAIN_COMPLETE", "1", "-"))
 
-def lost_session_is_private(+s: JO.Stages) -> Bool:
-  String.eq(run(wire(s), [from_role("1", "111", "53455353494f4e5f4c4f5354")]), line("1", "CONTROL_UNDECODED", "0", "-")) &&
-  stops(s, frame("SESSION_LOST", "0", "1", "0", "0", "-")) &&
+# Keep each full dispatch in its own helper to bound native continuation arity.
+def lost_session_payload_denied(+s: JO.Stages) -> Bool:
+  String.eq(run(wire(s), [from_role("1", "111", "53455353494f4e5f4c4f5354")]), line("1", "CONTROL_UNDECODED", "0", "-"))
+
+def lost_session_role_refused(+s: JO.Stages) -> Bool:
+  stops(s, frame("SESSION_LOST", "0", "1", "0", "0", "-"))
+
+def lost_session_clock_refused(+s: JO.Stages) -> Bool:
   stops(s, frame("SESSION_LOST", "0", "0", "0", "1", "-"))
+
+def lost_session_is_private(+s: JO.Stages) -> Bool:
+  lost_session_payload_denied(s) && lost_session_role_refused(s) && lost_session_clock_refused(s)
+
+def worker_start(id: String, now: String) -> String:
+  frame("WORKER", id, "0", "0", now, "-")
+
+def worker_start_checks_registration(+s: JO.Stages) -> Bool:
+  String.eq(run(wire(s), [worker_start("1", "111"), worker_start("2", "112"), drain()]),
+    line("1", "WORKER_ADMITTED", "0", "-") ++ line("2", "CONTAINED", "1", "-") ++ line("3", "DRAIN_STEP", "1", "S1"))
+
+def worker_start_checks_expiry(+s: JO.Stages) -> Bool:
+  String.eq(run(wire(s), [worker_start("1", "120"), drain()]),
+    line("1", "CONTAINED", "1", "-") ++ line("2", "DRAIN_STEP", "1", "S1"))
+
+def worker_start_payload_denied(+s: JO.Stages) -> Bool:
+  String.eq(run(wire(s), [from_role("1", "111", "574f524b4552")]), line("1", "CONTROL_UNDECODED", "0", "-"))
+
+def worker_start_role_refused(+s: JO.Stages) -> Bool:
+  stops(s, frame("WORKER", "1", "1", "0", "111", "-"))
+
+def worker_start_argument_refused(+s: JO.Stages) -> Bool:
+  stops(s, frame("WORKER", "1", "0", "0", "111", "00"))
+
+def worker_start_is_private(+s: JO.Stages) -> Bool:
+  worker_start_payload_denied(s) && worker_start_role_refused(s) && worker_start_argument_refused(s)
 
 def wire_checks(+s: JO.Stages) -> IO(Unit):
   do IO<Unit>:
@@ -183,7 +214,10 @@ def wire_checks(+s: JO.Stages) -> IO(Unit):
     Test.check(tick_invalid(s), "SupervisorWire clock tick refuses channel identity and payload")
     Test.check(lost_session_drains(s), "SupervisorWire trusted session loss contains and preserves exact drain effects")
     Test.check(lost_session_is_private(s), "SupervisorWire session loss rejects bad framing and cannot come from a channel payload")
-    IO.print("SupervisorWire: 17 checks passed")
+    Test.check(worker_start_checks_registration(s), "SupervisorWire admits only a matching running worker and preserves drain on mismatch")
+    Test.check(worker_start_checks_expiry(s), "SupervisorWire refuses worker activation at the grant boundary")
+    Test.check(worker_start_is_private(s), "SupervisorWire worker activation rejects channel claims and extra fields")
+    IO.print("SupervisorWire: 20 checks passed")
 
 def main() -> IO(Unit):
   wire_checks(JO.owner_stages())

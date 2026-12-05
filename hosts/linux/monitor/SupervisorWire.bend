@@ -41,12 +41,15 @@ import ../../../contrib/rclone/bend/Wire.bend as Wire
 #   CONTROL <verdict> <role> <clock> <now> <payload hex>   one channel datagram
 #   FRAME   0 0 <clock> <now> <payload hex>                one monitor frame
 #   TICK    0 0 <clock> <now> -                          trusted timer sample
+#   WORKER  <id> 0 <clock> <now> -                      prepared worker request
 #   SESSION_LOST 0 0 0 0 -                              trusted lifetime loss
 #   DRAIN   0 0 0 0 -                                      supervisor cleanup
 #   PROVISION <mode> <links> <owner> <euid> <record hex>   protected bootstrap
 #   ROLE    <index> 0 0 0 <program hex>                    may this role program start
 # TICK returns CLOCK_CURRENT or CONTAINED with no effect list. It is sent
 # by the trusted timer over this private pipe, never decoded from a datagram.
+# WORKER returns WORKER_ADMITTED for a current running worker or CONTAINED,
+# with no effect list. Only the trusted supervisor sends this request.
 # SESSION_LOST reports SERVED with containment in the joint owner and no
 # effects. It takes no clock sample and is never decoded from a datagram.
 # For PROVISION the four numeric fields are the configuration file's
@@ -294,6 +297,8 @@ def outcome_name(result: O.OwnerResult) -> String:
     case O.Cleanup{drain}: drain_name(drain)
     case O.CheckedClock{O.Current{_, _}}: "CLOCK_CURRENT"
     case O.CheckedClock{O.ClockContained{_}}: "CONTAINED"
+    case O.CheckedWorker{_, True{}}: "WORKER_ADMITTED"
+    case O.CheckedWorker{_, False{}}: "CONTAINED"
 
 # --- Dispatch ----------------------------------------------------------------------
 
@@ -403,6 +408,11 @@ def tick(+state: State, read: Maybe<&2, LH.ClockSample>) -> Step:
     case Some{reading}: apply(state, O.ClockTick{}, reading)
     case None{}: failed(state, "ERROR")
 
+def worker(+state: State, id: U32, read: Maybe<&2, LH.ClockSample>) -> Step:
+  match read:
+    case Some{reading}: apply(state, O.WorkerStart{U32.to_nat(id)}, reading)
+    case None{}: failed(state, "ERROR")
+
 # The drain takes no clock; the sample passed is never read by `Drain`.
 def command(+state: State, request: Request) -> Step:
   match request:
@@ -412,6 +422,8 @@ def command(+state: State, request: Request) -> Step:
       frame(state, clock, now, argument)
     case Request{"TICK", 0, 0, clock, now, "-"}:
       tick(state, sample(clock, now))
+    case Request{"WORKER", id, 0, clock, now, "-"}:
+      worker(state, id, sample(clock, now))
     case Request{"SESSION_LOST", 0, 0, 0, 0, "-"}:
       apply(state, O.SessionLost{}, LH.UnavailableClock{})
     case Request{"DRAIN", 0, 0, 0, 0, "-"}:

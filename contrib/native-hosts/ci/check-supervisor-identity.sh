@@ -18,7 +18,7 @@ root="/sys/fs/cgroup$relative"
 owner=$1
 shift
 
-for control in protected cgroup.procs cgroup.threads missing-program early-exit timeout; do
+for control in protected cgroup.procs cgroup.threads missing-program early-exit timeout expired unknown-worker malformed-admission; do
   parent="$root/writ-$control"
   worker="$parent/worker"
   target="$parent/target"

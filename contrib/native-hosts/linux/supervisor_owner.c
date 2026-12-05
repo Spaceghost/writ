@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
+#include <sys/socket.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -47,6 +48,7 @@ static const char *const outcome_names[] = {
     [WRIT_OWNER_ROLE_ADMITTED] = "ROLE_ADMITTED",
     [WRIT_OWNER_ROLE_REFUSED] = "ROLE_REFUSED",
     [WRIT_OWNER_CLOCK_CURRENT] = "CLOCK_CURRENT",
+    [WRIT_OWNER_WORKER_ADMITTED] = "WORKER_ADMITTED",
 };
 
 struct writ_clock_sample writ_clock_boottime(void *unused)
@@ -160,7 +162,7 @@ static void register_worker(struct writ_supervisor *s, uint32_t worker, int pidf
 
 static int contain_workers(struct writ_supervisor *s);
 static int fail_stop(struct writ_supervisor *s);
-static int worker_exec_status(int fd);
+static int worker_startup(struct writ_supervisor *s, uint32_t worker, int fd, int *policy_contained);
 
 int writ_supervisor_release(struct writ_supervisor *s)
 {
@@ -212,7 +214,7 @@ int writ_supervisor_add_worker(struct writ_supervisor *s, uint32_t worker, int p
    execve writes its errno there, and a successful execve closes it.
    `program` is the sealed memory file the role child executes. */
 struct child_fds { int input, channel, status, program; };
-struct worker_launch { int group, parent_thread, status; uid_t uid; gid_t gid; };
+struct worker_launch { int group, parent_thread, status, peer; uid_t uid; gid_t gid; };
 
 static int write_exec_status(int fd, int status)
 {
@@ -262,6 +264,7 @@ static _Noreturn void exec_child(pid_t parent, const char *path, char *const arg
 {
     int status = worker ? worker->status : -1;
     int program = -1;
+    if (status >= 0) close(worker->peer);
     if (fds && (status = fcntl(fds->status, F_DUPFD_CLOEXEC, 4)) < 0) child_failed(fds->status);
     if (fds && (program = fcntl(fds->program, F_DUPFD_CLOEXEC, 4)) < 0) child_failed(status);
     struct sigaction dfl;
@@ -304,6 +307,10 @@ static _Noreturn void exec_child(pid_t parent, const char *path, char *const arg
     if (isolated) {
         if (syscall(SYS_close_range, 0u, ~0u, CLOSE_RANGE_CLOEXEC)) child_failed(status);
         if (write_exec_status(status, 0)) _exit(127);
+        char permit;
+        ssize_t got;
+        do got = read(status, &permit, 1); while (got < 0 && errno == EINTR);
+        if (got != 1 || permit != 'G') _exit(127);
     } else if (syscall(SYS_close_range, 3u, ~0u, 0u)) {
         _exit(127);
     }
@@ -338,19 +345,21 @@ static long spawn_child(const char *path, char *const argv[], char *const envp[]
     return child;
 }
 
-static int reject_worker_start(struct writ_supervisor *s, uint32_t worker, int pidfd, pid_t child,
-                               pid_t *pid, int error)
+static int reject_worker_start(struct writ_supervisor *s, int pidfd, pid_t child, pid_t *pid, int error,
+                               int policy_contained)
 {
-    /* Include the tentative child in the bounded containment and keep its
-       pidfd only if the failed launch cannot be reaped here. */
-    register_worker(s, worker, pidfd, 1);
-    (void)fail_stop(s);
+    /* The tentative child is tracked during containment. A valid Bend denial
+       leaves the interpreter available for drain. */
+    if (!policy_contained || contain_workers(s)) (void)fail_stop(s);
     siginfo_t info = {0};
     int waited;
     do waited = waitid(P_PIDFD, (id_t)pidfd, &info, WEXITED | WNOHANG); while (waited < 0 && errno == EINTR);
     if ((waited == 0 && info.si_pid) || (waited < 0 && errno == ECHILD)) {
-        close(pidfd);
-        --s->workers;
+        /* A valid containment reply can still name this worker on drain. */
+        if (!policy_contained || s->failed) {
+            close(pidfd);
+            --s->workers;
+        }
     } else {
         /* An unconfirmed exit remains tracked for release, with a PID the
            caller can use to reap it after cleanup. */
@@ -368,19 +377,20 @@ int writ_supervisor_launch_worker(struct writ_supervisor *s, uint32_t worker, co
        workers stay registered for the owner's drain. */
     if (!s->provisioned || s->contained) { errno = EPERM; return -1; }
     if (worker_room(s, worker)) return -1;
-    struct worker_launch launch = { .group = s->worker_group, .parent_thread = -1, .status = -1,
+    struct worker_launch launch = { .group = s->worker_group, .parent_thread = -1, .status = -1, .peer = -1,
                                     .uid = s->worker_uid, .gid = s->worker_gid };
     int status[2] = { -1, -1 };
     if (launch.uid) {
         launch.parent_thread = (int)syscall(SYS_pidfd_open, syscall(SYS_gettid), PIDFD_THREAD);
         if (launch.parent_thread < 0) return -1;
-        if (pipe2(status, O_CLOEXEC | O_NONBLOCK)) {
+        if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, status)) {
             int saved = errno;
             close(launch.parent_thread);
             errno = saved;
             return -1;
         }
         launch.status = status[1];
+        launch.peer = status[0];
     }
     int pidfd;
     long child = spawn_child(path, argv, envp, NULL, &launch, &pidfd);
@@ -388,15 +398,16 @@ int writ_supervisor_launch_worker(struct writ_supervisor *s, uint32_t worker, co
     if (launch.uid) {
         close(launch.parent_thread);
         close(status[1]);
-        int error = child < 0 ? saved : worker_exec_status(status[0]);
+        if (child >= 0) register_worker(s, worker, pidfd, 1);
+        int policy_contained = 0;
+        int error = child < 0 ? saved : worker_startup(s, worker, status[0], &policy_contained);
         close(status[0]);
         if (child < 0) { errno = error; return -1; }
-        if (error) return reject_worker_start(s, worker, pidfd, (pid_t)child, pid, error);
-    } else if (child < 0) {
-        errno = saved;
-        return -1;
+        if (error) return reject_worker_start(s, pidfd, (pid_t)child, pid, error, policy_contained);
+    } else {
+        if (child < 0) { errno = saved; return -1; }
+        register_worker(s, worker, pidfd, 1);
     }
-    register_worker(s, worker, pidfd, 1);
     *pid = (pid_t)child;
     return pidfd;
 }
@@ -950,14 +961,11 @@ static int stop_wait_remaining(int64_t started)
     return STOP_WAIT_MILLISECONDS - (int)(now - started);
 }
 
-/* The child can write one readiness marker before exec and one errno on
-   failure. Exec closes the pipe, so EOF alone is insufficient. */
-static int worker_exec_status(int fd)
+/* The child reports readiness before waiting for permission. After permission
+   it reports an exec error or closes the descriptor on exec. */
+static int worker_exec_status(int fd, int64_t started, int permitted)
 {
-    int64_t started = stop_clock_ms();
-    if (started < 0) return EIO;
     struct pollfd p = { .fd = fd, .events = POLLIN };
-    int prepared = 0;
     int remaining;
     while ((remaining = stop_wait_remaining(started)) > 0) {
         int ready = poll(&p, 1, remaining);
@@ -965,16 +973,44 @@ static int worker_exec_status(int fd)
         if (ready < 0) return errno;
         if (!ready) return ETIMEDOUT;
         int status;
-        ssize_t got = read(fd, &status, sizeof status);
+        ssize_t got = recv(fd, &status, sizeof status, MSG_DONTWAIT | MSG_TRUNC);
         if (got < 0 && (errno == EINTR || errno == EAGAIN)) continue;
         if (got < 0) return errno;
-        if (!got) return prepared ? 0 : EIO;
+        if (!got) return permitted ? 0 : EIO;
         if (got != (ssize_t)sizeof status || status < 0) return EPROTO;
         if (status) return status;
-        if (prepared) return EPROTO;
-        prepared = 1;
+        return permitted ? EPROTO : 0;
     }
     return ETIMEDOUT;
+}
+
+static int worker_admission_outcome(enum writ_owner_outcome outcome)
+{
+    return outcome == WRIT_OWNER_WORKER_ADMITTED || outcome == WRIT_OWNER_CONTAINED;
+}
+
+static int worker_startup(struct writ_supervisor *s, uint32_t worker, int fd, int *policy_contained)
+{
+    int64_t started = stop_clock_ms();
+    if (started < 0) return EIO;
+    int error = worker_exec_status(fd, started, 0);
+    if (error) return error;
+
+    struct writ_clock_sample sample = s->clock(s->clock_context);
+    if ((unsigned int)sample.kind > WRIT_CLOCK_OVERFLOW) return EPROTO;
+    uint32_t now = sample.kind == WRIT_CLOCK_READING ? sample.now : 0;
+    char frame[64];
+    int length = snprintf(frame, sizeof frame, "LINUXSUP1\tWORKER\t%" PRIu32 "\t0\t%u\t%" PRIu32 "\t-\n",
+                          worker, (unsigned int)sample.kind, now);
+    if (length < 0 || (size_t)length >= sizeof frame) return EPROTO;
+    struct writ_owner_reply reply;
+    if (call(s, frame, (size_t)length, &reply, worker_admission_outcome)) return EPROTO;
+    if (reply.stops || reply.contain != (reply.outcome == WRIT_OWNER_CONTAINED)) return EPROTO;
+    if (reply.contain) { *policy_contained = 1; return EPERM; }
+
+    if (!stop_wait_remaining(started)) return ETIMEDOUT;
+    if (send(fd, "G", 1, MSG_NOSIGNAL | MSG_DONTWAIT) != 1) return EIO;
+    return worker_exec_status(fd, started, 1);
 }
 
 static int wait_worker_exit(int pidfd, int64_t started)

@@ -455,6 +455,12 @@ death before the readiness marker and timeout. Each failure enters
 fail-stop. The host remains responsible for the worker identity's
 delegation and any additional confinement.
 
+The dedicated worker waits before exec for a private `WORKER_ADMITTED`
+reply. The Bend wire checks cover the exact running worker number, expiry
+at the lease boundary, and rejection of channel-supplied worker requests.
+The native identity fixture covers both Bend denials before exec, exact
+drain after expiry, and fail-stop on an inconsistent admission reply.
+
 `worker_cgroup_empties_on_release` verifies that terminal release confirms
 the exit of an orphan whose registered parent was already reaped.
 `failed_release_retains_supervisor_handles` and

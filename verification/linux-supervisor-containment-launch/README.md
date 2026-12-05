@@ -302,6 +302,26 @@ The normal unisolated launch keeps its asynchronous exit-status contract.
 All six dedicated-launch cases passed in a fresh Fedora 44 guest. The
 104 ordinary supervisor and service checks passed locally.
 
+## Dedicated worker activation in Bend
+
+A dedicated worker finishes the trusted prelude and waits for the native
+supervisor before executing. The supervisor sends the worker number and a
+fresh clock sample to Bend. The fixture checks current worker 1 at time
+111, the same worker at its expiry at 120, and an unknown worker number.
+Only the current worker executes. Both denials contain the group and
+leave Bend available for cleanup. The expired-worker case also executes
+the exact `S1` drain against the retained, exited pidfd. A contradictory
+admission reply stops the interpreter and leaves the group empty.
+The fixture verifies that the worker's first write happens only in the
+admitted case. All nine dedicated launch cases passed in a Fedora 44 guest.
+
+The session-loss and worker-activation framing checks use one dispatch
+case per helper. The earlier combined session-loss check hit the Bend
+native continuation arity limit in Fedora CI. Splitting the check retains
+the same assertions and order. Native C generation passed for the full
+suite, and all 20 wire checks produced byte-identical native and Bend
+output.
+
 ## Worker lifetime loss
 
 The wait loop observes a reaped worker's retained pidfd. In the ungrouped
