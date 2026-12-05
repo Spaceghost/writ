@@ -20,7 +20,7 @@ owner=$1
 shift
 
 for control in protected cgroup.procs cgroup.threads missing-task-limit unlimited-tasks writable-task-limit \
-               missing-image-pin different-image-pin invalid-program early-exit timeout \
+               namespace-denied missing-image-pin different-image-pin invalid-program early-exit timeout \
                policy-timeout expired unknown-worker malformed-admission \
                clock-advances clock-crosses-expiry clock-unavailable worker-exit interpreter-exit role-exit; do
   parent="$root/writ-$control"
@@ -41,6 +41,9 @@ for control in protected cgroup.procs cgroup.threads missing-task-limit unlimite
     protected)
       "$owner" --identity-owner "$@" "$worker" "$target"
       grep -qx 'max 1' "$worker/pids.events"
+      ;;
+    namespace-denied)
+      setpriv --bounding-set=-sys_admin -- "$owner" --identity-owner-namespace-denied "$@" "$worker" "$target"
       ;;
     cgroup.*)
       chown 1001:1001 "$parent/$control"

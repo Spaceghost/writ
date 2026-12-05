@@ -413,3 +413,20 @@ With `pids.max=1`, the authorized image runs and the worker's single fork
 attempt returns `EAGAIN`. The launcher confirms a matching event in the
 worker cgroup's `pids.events`. The host configures and maintains the limit.
 See the [kernel PID controller documentation](https://docs.kernel.org/admin-guide/cgroup-v2.html#pid).
+
+## Dedicated worker network and IPC namespaces
+
+The dedicated child creates private network and IPC namespaces before it
+drops capabilities and reports readiness. The launcher opens a TCP
+listener on loopback and creates a System V message queue that the worker
+UID could ordinarily read. The executed probe cannot connect to the
+listener or query the queue ID. Another launch drops `CAP_SYS_ADMIN`
+before setup. The kernel refuses namespace creation and the supervisor
+contains the launch without taking a clock sample or running the sealed
+image. All 23 dedicated launch checks passed in a disposable Fedora
+guest. Removing either namespace flag separately made the corresponding
+loopback or queue check fail.
+
+Filesystem Unix sockets and shared files still require a filesystem
+confinement profile. See [Linux network namespaces](https://man7.org/linux/man-pages/man7/network_namespaces.7.html)
+and [Linux IPC namespaces](https://man7.org/linux/man-pages/man7/ipc_namespaces.7.html).

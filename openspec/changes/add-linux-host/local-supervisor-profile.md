@@ -331,9 +331,11 @@ The child executes that copy with `execveat`. A source file change after
 pinning leaves the executable image intact. Dedicated activation requires a
 version 5 record, which also signs the worker image SHA-256. Version 4 still
 provisions the administrative roles. The host owns the ELF interpreter and
-libraries and the argument and environment policy. The worker enters the cgroup at clone time,
-clears supplementary groups and capabilities, enables `no_new_privs`,
-re-arms the parent-death signal and checks the launch thread's pidfd. It
+libraries and the argument and environment policy. The worker enters the
+cgroup at clone time. The trusted prelude creates private network and IPC
+namespaces before it clears supplementary groups and capabilities, enables
+`no_new_privs`, re-arms the parent-death signal and checks the launch
+thread's pidfd. It
 starts in its filesystem root and a new session without a controlling
 terminal. It closes inherited descriptors on exec. Before execution it checks `cgroup.procs` and `cgroup.threads`
 on the supplied group and each ancestor in the same mount under the final
@@ -365,7 +367,8 @@ or inconsistent policy reply instead enters fail-stop.
 The host must reserve the UID, preserve the task limit and control
 permissions after launch, and account for any other mounted view of the
 hierarchy.
-The host also owns other I/O restrictions and session binding.
+The host also owns remaining I/O restrictions, including access to
+filesystem Unix sockets and shared files, and session binding.
 See the [kernel's cgroup delegation rules](https://docs.kernel.org/admin-guide/cgroup-v2.html#delegation-containment).
 
 Terminal supervisor release also closes intake and confirms worker exit

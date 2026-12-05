@@ -160,9 +160,11 @@ int writ_supervisor_set_worker_cgroup(struct writ_supervisor *s, int dirfd);
    reserve the identity for the worker and keep cgroup migration controls
    unwritable by it. Dedicated launch requires a finite, positive pids.max
    in the worker cgroup that the worker can read and cannot write. The host
-   sets and maintains that limit. The child clears supplementary groups and capabilities,
-   enables no_new_privs, restores its parent-death signal and checks the
-   original launch thread through a thread pidfd. It also rejects writable
+   sets and maintains that limit. The host grants the launcher permission
+   to create network and IPC namespaces. The child creates both before it
+   clears supplementary groups and capabilities, enables no_new_privs,
+   restores its parent-death signal and checks the original launch thread
+   through a thread pidfd. It also rejects writable
    migration controls on its cgroup and ancestors in the supplied mount.
    It inherits no descriptors.
    Setup and exec failures are reported to the caller before launch succeeds. */

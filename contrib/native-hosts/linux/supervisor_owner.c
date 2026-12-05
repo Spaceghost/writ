@@ -305,6 +305,9 @@ static _Noreturn void exec_child(pid_t parent, const char *path, char *const arg
     if (getppid() != parent) { errno = ESRCH; child_failed(status); }
     int isolated = worker && worker->uid;
     if (isolated) {
+        /* Create empty network and IPC namespaces while the trusted
+           prelude still has the capability to create them. */
+        if (syscall(SYS_unshare, CLONE_NEWNET | CLONE_NEWIPC)) child_failed(status);
         if (writ_drop_worker_identity(worker->uid, worker->gid, parent)) child_failed(status);
         /* A credential change clears PDEATHSIG. Check the original thread
            after rearming it, even if another thread has become our parent. */

@@ -39,12 +39,14 @@
 #include <fcntl.h>
 #include <linux/capability.h>
 #include <linux/sched.h>
+#include <netinet/in.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/msg.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -1153,7 +1155,43 @@ static _Noreturn void crash_owner(char **args)
 static int injected_start_error;
 static int watch_start_policy_wait, start_policy_wait_ms;
 
-static _Noreturn void identity_worker(const char *target, const char *receipt)
+static struct sockaddr_in fixture_loopback(uint16_t port)
+{
+    return (struct sockaddr_in){ .sin_family = AF_INET, .sin_port = htons(port),
+                                 .sin_addr = { .s_addr = htonl(INADDR_LOOPBACK) } };
+}
+
+static int open_fixture_listener(uint16_t *port)
+{
+    struct sockaddr_in address = fixture_loopback(0);
+    socklen_t size = sizeof address;
+    int listener = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (listener < 0 || bind(listener, (struct sockaddr *)&address, sizeof address) ||
+        listen(listener, 1) || getsockname(listener, (struct sockaddr *)&address, &size)) die("create launcher listener");
+    *port = ntohs(address.sin_port);
+    return listener;
+}
+
+static int fixture_queue = -1;
+
+static void discard_fixture_queue(void)
+{
+    if (fixture_queue >= 0) (void)msgctl(fixture_queue, IPC_RMID, NULL);
+}
+
+static void check_worker_namespaces(uint16_t port, int queue)
+{
+    struct sockaddr_in address = fixture_loopback(port);
+    int client = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (client < 0) _exit(31);
+    if (!connect(client, (struct sockaddr *)&address, sizeof address) ||
+        (errno != ENETUNREACH && errno != ECONNREFUSED)) _exit(32);
+    if (close(client)) _exit(33);
+    struct msqid_ds info;
+    if (msgctl(queue, IPC_STAT, &info) == 0 || errno != EINVAL) _exit(34);
+}
+
+static _Noreturn void identity_worker(const char *target, const char *receipt, const char *port, const char *queue)
 {
     int ran = open(receipt, O_WRONLY | O_CLOEXEC);
     if (ran < 0 || write(ran, "1", 1) != 1 || close(ran)) _exit(20);
@@ -1179,6 +1217,7 @@ static _Noreturn void identity_worker(const char *target, const char *receipt)
     if (openat(group, "cgroup.procs", O_WRONLY | O_CLOEXEC) >= 0 || errno != EACCES ||
         openat(group, "cgroup.threads", O_WRONLY | O_CLOEXEC) >= 0 || errno != EACCES) _exit(25);
     if (close(group)) _exit(26);
+    if (port) check_worker_namespaces((uint16_t)strtoul(port, NULL, 10), (int)strtol(queue, NULL, 10));
     /* The group's one-task limit includes this process. */
     pid_t unexpected = fork();
     if (!unexpected) _exit(0);
@@ -1220,7 +1259,8 @@ static struct writ_clock_sample lose_lifetime_after_admission(void *context)
 }
 
 static int identity_owner(char **args, uint32_t worker, const struct writ_clock_sample *samples,
-                          size_t sample_count, int start_error, const char *detail, int lose_role, const char *record)
+                          size_t sample_count, int start_error, const char *detail, int lose_role, const char *record,
+                          int namespace_setup_refused)
 {
     node = args[0]; bridge = args[1]; module = args[2]; fake = args[3];
     make_records();
@@ -1296,11 +1336,19 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
     int receipt_fd = mkostemp(receipt, O_CLOEXEC);
     if (receipt_fd < 0 || fchown(receipt_fd, TEST_WORKER_ID, TEST_WORKER_ID)) die("create worker execution receipt");
 
-    int cwd = -1, tty = -1;
+    int cwd = -1, tty = -1, listener = -1;
+    char port_arg[16], queue_arg[16];
     if (replace_path) {
         cwd = open(".", O_PATH | O_DIRECTORY | O_CLOEXEC);
         if (cwd < 0 || fchdir(records)) die("supply launcher working directory");
         tty = attach_fixture_tty();
+        uint16_t port;
+        listener = open_fixture_listener(&port);
+        if (atexit(discard_fixture_queue)) die("register launcher queue cleanup");
+        fixture_queue = msgget(IPC_PRIVATE, IPC_CREAT | 0644);
+        if (fixture_queue < 0) die("create launcher message queue");
+        snprintf(port_arg, sizeof port_arg, "%u", (unsigned int)port);
+        snprintf(queue_arg, sizeof queue_arg, "%d", fixture_queue);
     }
 
     /* Even a preopened writable migration control must not reach the worker. */
@@ -1308,7 +1356,8 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
     int stdin_copy = fcntl(STDIN_FILENO, F_DUPFD_CLOEXEC, 3);
     if (control < 0 || stdin_copy < 0 || dup2(control, STDIN_FILENO) < 0) die("supply worker inheritance fixture");
     pid_t pid = -1;
-    char *argv[] = { "supervisor-owner-worker", "--identity-worker", args[5], receipt, NULL };
+    char *argv[] = { "supervisor-owner-worker", "--identity-worker", args[5], receipt,
+                     replace_path ? port_arg : NULL, replace_path ? queue_arg : NULL, NULL };
     char *envp[] = { NULL };
     if (start_error == EIO || (start_error == ETIMEDOUT && !stalled_policy)) injected_start_error = start_error;
     watch_start_policy_wait = stalled_policy;
@@ -1321,7 +1370,7 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
     if (cwd >= 0 && (fchdir(cwd) || close(cwd))) die("restore supervisor working directory");
     if (pidfd >= 0) s.w = (struct child){ pidfd, -1, 1 };
     struct stat ran;
-    if (start_error == EPERM || start_error == ESTALE) {
+    if ((start_error == EPERM && !namespace_setup_refused) || start_error == ESTALE) {
         size_t registered = start_error == ESTALE && !lose_role ? 2u : 1u;
         int denied = pidfd == -1 && saved == start_error && pid == -1 && s.sup.contained && !s.sup.failed &&
                      s.policy.live && s.clock.next == sample_count && s.sup.sequence == before + sample_count &&
@@ -1337,7 +1386,9 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
         int denied_prelude = start_error == EACCES || start_error == ENOENT || start_error == ERANGE;
         const char *check_name = denied_prelude ? "worker_identity_refuses_cgroup_configuration" :
                                                  "worker_identity_reports_start_failure";
-        int checked_before_admission = !denied_prelude || (s.sup.sequence == before && s.clock.next == 0);
+        if (namespace_setup_refused) check_name = "worker_identity_refuses_namespace_setup";
+        int checked_before_admission = !(denied_prelude || namespace_setup_refused) ||
+                                       (s.sup.sequence == before && s.clock.next == 0);
         if (stalled_policy) printf("INFO worker admission pipe wait %d milliseconds\n", start_policy_wait_ms);
         check(pidfd == -1 && saved == start_error && pid == -1 && s.sup.workers == 0 &&
               s.sup.contained && s.sup.failed && group_members(group) == 0 && group_members(target) == 0 &&
@@ -1350,11 +1401,14 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
         check(info.si_code == CLD_STOPPED && s.clock.next == sample_count && s.sup.sequence == sample_count &&
               group_members(group) == 1 && group_members(target) == 0 && !fstat(receipt_fd, &ran) && ran.st_size == 1,
               sample_count == 2 ? "worker_identity_denies_cgroup_controls" : "worker_activation_rechecks_current_clock",
-              detail ? detail : "worker runs the sealed image and the cgroup denies a second task");
+              detail ? detail : "sealed worker cannot reach launcher loopback or IPC and the cgroup denies a second task");
         if (info.si_code != CLD_STOPPED) fprintf(stderr, "isolated worker probe exit %d\n", info.si_status);
     }
     end(&s);
     retire(&existing);
+    if (listener >= 0 && close(listener)) die("close launcher listener");
+    if (fixture_queue >= 0 && msgctl(fixture_queue, IPC_RMID, NULL)) die("remove launcher message queue");
+    fixture_queue = -1;
     /* Closing the pty master can send SIGHUP to the launcher. */
     if (tty >= 0) {
         if (signal(SIGHUP, SIG_IGN) == SIG_ERR || close(tty)) die("close launcher tty");
@@ -1369,25 +1423,31 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
 static int identity_at(char **args, uint32_t worker, uint32_t now, int error, const char *detail)
 {
     const struct writ_clock_sample samples[] = { at(now), at(now) };
-    return identity_owner(args, worker, samples, error == EPERM ? 1u : 2u, error, detail, 0, NULL);
+    return identity_owner(args, worker, samples, error == EPERM ? 1u : 2u, error, detail, 0, NULL, 0);
 }
 
 static int identity_unapproved_image(char **args, const char *record, const char *detail)
 {
     const struct writ_clock_sample samples[] = { at(111) };
-    return identity_owner(args, 1, samples, 1, EPERM, detail, 0, record);
+    return identity_owner(args, 1, samples, 1, EPERM, detail, 0, record, 0);
+}
+
+static int identity_namespace_denied(char **args)
+{
+    const struct writ_clock_sample samples[] = { at(111) };
+    return identity_owner(args, 1, samples, 1, EPERM, "kernel denied namespace setup without CAP_SYS_ADMIN", 0, NULL, 1);
 }
 
 static int identity_clock_changes(char **args, struct writ_clock_sample next, int error, const char *detail)
 {
     const struct writ_clock_sample samples[] = { at(111), next, next };
-    return identity_owner(args, 1, samples, error ? 2u : 3u, error, detail, 0, NULL);
+    return identity_owner(args, 1, samples, error ? 2u : 3u, error, detail, 0, NULL, 0);
 }
 
 static int identity_role_exits(char **args)
 {
     const struct writ_clock_sample samples[] = { at(111), at(111) };
-    return identity_owner(args, 1, samples, 2, ESTALE, "an admitted role exited after worker admission", 1, NULL);
+    return identity_owner(args, 1, samples, 2, ESTALE, "an admitted role exited after worker admission", 1, NULL, 0);
 }
 
 static void release_retries_unconfirmed_exit(void)
@@ -2135,10 +2195,13 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--worker-tree")) worker_main(1);
     if (argc == 2 && !strcmp(argv[1], "--role")) role_main();
     if (argc == 7 && !strcmp(argv[1], "--crash-owner")) crash_owner(argv + 2);
-    if (argc == 4 && !strcmp(argv[1], "--identity-worker")) identity_worker(argv[2], argv[3]);
+    if ((argc == 4 || argc == 6) && !strcmp(argv[1], "--identity-worker"))
+        identity_worker(argv[2], argv[3], argc == 6 ? argv[4] : NULL, argc == 6 ? argv[5] : NULL);
     if (argc == 8 && !strcmp(argv[1], "--identity-owner")) return identity_at(argv + 2, 1, 111, 0, NULL);
     if (argc == 9 && !strcmp(argv[1], "--identity-owner-refuses-migration"))
         return identity_at(argv + 2, 1, 111, EACCES, argv[8]);
+    if (argc == 8 && !strcmp(argv[1], "--identity-owner-namespace-denied"))
+        return identity_namespace_denied(argv + 2);
     if (argc == 8 && !strcmp(argv[1], "--identity-owner-missing-task-limit"))
         return identity_at(argv + 2, 1, 111, ENOENT, "worker cgroup has no pids.max control");
     if (argc == 8 && !strcmp(argv[1], "--identity-owner-unlimited-tasks"))
