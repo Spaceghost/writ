@@ -489,7 +489,11 @@ handles. A real bind mount hides a marker file in the launcher. The
 worker sees the underlying marker and cannot read the file on the bind
 mount. The identity fixture tracks the executed probe's first fork attempt
 through the cgroup PID event counter. Successful launches increment it
-once and refused launches leave it at zero.
+once and refused launches leave it at zero. In the positive fixture, the
+worker also attempts a harmless signal against a live process with the same
+UID outside its Landlock domain. The raw PID and pidfd routes both return
+`EPERM`. The supervisor then contains and reaps the worker through its
+owned pidfd.
 
 The dedicated worker waits before exec for a private `WORKER_ADMITTED`
 reply. The Bend wire checks cover the exact running worker number, expiry

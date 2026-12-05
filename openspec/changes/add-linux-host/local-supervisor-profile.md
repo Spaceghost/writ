@@ -347,9 +347,11 @@ worker credentials, and exits if write denial cannot be confirmed.
 The host sets a finite positive `pids.max` in the worker cgroup. The
 prelude verifies that limit using the worker's final credentials and
 requires read access and write denial before reporting readiness. It also
-requires Landlock ABI 9 with the pathname Unix socket right enabled and
-no exception rules. The installed domain denies resolving pathname
-sockets created outside the domain.
+requires Landlock ABI 9 with the pathname Unix socket right and signal
+scope enabled. Each launch gets its own domain. Pathname sockets created
+outside the domain are inaccessible, and the worker can send signals only
+within its own domain or a nested domain. The supervisor still signals
+workers through its retained pidfds.
 The dedicated launch waits on a close-on-exec socket. After the trusted
 prelude reports readiness, the supervisor samples the clock and sends
 `WORKER` over the private pipe with the measured digest of the sealed image.

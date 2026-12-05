@@ -485,3 +485,15 @@ cases where the child cgroup has a missing or unlimited task limit. All
 `MOUNT_ATTR_RDONLY` made the write-open probe fail.
 See [Linux mount attributes](https://man7.org/linux/man-pages/man2/mount_setattr.2.html)
 and [the cgroup PID controller](https://docs.kernel.org/admin-guide/cgroup-v2.html#pid).
+
+## Dedicated worker signal scope
+
+Each dedicated launch installs `LANDLOCK_SCOPE_SIGNAL` in its existing
+Landlock ruleset before reporting readiness. Workers can signal processes
+within their own or a nested domain. The fixture creates an owned same-UID
+process outside the worker's domain that ignores `SIGUSR1`. The worker
+gets `EPERM` from both `kill` and `pidfd_send_signal`. The supervisor's
+own pidfd-based containment and reaping still work. All 26 dedicated
+launch checks passed in Fedora. Removing the signal scope made both
+probes fail in separate runs.
+See [Landlock IPC scoping](https://docs.kernel.org/userspace-api/landlock.html#ipc-scoping).

@@ -30,6 +30,7 @@
    system call failed; 77 a required kernel feature is missing. */
 #define _GNU_SOURCE
 #include "supervisor_owner.h"
+#include "worker_identity.h"
 #include "sha256.h"
 
 #include <openssl/evp.h>
@@ -40,6 +41,7 @@
 #include <linux/capability.h>
 #include <linux/filter.h>
 #include <linux/sched.h>
+#include <limits.h>
 #include <linux/seccomp.h>
 #include <netinet/in.h>
 #include <poll.h>
@@ -1236,7 +1238,43 @@ static void check_worker_ipc(const char *probe_path, uint16_t port, int queue)
     if (close(client)) _exit(37);
 }
 
-static _Noreturn void identity_worker(const char *host_probe_path, const char *probe_path, const char *port, const char *queue)
+/* The fixture owns a live process with the worker's UID outside its
+   Landlock domain. SIGUSR1 is deliberately harmless in that process. */
+static struct child spawn_signal_peer(pid_t *number)
+{
+    pid_t parent = getpid();
+    pid_t pid = fork();
+    if (pid < 0) die("fork signal peer");
+    if (pid == 0) {
+        if (writ_drop_worker_identity(TEST_WORKER_ID, TEST_WORKER_ID, parent) ||
+            signal(SIGUSR1, SIG_IGN) == SIG_ERR || syscall(SYS_close_range, 0u, ~0u, 0u)) _exit(40);
+        raise(SIGSTOP);
+        for (;;) pause();
+    }
+    int pidfd = (int)syscall(SYS_pidfd_open, pid, 0);
+    if (pidfd < 0) die("open signal peer pidfd");
+    siginfo_t info;
+    if (waitid(P_PIDFD, (id_t)pidfd, &info, WSTOPPED | WEXITED | WNOWAIT) || info.si_code != CLD_STOPPED)
+        die("verify fixture signal peer");
+    *number = pid;
+    return (struct child){ pidfd, -1, 0 };
+}
+
+static void check_worker_signal_scope(const char *process)
+{
+    char *end;
+    long number = strtol(process, &end, 10);
+    if (*end || number <= 0 || number > INT_MAX) _exit(41);
+    pid_t peer = (pid_t)number;
+    if (!kill(peer, SIGUSR1) || errno != EPERM) _exit(42);
+    int pidfd = (int)syscall(SYS_pidfd_open, peer, 0);
+    if (pidfd < 0) _exit(43);
+    if (!syscall(SYS_pidfd_send_signal, pidfd, SIGUSR1, NULL, 0) || errno != EPERM) _exit(44);
+    if (close(pidfd)) _exit(45);
+}
+
+static _Noreturn void identity_worker(const char *host_probe_path, const char *probe_path, const char *port,
+                                      const char *queue, const char *signal_peer)
 {
     /* Record entry into the executed image in the owning cgroup. The
        fixture's one-task limit denies the extra task. */
@@ -1279,6 +1317,7 @@ static _Noreturn void identity_worker(const char *host_probe_path, const char *p
     if (runtime_file < 0 || read(runtime_file, &marker, 1) != 1 || marker != 'r' || close(runtime_file))
         _exit(38);
     if (port) check_worker_ipc(probe_path, (uint16_t)strtoul(port, NULL, 10), (int)strtol(queue, NULL, 10));
+    if (signal_peer) check_worker_signal_scope(signal_peer);
     raise(SIGSTOP);
     for (;;) pause();
 }
@@ -1413,7 +1452,8 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
 
     int cwd = -1, tty = -1, listener = -1, pathname_listener = -1;
     struct sockaddr_un pathname;
-    char port_arg[16], queue_arg[16];
+    struct child signal_peer = { -1, -1, 0 };
+    char port_arg[16], queue_arg[16], peer_arg[16];
     if (replace_path) {
         cwd = open(".", O_PATH | O_DIRECTORY | O_CLOEXEC);
         if (cwd < 0 || fchdir(records)) die("supply launcher working directory");
@@ -1427,6 +1467,9 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
         if (fixture_queue < 0) die("create launcher message queue");
         snprintf(port_arg, sizeof port_arg, "%u", (unsigned int)port);
         snprintf(queue_arg, sizeof queue_arg, "%d", fixture_queue);
+        pid_t peer_pid;
+        signal_peer = spawn_signal_peer(&peer_pid);
+        snprintf(peer_arg, sizeof peer_arg, "%d", peer_pid);
     }
 
     /* Even a preopened writable migration control must not reach the worker. */
@@ -1435,7 +1478,8 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
     if (control < 0 || stdin_copy < 0 || dup2(control, STDIN_FILENO) < 0) die("supply worker inheritance fixture");
     pid_t pid = -1;
     char *argv[] = { "supervisor-owner-worker", "--identity-worker", probe_path, inside_probe_path,
-                     replace_path ? port_arg : NULL, replace_path ? queue_arg : NULL, NULL };
+                     replace_path ? port_arg : NULL, replace_path ? queue_arg : NULL,
+                     replace_path ? peer_arg : NULL, NULL };
     char *envp[] = { NULL };
     if (start_error == EIO || (start_error == ETIMEDOUT && !stalled_policy)) injected_start_error = start_error;
     watch_start_policy_wait = stalled_policy;
@@ -1479,11 +1523,12 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
         check(info.si_code == CLD_STOPPED && s.clock.next == sample_count && s.sup.sequence == sample_count &&
               group_members(group) == 1 && group_members(target) == 0,
               sample_count == 2 ? "worker_identity_denies_cgroup_controls" : "worker_activation_rechecks_current_clock",
-              detail ? detail : "worker can read its runtime file and writing it returns EROFS");
+              detail ? detail : "worker cannot signal a same-UID process outside its Landlock domain");
         if (info.si_code != CLD_STOPPED) fprintf(stderr, "isolated worker probe exit %d\n", info.si_status);
     }
     end(&s);
     retire(&existing);
+    retire(&signal_peer);
     if (listener >= 0 && close(listener)) die("close launcher listener");
     if (pathname_listener >= 0 && (close(pathname_listener) || unlink(pathname.sun_path)))
         die("close launcher pathname listener");
@@ -2275,8 +2320,10 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--worker-tree")) worker_main(1);
     if (argc == 2 && !strcmp(argv[1], "--role")) role_main();
     if (argc == 7 && !strcmp(argv[1], "--crash-owner")) crash_owner(argv + 2);
-    if ((argc == 4 || argc == 6) && !strcmp(argv[1], "--identity-worker"))
-        identity_worker(argv[2], argv[3], argc == 6 ? argv[4] : NULL, argc == 6 ? argv[5] : NULL);
+    if (argc == 4 && !strcmp(argv[1], "--identity-worker"))
+        identity_worker(argv[2], argv[3], NULL, NULL, NULL);
+    if (argc == 7 && !strcmp(argv[1], "--identity-worker"))
+        identity_worker(argv[2], argv[3], argv[4], argv[5], argv[6]);
     if (argc == 9 && !strcmp(argv[1], "--identity-owner")) return identity_at(argv + 2, 1, 111, 0, NULL);
     if (argc == 10 && !strcmp(argv[1], "--identity-owner-refuses-migration"))
         return identity_at(argv + 2, 1, 111, EACCES, argv[9]);

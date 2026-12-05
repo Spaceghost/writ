@@ -308,15 +308,26 @@ static int worker_task_limit_protected(int group)
 #define LANDLOCK_ACCESS_FS_RESOLVE_UNIX (1ULL << 16)
 #endif
 
-/* A private network namespace still shares pathname sockets. A Landlock
-   domain without exceptions denies sockets created outside that domain. */
-static int restrict_worker_pathname_sockets(void)
+#ifndef LANDLOCK_SCOPE_SIGNAL
+#define LANDLOCK_SCOPE_SIGNAL (1ULL << 1)
+#endif
+
+/* Use the stable UAPI prefix through `scoped` even with older build headers.
+   The ABI check applies to the running kernel. */
+static int restrict_worker_ipc(void)
 {
     long abi = syscall(SYS_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION);
     if (abi < 0) return -1;
     if (abi < 9) { errno = EOPNOTSUPP; return -1; }
-    const struct landlock_ruleset_attr rules = { .handled_access_fs = LANDLOCK_ACCESS_FS_RESOLVE_UNIX };
-    int fd = (int)syscall(SYS_landlock_create_ruleset, &rules, sizeof rules.handled_access_fs, 0);
+    const struct {
+        uint64_t handled_access_fs;
+        uint64_t handled_access_net;
+        uint64_t scoped;
+    } rules = {
+        .handled_access_fs = LANDLOCK_ACCESS_FS_RESOLVE_UNIX,
+        .scoped = LANDLOCK_SCOPE_SIGNAL,
+    };
+    int fd = (int)syscall(SYS_landlock_create_ruleset, &rules, sizeof rules, 0);
     if (fd < 0) return -1;
     long result = syscall(SYS_landlock_restrict_self, fd, 0);
     int saved = errno;
@@ -375,7 +386,7 @@ static _Noreturn void exec_child(pid_t parent, const char *path, char *const arg
         /* Closing descriptors leaves the inherited controlling tty. */
         if (setsid() < 0) child_failed(status);
         if (!worker_migration_controls_protected(worker->group)) { errno = EACCES; child_failed(status); }
-        if (worker_task_limit_protected(worker->group) || restrict_worker_pathname_sockets()) child_failed(status);
+        if (worker_task_limit_protected(worker->group) || restrict_worker_ipc()) child_failed(status);
     }
     sigset_t none;
     sigemptyset(&none);
