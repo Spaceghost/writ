@@ -556,16 +556,17 @@ path. The codec also checks all eight code words and the destination object
 version in the reconciliation record.
 
 `worker_input_handoff` runs the compiled Bend owner and a separately
-confined process. The worker verifies its input is initially empty and
-receive-only. Before reading any bytes, it verifies that fork, socket creation
-for Unix, IPv4 and IPv6, and Unix socketpair creation all return `EPERM`.
+confined process. The worker verifies its input socket is initially empty
+and receive-only. It checks that fork, Unix, IPv4 and IPv6 socket creation,
+Unix socketpair creation, and `recvmsg` outside fd 0 return `EPERM`.
 The supervisor refuses a substituted session or generation and rejects a
-mutable file before asking Bend. The accepted case
-reads the exact sealed bytes, including an embedded zero, and then EOF.
-Without a Barrier, the worker sees only EOF. Lease expiry contains and
-preserves drain. A clock change after the effect is consumed stops the
-instance before sending bytes. The fixture uses synthetic authority and
-object binding.
+mutable file before asking Bend. The accepted case receives one read-only
+descriptor, reads and compares 8 MiB plus 17 bytes from offset zero, and
+checks EOF on both the file and the input socket. The staging writer's
+offset stays at the end of the file. Without a Barrier, the worker sees only
+socket EOF. Lease expiry contains and preserves drain. A clock change after
+the effect is consumed stops the instance before passing the descriptor.
+The fixture uses synthetic authority and object binding.
 
 The provisioning fixture verifies that changing the input digest or
 the service UID invalidates the signature. Version 7 binds the observed
@@ -575,10 +576,10 @@ subject, and that exec-only admission leaves input delivery unavailable.
 The privileged fixture uses the real pidfd readings with two signed
 records, one with a different UID and one with a different principal.
 Both contain and preserve drain before exec. The wire also refuses a signed
-manifest in a different order from the current plan. The Fedora
+manifest in a different order from the current plan. The privileged
 `input-substituted` case presents different sealed bytes for the exact
-worker and reference. The supervisor detects the SHA-256 mismatch and
-stops before sending bytes.
+worker and reference by changing the final byte. The supervisor detects the
+SHA-256 mismatch and stops before passing the descriptor.
 
 The native input fixture also moves the stopped worker to a sibling
 cgroup after Bend consumes the delivery effect. The clock stays current.

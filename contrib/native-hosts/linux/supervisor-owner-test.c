@@ -148,7 +148,17 @@ static const uint32_t canary_words[CANARY_WORDS] = {
     2, 3820012610u, 2566659092u, 2600203464u, 2574235940u, 665731556u, 1687917388u, 2761267483u, 2018687061u
 };
 static unsigned char program_digest[32];  /* of the role program copy */
-static const unsigned char input_fixture[] = {0x57, 0x72, 0x00, 0x69, 0x74};
+#define INPUT_FIXTURE_BYTES ((size_t)8 * 1024 * 1024 + 17)
+
+static unsigned char input_fixture_byte(size_t offset)
+{
+    return (unsigned char)(offset ^ (offset >> 8) ^ (offset >> 16) ^ (offset >> 24));
+}
+
+static void fill_input_fixture(unsigned char *bytes, size_t length, size_t offset)
+{
+    for (size_t i = 0; i < length; ++i) bytes[i] = input_fixture_byte(offset + i);
+}
 
 /* SYNTHETIC signing keys: the RFC 8032 section 7.1 TEST 1 and TEST 2 secret
    keys, both published. The driver module pins TEST 1's public key. */
@@ -243,7 +253,14 @@ static void write_input_record(const char *name, const uint32_t roles[CANARY_WOR
     struct writ_sha256 h;
     unsigned char digest[32];
     writ_sha256_init(&h);
-    writ_sha256_update(&h, input_fixture, sizeof input_fixture);
+    unsigned char block[65536];
+    for (size_t offset = 0; offset < INPUT_FIXTURE_BYTES;) {
+        size_t count = INPUT_FIXTURE_BYTES - offset;
+        if (count > sizeof block) count = sizeof block;
+        fill_input_fixture(block, count, offset);
+        writ_sha256_update(&h, block, count);
+        offset += count;
+    }
     writ_sha256_final(&h, digest);
     digest_words(program_digest, words + worker_digest_at);
     digest_words(digest, words + input_digest_at);
@@ -1473,12 +1490,33 @@ static _Noreturn void input_worker(void)
         if (fcntl(fd, F_GETFD) >= 0 || errno != EBADF) _exit(22);
     struct pollfd input = { .fd = 0, .events = POLLIN };
     if (poll(&input, 1, 0) != 0 || raise(SIGSTOP)) _exit(23);
-    unsigned char bytes[sizeof input_fixture + 1];
-    ssize_t got = read(0, bytes, sizeof bytes);
+    int marker = -1;
+    struct iovec payload = { .iov_base = &marker, .iov_len = sizeof marker };
+    union { struct cmsghdr align; unsigned char data[CMSG_SPACE(sizeof(int))]; } control = {0};
+    struct msghdr message = { .msg_iov = &payload, .msg_iovlen = 1, .msg_control = control.data,
+                              .msg_controllen = sizeof control.data };
+    if (recvmsg(1, &message, MSG_CMSG_CLOEXEC) != -1 || errno != EPERM) _exit(28);
+    ssize_t got = recvmsg(0, &message, MSG_CMSG_CLOEXEC);
     if (!got) _exit(20);
-    if (got != sizeof input_fixture || memcmp(bytes, input_fixture, sizeof input_fixture) ||
-        read(0, bytes, sizeof bytes) != 0) _exit(24);
-    _exit(0);
+    if (got != sizeof marker || marker || (message.msg_flags & (MSG_TRUNC | MSG_CTRUNC))) _exit(24);
+    struct cmsghdr *rights = CMSG_FIRSTHDR(&message);
+    if (!rights || rights->cmsg_level != SOL_SOCKET || rights->cmsg_type != SCM_RIGHTS ||
+        rights->cmsg_len != CMSG_LEN(sizeof(int)) || CMSG_NXTHDR(&message, rights)) _exit(29);
+    int file;
+    memcpy(&file, CMSG_DATA(rights), sizeof file);
+    if ((fcntl(file, F_GETFL) & O_ACCMODE) != O_RDONLY || (fcntl(file, F_GETFD) & FD_CLOEXEC) != FD_CLOEXEC ||
+        write(file, "x", 1) >= 0 || errno != EBADF) _exit(30);
+    if (recvmsg(0, &message, MSG_CMSG_CLOEXEC) != 0) _exit(31);
+
+    unsigned char bytes[16381];
+    size_t offset = 0;
+    while ((got = read(file, bytes, sizeof bytes)) > 0) {
+        if ((size_t)got > INPUT_FIXTURE_BYTES - offset) _exit(32);
+        for (size_t i = 0; i < (size_t)got; ++i)
+            if (bytes[i] != input_fixture_byte(offset + i)) _exit(33);
+        offset += (size_t)got;
+    }
+    _exit(got == 0 && offset == INPUT_FIXTURE_BYTES && close(file) == 0 ? 0 : 34);
 }
 
 struct input_migration {
@@ -1493,11 +1531,11 @@ struct input_migration {
 static int observed_input_fd = -1;
 static unsigned int input_sends;
 
-ssize_t __real_send(int fd, const void *bytes, size_t length, int flags);
-ssize_t __wrap_send(int fd, const void *bytes, size_t length, int flags)
+ssize_t __real_sendmsg(int fd, const struct msghdr *message, int flags);
+ssize_t __wrap_sendmsg(int fd, const struct msghdr *message, int flags)
 {
     if (fd >= 0 && fd == observed_input_fd) ++input_sends;
-    return __real_send(fd, bytes, length, flags);
+    return __real_sendmsg(fd, message, flags);
 }
 
 static struct writ_clock_sample migrate_after_input_decision(void *context)
@@ -1520,11 +1558,19 @@ static void check_input_worker(struct scenario *s, int pidfd, int target, enum i
     if (waitid(P_PIDFD, (id_t)pidfd, &info, WSTOPPED | WEXITED | WNOWAIT) || info.si_code != CLD_STOPPED)
         die("worker failed its input confinement checks before delivery");
     int source = memfd_create("writ-input-fixture", MFD_ALLOW_SEALING | MFD_CLOEXEC);
-    unsigned char contents[sizeof input_fixture];
-    memcpy(contents, input_fixture, sizeof contents);
-    if (probe == IDENTITY_INPUT_SUBSTITUTED) contents[sizeof contents - 1] ^= 1;
-    if (source < 0 || write(source, contents, sizeof contents) != sizeof contents)
-        die("create fixture input");
+    if (source < 0) die("create fixture input");
+    unsigned char block[65536];
+    for (size_t offset = 0; offset < INPUT_FIXTURE_BYTES;) {
+        size_t count = INPUT_FIXTURE_BYTES - offset;
+        if (count > sizeof block) count = sizeof block;
+        fill_input_fixture(block, count, offset);
+        if (probe == IDENTITY_INPUT_SUBSTITUTED && offset + count == INPUT_FIXTURE_BYTES)
+            block[count - 1] ^= 1;
+        ssize_t put = write(source, block, count);
+        if (put < 0 && errno == EINTR) continue;
+        if (put <= 0) die("write fixture input");
+        offset += (size_t)put;
+    }
     const struct writ_worker_input_ref input = {60, 1, 1, 1};
     const struct writ_worker_input_ref other = {60, 1, 1, 2};
     const uint32_t before = s->sup.sequence;
@@ -1572,8 +1618,9 @@ static void check_input_worker(struct scenario *s, int pidfd, int target, enum i
         if (probe == IDENTITY_INPUT_MIGRATED)
             expected = expected && migration.moved && group_members(target) == 0;
     }
-    if (close(source)) die("close fixture input");
-    const char *detail = probe == IDENTITY_INPUT ? "exact immutable bytes received once through the confined input" :
+    if (lseek(source, 0, SEEK_CUR) != (off_t)INPUT_FIXTURE_BYTES || close(source))
+        die("preserve the staging writer offset");
+    const char *detail = probe == IDENTITY_INPUT ? "exact 8 MiB plus 17 bytes read through one sealed read-only descriptor" :
                          probe == IDENTITY_INPUT_REFUSED ? "a running worker without a Barrier saw only EOF" :
                          probe == IDENTITY_INPUT_EXPIRED ? "lease expiry contained without delivery and preserved drain" :
                          probe == IDENTITY_INPUT_SUBSTITUTED ? "different sealed bytes under the exact reference failed before send" :

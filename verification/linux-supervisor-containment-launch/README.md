@@ -295,11 +295,13 @@ views and later permission changes remain host responsibilities.
 To include input handoff, compile
 `bend hosts/linux/monitor/SupervisorInputDriverModule.bend -o "$TMPDIR/supervisor-input-driver.mjs"`
 and pass that generated file as the final `INPUT_MODULE` argument. The module
-stages a real Bend Barrier under the synthetic issuer. The worker then receives
-the sealed fixture bytes over its one-way socket only after native activation
-and Bend's fresh handoff decision. Before the handoff, the same worker
-checks that the kernel refuses Unix, IPv4 and IPv6 socket creation and Unix
-socketpair creation. The version 7 test record signs the
+stages a real Bend Barrier under the synthetic issuer. The worker receives
+one sealed, read-only descriptor over its one-way socket only after native
+activation and Bend's fresh handoff decision. The test writes and reads
+8 MiB plus 17 bytes in chunks and checks every byte. Before handoff the
+worker checks that the kernel refuses Unix, IPv4 and IPv6 socket creation,
+Unix socketpair creation and descriptor receipt outside fd 0.
+The version 7 test record signs the
 ordered manifest, bundle digest, and local service principal and identity.
 Separate cases cover a signed UID or principal that differs from the
 observed identity or retained session, absence of a
@@ -307,7 +309,7 @@ Barrier, lease expiry, a clock change after the authorization reply, and
 substitution of a different sealed bundle under the exact reference.
 The migration case moves the real stopped worker to the sibling cgroup after
 Bend authorizes delivery. The worker's pidfd still identifies it, and the
-cgroup check stops it before a packet is sent.
+cgroup check stops it before a descriptor is sent.
 
 The privileged fixture uses the Linux kernel's cgroup v2 delegation and
 Landlock ABI 9. The harness creates its own launcher leaf within the delegated
@@ -318,9 +320,9 @@ Debian 12 userspace with GCC 12, Node 18 and systemd 252 passed the channel
 and supervisor tests and all 50 privileged checks on the Fedora host's
 Linux `7.1.10-200.fc44.x86_64` kernel. The receiver and its test share the
 Linux `SCM_PIDFD` value for builds with older libc headers.
-With the socket creation check enabled, the 50 privileged checks passed in
-both userspaces on that kernel. The Debian test also failed before delivery
-when rebuilt with the preceding supervisor filter.
+The sealed descriptor handoff passed all 50 privileged checks in Fedora 44
+and Debian 12 userspace on that kernel. The earlier socket creation probe
+failed before delivery when rebuilt with the filter that allowed new sockets.
 
 The same harness checks a missing executable (`ENOENT`), a child that
 dies before its startup marker (`EIO`), and an injected timeout

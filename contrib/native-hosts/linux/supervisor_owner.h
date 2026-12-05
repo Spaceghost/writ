@@ -47,7 +47,6 @@
 
 #define WRIT_OWNER_WORKERS 8
 #define WRIT_OWNER_STOPS 8
-#define WRIT_OWNER_INPUT_MAX 4096
 /* "LINUXSUP1\tCONTROL\t" + four U32 fields + payload hex + LF. */
 #define WRIT_OWNER_FRAME_CAP (64u + 2u * WRIT_CHANNEL_PAYLOAD_MAX)
 /* The largest role program the driver copies and hashes. */
@@ -259,10 +258,11 @@ int writ_supervisor_launch_input_worker(struct writ_supervisor *s, uint32_t work
 
 /* The serialized trusted broker resolves `input` on the receipt's session
    to the actual sealed regular file `source`. The file must have WRITE,
-   GROW and SHRINK seals and contain 1..WRIT_OWNER_INPUT_MAX bytes. On a
-   fresh exact Bend effect, SHA-256 match, and current pidfd identity and
-   cgroup check, send the snapshot as one packet to
-   the bound worker, then close its endpoint. The caller owns `source`.
+   GROW and SHRINK seals. On a fresh exact Bend effect, SHA-256 match and
+   current pidfd identity and cgroup check, send the worker a read-only
+   descriptor in one SCM_RIGHTS packet, then close the endpoint. The worker
+   uses recvmsg on fd 0 and expects one native int payload of zero and one
+   descriptor. The descriptor starts at offset zero. The caller owns `source`.
    A local input error leaves handoff open. Bend refusal closes the input.
    A transport error or lost handoff after consumption triggers fail-stop. */
 int writ_supervisor_deliver_input(struct writ_supervisor *s, uint32_t worker, uint32_t session,

@@ -263,7 +263,7 @@ static int write_exec_status(int fd, int status)
     return written == (ssize_t)sizeof status ? 0 : -1;
 }
 
-static int send_worker_listener(int fd, int listener)
+static int send_descriptor(int fd, int descriptor)
 {
     int ready = 0;
     struct iovec payload = { .iov_base = &ready, .iov_len = sizeof ready };
@@ -273,8 +273,8 @@ static int send_worker_listener(int fd, int listener)
     struct cmsghdr *rights = CMSG_FIRSTHDR(&msg);
     rights->cmsg_level = SOL_SOCKET;
     rights->cmsg_type = SCM_RIGHTS;
-    rights->cmsg_len = CMSG_LEN(sizeof listener);
-    memcpy(CMSG_DATA(rights), &listener, sizeof listener);
+    rights->cmsg_len = CMSG_LEN(sizeof descriptor);
+    memcpy(CMSG_DATA(rights), &descriptor, sizeof descriptor);
     ssize_t sent = sendmsg(fd, &msg, MSG_DONTWAIT | MSG_NOSIGNAL);
     if (sent == (ssize_t)sizeof ready) return 0;
     if (sent >= 0) errno = EIO;
@@ -415,8 +415,7 @@ static int enter_worker_root(int dirfd)
 static const char worker_exec_path[] = "";
 
 /* The listener has one owner after the trusted child transfers it.
-   The second filter keeps ancillary-descriptor operations out of the
-   executed worker's syscall allowlist. */
+   The second filter confines descriptor receipt to the worker's input. */
 static int install_worker_exec_listener(void)
 {
     struct sock_filter filter[] = {
@@ -490,6 +489,13 @@ static int install_worker_filter(int input_worker)
         BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AF_INET, 1, 0),
         BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AF_INET6, 0, 1),
         BPF_STMT(BPF_RET | BPF_K, input_worker ? SECCOMP_RET_ERRNO | EPERM : SECCOMP_RET_ALLOW),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM),
+        /* FD 0 is the sole receive endpoint supplied by the supervisor.
+           Input workers cannot create sockets or send ancillary data. */
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_recvmsg, 0, 4),
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0])),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, STDIN_FILENO, 0, 1),
+        BPF_STMT(BPF_RET | BPF_K, input_worker ? SECCOMP_RET_ALLOW : SECCOMP_RET_ERRNO | EPERM),
         BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM),
         /* The loader and worker use the curated runtime within the
            filesystem, namespace and Landlock boundaries. */
@@ -598,7 +604,7 @@ static _Noreturn void exec_child(pid_t parent, const char *path, char *const arg
         if (worker->input >= 0 &&
             (dup2(worker->input, STDIN_FILENO) < 0 || fcntl(STDIN_FILENO, F_SETFD, 0))) child_failed(status);
         int listener = install_worker_exec_listener();
-        if (listener < 0 || send_worker_listener(status, listener)) child_failed(status);
+        if (listener < 0 || send_descriptor(status, listener)) child_failed(status);
         if (close(listener) || install_worker_filter(worker->input >= 0)) child_failed(status);
         if (write_exec_status(status, 0)) _exit(127);
         syscall(SYS_execveat, (long)worker->program, worker_exec_path, argv, envp, (long)AT_EMPTY_PATH);
@@ -1057,12 +1063,18 @@ static int hash_sealed(int memfd, unsigned char digest[32])
     for (off_t at = 0;;) {
         ssize_t got = pread(memfd, buffer, sizeof buffer, at);
         if (got < 0 && errno == EINTR) continue;
-        if (got < 0) return -1;
+        if (got < 0) {
+            explicit_bzero(buffer, sizeof buffer);
+            explicit_bzero(&h, sizeof h);
+            return -1;
+        }
         if (got == 0) break;
         writ_sha256_update(&h, buffer, (size_t)got);
         at += got;
     }
     writ_sha256_final(&h, digest);
+    explicit_bzero(buffer, sizeof buffer);
+    explicit_bzero(&h, sizeof h);
     return 0;
 }
 
@@ -1588,14 +1600,8 @@ static void close_worker_input(struct writ_supervisor *s, size_t index)
     s->worker[index].input_sender = -1;
 }
 
-static int input_digest_matches(const unsigned char *bytes, size_t length, const uint32_t expected[8])
+static int input_digest_matches(const unsigned char digest[32], const uint32_t expected[8])
 {
-    struct writ_sha256 hash;
-    unsigned char digest[32];
-    writ_sha256_init(&hash);
-    writ_sha256_update(&hash, bytes, length);
-    writ_sha256_final(&hash, digest);
-    explicit_bzero(&hash, sizeof hash);
     for (size_t i = 0; i < 8; ++i) {
         size_t b = 4 * i;
         uint32_t word = (uint32_t)digest[b] << 24 | (uint32_t)digest[b + 1] << 16 |
@@ -1605,8 +1611,7 @@ static int input_digest_matches(const unsigned char *bytes, size_t length, const
     return 1;
 }
 
-static int send_input_packet(struct writ_supervisor *s, size_t index, const unsigned char *bytes, size_t length,
-                             struct writ_clock_sample sample)
+static int send_input_file(struct writ_supervisor *s, size_t index, int source, struct writ_clock_sample sample)
 {
     if (delivery_lifetimes(s)) return -1;
     struct writ_clock_sample current = s->clock(s->clock_context);
@@ -1615,36 +1620,12 @@ static int send_input_packet(struct writ_supervisor *s, size_t index, const unsi
         return fail_stop(s);
     }
     if (delivery_worker_identity(s, index)) return -1;
-    ssize_t sent = send(s->worker[index].input_sender, bytes, length, MSG_DONTWAIT | MSG_NOSIGNAL);
-    if (sent != (ssize_t)length) {
-        if (sent >= 0) errno = EIO;
-        return fail_stop(s);
-    }
+    if (send_descriptor(s->worker[index].input_sender, source)) return fail_stop(s);
     close_worker_input(s, index);
     return 0;
 }
 
-static int verify_and_send_input(struct writ_supervisor *s, size_t index, int source, size_t length,
-                                struct writ_clock_sample sample, const uint32_t expected[8])
-{
-    unsigned char bytes[WRIT_OWNER_INPUT_MAX];
-    ssize_t got;
-    do got = pread(source, bytes, length, 0); while (got < 0 && errno == EINTR);
-    int result;
-    if (got != (ssize_t)length) {
-        if (got >= 0) errno = EIO;
-        result = fail_stop(s);
-    } else if (!input_digest_matches(bytes, length, expected)) {
-        errno = EACCES;
-        result = fail_stop(s);
-    } else {
-        result = send_input_packet(s, index, bytes, length, sample);
-    }
-    explicit_bzero(bytes, sizeof bytes);
-    return result;
-}
-
-static int deliver_file(struct writ_supervisor *s, size_t index, int source, size_t length,
+static int deliver_file(struct writ_supervisor *s, size_t index, int source, const unsigned char digest[32],
                         struct writ_worker_input_ref input)
 {
     struct writ_worker_activation binding = s->worker[index].activation;
@@ -1686,10 +1667,14 @@ static int deliver_file(struct writ_supervisor *s, size_t index, int source, siz
         errno = EPROTO;
         return fail_stop(s);
     }
-    return verify_and_send_input(s, index, source, length, sample, reply.delivery_digest);
+    if (!input_digest_matches(digest, reply.delivery_digest)) {
+        errno = EACCES;
+        return fail_stop(s);
+    }
+    return send_input_file(s, index, source, sample);
 }
 
-static ssize_t sealed_input_length(int source)
+static int open_sealed_input(int source)
 {
     int seals = fcntl(source, F_GET_SEALS);
     if (seals < 0) return -1;
@@ -1697,11 +1682,24 @@ static ssize_t sealed_input_length(int source)
     if ((seals & required) != required) { errno = EACCES; return -1; }
     struct stat st;
     if (fstat(source, &st)) return -1;
-    if (!S_ISREG(st.st_mode) || st.st_size <= 0 || st.st_size > WRIT_OWNER_INPUT_MAX) {
-        errno = EINVAL;
-        return -1;
-    }
-    return st.st_size;
+    if (!S_ISREG(st.st_mode) || st.st_size < 0) { errno = EINVAL; return -1; }
+    /* SHA-256 encodes the length in bits in an unsigned 64-bit trailer. */
+    if ((uint64_t)st.st_size > UINT64_MAX / 8) { errno = EFBIG; return -1; }
+
+    /* A fresh open description grants read access and starts at offset zero,
+       independently of the staging writer's flags and position. */
+    char path[64];
+    snprintf(path, sizeof path, "/proc/self/fd/%d", source);
+    int input = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY);
+    if (input < 0) return -1;
+    struct stat reopened;
+    int error = 0;
+    if (fstat(input, &reopened)) error = errno;
+    else if (reopened.st_dev != st.st_dev || reopened.st_ino != st.st_ino) error = ESTALE;
+    if (!error) return input;
+    close(input);
+    errno = error;
+    return -1;
 }
 
 int writ_supervisor_deliver_input(struct writ_supervisor *s, uint32_t worker, uint32_t session,
@@ -1714,13 +1712,21 @@ int writ_supervisor_deliver_input(struct writ_supervisor *s, uint32_t worker, ui
     const struct writ_worker_activation binding = s->worker[i].activation;
     const struct writ_worker_input_ref bound = { binding.host, binding.incarnation, binding.slot, binding.generation };
     if (session != binding.session || !same_input(input, bound)) { errno = ESTALE; return -1; }
-    /* Pin the open file description for the complete snapshot read. */
+    if (delivery_lifetimes(s) || delivery_worker_identity(s, i)) return -1;
     int retained = fcntl(source, F_DUPFD_CLOEXEC, 3);
     if (retained < 0) return -1;
-    ssize_t length = sealed_input_length(retained);
-    int result = length < 0 ? -1 : deliver_file(s, i, retained, (size_t)length, input);
+    int file = open_sealed_input(retained);
     int saved = errno;
     close(retained);
+    if (file < 0) { errno = saved; return -1; }
+
+    /* The seals let us hash before taking the authorization sample, even
+       when reading the whole source takes longer than one clock tick. */
+    unsigned char digest[32];
+    int result = hash_sealed(file, digest);
+    if (!result) result = deliver_file(s, i, file, digest, input);
+    saved = errno;
+    close(file);
     errno = saved;
     return result;
 }

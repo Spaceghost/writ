@@ -152,6 +152,15 @@ worker seccomp filter before requesting Bend admission. It applies to the
 sealed program, its runtime, and descendant processes. See the
 [dedicated launch evidence](../../../verification/linux-supervisor-containment-launch/README.md#dedicated-worker-syscall-allowlist).
 
+The dedicated worker receives input on the preopened socket at fd 0. It
+calls `recvmsg` with `MSG_CMSG_CLOEXEC` and accepts one native `int` of
+value zero with one `SCM_RIGHTS` descriptor. The supervisor hashes the
+sealed file in 64 KiB reads, then checks the new Bend decision and worker
+lifetime before passing the descriptor. The worker reads the file from
+offset zero and closes it when finished. The 4 KiB limit applies to
+supervisor control records. The protected input file has its own descriptor
+and its size is independent of the socket packet or hash buffer.
+
 Host events record the observed kernel identity, actor match, operation, handle,
 status and fixed reason code. They contain no raw filename or payload. Their
 in-memory queue is bounded at 256 entries; exhaustion stops serving bytes.
