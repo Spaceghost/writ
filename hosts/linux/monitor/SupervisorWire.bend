@@ -41,11 +41,14 @@ import ../../../contrib/rclone/bend/Wire.bend as Wire
 #   CONTROL <verdict> <role> <clock> <now> <payload hex>   one channel datagram
 #   FRAME   0 0 <clock> <now> <payload hex>                one monitor frame
 #   TICK    0 0 <clock> <now> -                          trusted timer sample
+#   SESSION_LOST 0 0 0 0 -                              trusted lifetime loss
 #   DRAIN   0 0 0 0 -                                      supervisor cleanup
 #   PROVISION <mode> <links> <owner> <euid> <record hex>   protected bootstrap
 #   ROLE    <index> 0 0 0 <program hex>                    may this role program start
 # TICK returns CLOCK_CURRENT or CONTAINED with no effect list. It is sent
 # by the trusted timer over this private pipe, never decoded from a datagram.
+# SESSION_LOST reports SERVED with containment in the joint owner and no
+# effects. It takes no clock sample and is never decoded from a datagram.
 # For PROVISION the four numeric fields are the configuration file's
 # `st_mode`, `st_nlink`, `st_uid` and the supervisor's effective user ID.
 # ROLE's argument is twelve little-endian words: the program file's
@@ -409,6 +412,8 @@ def command(+state: State, request: Request) -> Step:
       frame(state, clock, now, argument)
     case Request{"TICK", 0, 0, clock, now, "-"}:
       tick(state, sample(clock, now))
+    case Request{"SESSION_LOST", 0, 0, 0, 0, "-"}:
+      apply(state, O.SessionLost{}, LH.UnavailableClock{})
     case Request{"DRAIN", 0, 0, 0, 0, "-"}:
       apply(state, O.Drain{}, LH.UnavailableClock{})
     case Request{"ROLE", index, 0, 0, 0, argument}:

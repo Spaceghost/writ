@@ -236,12 +236,12 @@ def Owner.roles(owner: Owner) -> C.RoleMap:
 
 # One serialized input. `MonitorFrame` is a broker-channel frame for the
 # existing `LH.serve`; `ControlMessage` is one supervisor channel datagram;
-# `Drain` is the supervisor's own cleanup after containment, never a channel
-# input.
+# `SessionLost` and `Drain` are trusted supervisor inputs, never channel input.
 type OwnerInput is Data:
   ControlMessage{fact: C.ChannelFact, bytes: +List<U32>}
   MonitorFrame{bytes: +List<U32>}
   ClockTick{}
+  SessionLost{}
   Drain{}
 
 # What one control message did. Every variant carries the retained state after
@@ -421,6 +421,7 @@ def result_of(+roles: C.RoleMap, state: LH.State, event: OwnerInput, sample: LH.
     case ControlMessage{fact, bytes}: Control{handle(roles, state, fact, bytes, sample)}
     case MonitorFrame{bytes}: Monitor{LH.serve(state, bytes, sample, authority)}
     case ClockTick{}: CheckedClock{checked_clock(state, sample)}
+    case SessionLost{}: Monitor{LH.Served{LH.session_lost(state)}}
     case Drain{}: Cleanup{LH.joint_drain(state)}
 
 # Public entry point: one serialized step. The owner retains the result's state

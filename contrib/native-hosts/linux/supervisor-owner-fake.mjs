@@ -9,6 +9,7 @@
 // to DRAIN: REVOKE_APPLIED, or a finish/incomplete reply carrying S1 after
 // one/two clean control replies; to PROVISION: PROVISIONED, with an effect
 // for the group-writable fixture or containment for the linked fixture;
+// to SESSION_LOST: SERVED without its required containment;
 // and to ROLE: SERVED for index 7, ROLE_ADMITTED carrying
 // S1 for index 8, ROLE_ADMITTED requiring containment for index 9, otherwise
 // ROLE_ADMITTED, so the test's role processes start and the malformed replies
@@ -35,6 +36,7 @@ export default {
     const field = frame.split('\t');
     const body = field[1] === 'PROVISION' ? provisionReply(field[2], field[3])
       : field[1] === 'DRAIN' ? (drains[sequence] ?? 'REVOKE_APPLIED\t1\t-')
+      : field[1] === 'SESSION_LOST' ? 'SERVED\t0\t-'
       : field[1] === 'ROLE' ? (roles[field[2]] ?? 'ROLE_ADMITTED\t0\t-')
       : (replies[field[3]] ?? 'ERROR\t1\t-');
     return [sequence + 1, `LINUXSUP1\t${sequence + 1}\t${body}\n`];

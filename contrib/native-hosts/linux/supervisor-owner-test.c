@@ -1022,6 +1022,46 @@ static void cgroup_release(const char *path)
     close(group);
 }
 
+static void worker_loss(const char *path)
+{
+    int group = -1;
+    if (path) {
+        group = open(path, O_PATH | O_DIRECTORY | O_CLOEXEC);
+        if (group < 0) die("open group for worker loss");
+    }
+    const struct writ_clock_sample sample = at(111);
+    struct scenario s;
+    test_worker_cgroup = group;
+    begin(&s, &sample, 1);
+    test_worker_cgroup = -1;
+    struct child extra = { -1, -1, 0 };
+    int extra_clean = 1;
+    if (group < 0) extra = launch(&s.sup, 7, &extra_clean);
+    if (syscall(SYS_pidfd_send_signal, s.w.pidfd, SIGKILL, NULL, 0) || !reaped_by_kill(&s.w))
+        die("reap lost worker leader");
+    settle(&s.w, 1);
+
+    int orphan_present = group < 0 || group_members(group) == 1;
+    if (group < 0) command(&s.a, 'r', "queue control alongside worker exit");
+    struct writ_owner_reply r;
+    uint32_t sequence = s.sup.sequence;
+    int contained = writ_supervisor_wait_one(&s.sup, s.channel, 0, &r) == 3 && is(&r, WRIT_OWNER_SERVED, 1, 0);
+    struct pollfd channel = { .fd = s.channel, .events = POLLIN };
+    int quiet = group >= 0 ? group_members(group) == 0 : !alive(&extra) &&
+                             poll(&channel, 1, 0) == 1 && (channel.revents & POLLIN);
+    int retained = s.sup.sequence == sequence + 1 && !s.clock.next && s.policy.live &&
+                   contained_worker_launch_refused(&s) && alive(&s.a) && alive(&s.b) && alive(&s.c);
+    int drained = contained && writ_supervisor_drain(&s.sup, &r) == 0 &&
+                  is(&r, WRIT_OWNER_DRAIN_STEP, 1, 1) && r.stop[0] == 1;
+    check(orphan_present && extra_clean && contained && quiet && retained && drained,
+          path ? "worker_loss_quiesces_cgroup" : "worker_loss_precedes_control_and_drains",
+          path ? "idle worker exit empties the orphaned subtree and preserves Bend drain"
+               : "worker exit wins over queued control, stops the other worker and preserves Bend drain");
+    retire(&extra);
+    end(&s);
+    if (group >= 0) close(group);
+}
+
 /* The enclosing service owns crash cleanup. Leave a real worker descendant
    in its delegated child group after reaping the registered leader. */
 static _Noreturn void crash_owner(char **args)
@@ -1625,6 +1665,24 @@ static void peer_drain_rejects_effect(unsigned int controls, enum writ_owner_out
     end(&s);
 }
 
+static void peer_omits_session_loss_containment(void)
+{
+    struct scenario s;
+    begin_with(&s, NULL, 0, 1);
+    int extra_clean = 0;
+    struct child extra = launch(&s.sup, 7, &extra_clean);
+    if (syscall(SYS_pidfd_send_signal, s.w.pidfd, SIGKILL, NULL, 0) || !reaped_by_kill(&s.w))
+        die("reap lost worker before malformed session loss reply");
+    settle(&s.w, 1);
+    struct writ_owner_reply r;
+    int failed = writ_supervisor_wait_one(&s.sup, s.channel, 0, &r) == -1 && errno == EPROTO;
+    check(failed && is(&r, WRIT_OWNER_SERVED, 0, 0) && s.sup.failed && s.sup.contained &&
+          extra_clean && !alive(&extra) && interpreter_killed(&s),
+          "peer_session_loss_without_containment", "native containment precedes rejection of a contradictory session loss reply");
+    retire(&extra);
+    end(&s);
+}
+
 static void malformed_peer(void)
 {
     role_unregular_admitted();
@@ -1640,6 +1698,7 @@ static void malformed_peer(void)
     peer_fails_stop('a', 0, 1, "peer_drain_wrong_outcome", "REVOKE_APPLIED for DRAIN: fail-stop, shutdown of registered workers");
     peer_drain_rejects_effect(1, WRIT_OWNER_DRAIN_COMPLETE, "peer_drain_complete_with_effect");
     peer_drain_rejects_effect(2, WRIT_OWNER_DRAIN_INCOMPLETE, "peer_drain_incomplete_with_effect");
+    peer_omits_session_loss_containment();
 }
 
 static void reply_decoding(void)
@@ -1826,10 +1885,10 @@ int main(int argc, char **argv)
     if (argc == 9 && !strcmp(argv[1], "--identity-owner-refuses-migration")) return identity_owner(argv + 2, argv[8]);
     setvbuf(stdout, NULL, _IOLBF, 0);
     alarm(TIMEOUT_SECONDS);
-    if (argc < 5 || argc > 8 || argv[1][0] != '/' || argv[2][0] != '/' ||
+    if (argc < 5 || argc > 9 || argv[1][0] != '/' || argv[2][0] != '/' ||
         argv[3][0] != '/' || argv[4][0] != '/' || (argc >= 6 && argv[5][0] != '/') ||
-        (argc >= 7 && argv[6][0] != '/') || (argc == 8 && argv[7][0] != '/')) {
-        fprintf(stderr, "usage: %s NODE BRIDGE MODULE FAKE [REVOKE_GROUP [DRAIN_GROUP [RELEASE_GROUP]]] (absolute)\n", argv[0]);
+        (argc >= 7 && argv[6][0] != '/') || (argc >= 8 && argv[7][0] != '/') || (argc == 9 && argv[8][0] != '/')) {
+        fprintf(stderr, "usage: %s NODE BRIDGE MODULE FAKE [REVOKE_GROUP [DRAIN_GROUP [RELEASE_GROUP [LOSS_GROUP]]]] (absolute)\n", argv[0]);
         return 1;
     }
     node = argv[1]; bridge = argv[2]; module = argv[3]; fake = argv[4];
@@ -1884,9 +1943,11 @@ int main(int argc, char **argv)
     reject_non_cgroup();
     drain_first_quiesces();
     release_retries_unconfirmed_exit();
+    worker_loss(NULL);
     if (argc >= 6) cgroup_descendant(argv[5]);
     if (argc >= 7) cgroup_drain_first(argv[6]);
-    if (argc == 8) cgroup_release(argv[7]);
+    if (argc >= 8) cgroup_release(argv[7]);
+    if (argc == 9) worker_loss(argv[8]);
 
     check(count_own_fds() == baseline, "descriptor_cleanup", "descriptor count unchanged");
     close(inheritable);

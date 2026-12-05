@@ -102,7 +102,7 @@ kernel capability fails the check and leaves its diagnostic log.
 The install enables the runner's guest-local user manager at boot. The
 workflow uses that manager to delegate a subtree for the cgroup cases.
 The owned-process suite verifies descendant cleanup on revoke, drain,
-terminal release and supervisor crash. The crash check uses a separate
+worker exit, terminal release and supervisor crash. The crash check uses a separate
 delegated service with `KillMode=control-group`. To upgrade an older base, start it, run
 `loginctl enable-linger runner` inside it, then stop it before cloning.
 The runner account keeps its existing unprivileged credentials.

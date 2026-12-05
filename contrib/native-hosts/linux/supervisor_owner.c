@@ -834,25 +834,48 @@ static int clock_tick(struct writ_supervisor *s, struct writ_owner_reply *reply)
     return apply_control_reply(s, reply);
 }
 
+static int session_loss_outcome(enum writ_owner_outcome outcome)
+{
+    return outcome == WRIT_OWNER_SERVED;
+}
+
+static int worker_lost(struct writ_supervisor *s, struct writ_owner_reply *reply)
+{
+    static const char frame[] = "LINUXSUP1\tSESSION_LOST\t0\t0\t0\t0\t-\n";
+    /* Close worker intake and contain before waiting for the interpreter.
+       Bend retains its state so a healthy supervisor can still drain. */
+    s->contained = 1;
+    if (contain_workers(s)) return fail_stop(s);
+    if (call(s, frame, sizeof frame - 1, reply, session_loss_outcome)) return -1;
+    if (!reply->contain || reply->stops) { errno = EPROTO; return fail_stop(s); }
+    return 3;
+}
+
 int writ_supervisor_wait_one(struct writ_supervisor *s, int fd, int timeout_ms,
                              struct writ_owner_reply *reply)
 {
     if (s->failed) return fail_stop(s);
     if (fd < 0 || timeout_ms < 0) { errno = EINVAL; return -1; }
     if (s->policy_pidfd < 0) { errno = EBADF; return fail_stop(s); }
-    int watch_clock = s->provisioned && s->workers && !s->contained;
-    if (watch_clock && s->clock_timer < 0 && arm_clock_timer(s)) return fail_stop(s);
-    struct pollfd ready[] = {
+    size_t watched = s->provisioned && !s->contained ? s->workers : 0;
+    if (watched && s->clock_timer < 0 && arm_clock_timer(s)) return fail_stop(s);
+    struct pollfd ready[3 + WRIT_OWNER_WORKERS] = {
         { .fd = s->policy_pidfd, .events = POLLIN },
-        { .fd = watch_clock ? s->clock_timer : -1, .events = POLLIN },
+        { .fd = watched ? s->clock_timer : -1, .events = POLLIN },
         { .fd = fd, .events = POLLIN },
     };
-    int count = poll(ready, 3, timeout_ms);
+    for (size_t i = 0; i < watched; ++i) {
+        if (s->worker[i].pidfd < 0) { errno = EBADF; return fail_stop(s); }
+        ready[3 + i] = (struct pollfd){ .fd = s->worker[i].pidfd, .events = POLLIN };
+    }
+    int count = poll(ready, 3 + watched, timeout_ms);
     if (count == 0) return 0;
     if (count < 0) return errno == EINTR ? -1 : fail_stop(s);
     /* In a simultaneous wake, an exited interpreter takes priority over
        queued control traffic. Do not sample the clock or consume a frame. */
     if (ready[0].revents) { errno = EPIPE; return fail_stop(s); }
+    for (size_t i = 0; i < watched; ++i)
+        if (ready[3 + i].revents) return worker_lost(s, reply);
     if (ready[1].revents) return clock_tick(s, reply) < 0 ? -1 : 2;
     return writ_supervisor_serve_one(s, fd, reply) < 0 ? -1 : 1;
 }

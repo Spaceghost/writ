@@ -155,6 +155,15 @@ def tick_fault(+s: JO.Stages) -> Bool:
 def tick_invalid(+s: JO.Stages) -> Bool:
   stops(s, frame("TICK", "1", "0", "0", "112", "-")) && stops(s, frame("TICK", "0", "0", "0", "112", "00"))
 
+def lost_session_drains(+s: JO.Stages) -> Bool:
+  String.eq(run(wire(s), [frame("SESSION_LOST", "0", "0", "0", "0", "-"), drain(), drain()]),
+    line("1", "SERVED", "1", "-") ++ line("2", "DRAIN_STEP", "1", "S1") ++ line("3", "DRAIN_COMPLETE", "1", "-"))
+
+def lost_session_is_private(+s: JO.Stages) -> Bool:
+  String.eq(run(wire(s), [from_role("1", "111", "53455353494f4e5f4c4f5354")]), line("1", "CONTROL_UNDECODED", "0", "-")) &&
+  stops(s, frame("SESSION_LOST", "0", "1", "0", "0", "-")) &&
+  stops(s, frame("SESSION_LOST", "0", "0", "0", "1", "-"))
+
 def wire_checks(+s: JO.Stages) -> IO(Unit):
   do IO<Unit>:
     Test.check(issuer_sequence(s), "SupervisorWire refused, applied and drained revoke replies in sequence")
@@ -172,7 +181,9 @@ def wire_checks(+s: JO.Stages) -> IO(Unit):
     Test.check(tick_regression(s), "SupervisorWire clock tick advances the shared watermark")
     Test.check(tick_fault(s), "SupervisorWire unavailable clock tick contains without later recovery")
     Test.check(tick_invalid(s), "SupervisorWire clock tick refuses channel identity and payload")
-    IO.print("SupervisorWire: 15 checks passed")
+    Test.check(lost_session_drains(s), "SupervisorWire trusted session loss contains and preserves exact drain effects")
+    Test.check(lost_session_is_private(s), "SupervisorWire session loss rejects bad framing and cannot come from a channel payload")
+    IO.print("SupervisorWire: 17 checks passed")
 
 def main() -> IO(Unit):
   wire_checks(JO.owner_stages())

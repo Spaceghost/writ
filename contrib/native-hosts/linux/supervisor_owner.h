@@ -243,10 +243,13 @@ int writ_supervisor_control(struct writ_supervisor *s, const struct writ_channel
 int writ_supervisor_serve_one(struct writ_supervisor *s, int fd, struct writ_owner_reply *reply);
 
 /* Waits up to timeout_ms (nonnegative) in the serialized control loop.
-   Returns 1 after serving a record, 2 after a timer sample, 0 on timeout, or
-   -1. With provisioned workers it schedules a clock sample on each
-   whole CLOCK_BOOTTIME second until containment. Interpreter exit wins over other
-   events and triggers fail-stop. A due timer wins over channel traffic.
+   Returns 1 after serving a record, 2 after a timer sample, 3 after
+   containing and reporting worker lifetime loss, 0 on timeout, or -1
+   on failure. Before containment it watches registered worker pidfds and
+   samples each whole CLOCK_BOOTTIME second while workers are registered.
+   Interpreter exit wins over other events and triggers fail-stop. Worker
+   lifetime loss wins over the timer and channel. A due timer wins over
+   channel traffic.
    An interrupted wait returns EINTR without resetting the timer. */
 int writ_supervisor_wait_one(struct writ_supervisor *s, int fd, int timeout_ms,
                              struct writ_owner_reply *reply);

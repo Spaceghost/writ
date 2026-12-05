@@ -379,8 +379,15 @@ still fails and subsequent calls send no frames. The two-worker
 interpreter-loss case leaves the administrative roles and an
 unregistered child alive. The malformed peer cases still reject the
 claimed effects. This starts when the driver observes the failure.
-Continuous lifetime monitoring and recovery remain host work.
+Binding protected sessions to worker lifetimes and restart recovery remain host work.
 See the [native cases](../../verification/linux-supervisor-containment-launch/README.md#registered-worker-shutdown-on-fail-stop).
+
+The serialized wait now treats a ready worker pidfd as loss of a registered
+lifetime. `worker_loss_precedes_control_and_drains` checks priority over a
+queued datagram and exact policy cleanup. `worker_loss_quiesces_cgroup`
+checks that the same event empties an orphaned subtree. A malformed reply
+test checks that missing containment fails closed. The wire tests exercise
+the private `SESSION_LOST` frame and deny the same bytes as a datagram.
 
 ### Interpreter lifetime during an idle wait
 

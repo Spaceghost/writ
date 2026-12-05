@@ -300,9 +300,14 @@ an invalid reply, the driver fails the call and independently attempts
 one bounded shutdown of the registered workers. It does not replay the
 failed policy exchange or acknowledge any stop effects from it.
 A serialized caller using `writ_supervisor_wait_one` observes the
-interpreter's retained pidfd alongside channel readiness. Interpreter
-exit takes priority over a queued datagram and enters the same fail-stop
-path without consuming the datagram or sampling the policy clock.
+interpreter and registered worker pidfds alongside channel readiness.
+Interpreter exit takes priority and enters fail-stop without consuming a
+datagram or sampling the policy clock. Before containment, a worker exit
+takes priority over the timer and channel. The driver closes worker
+intake and confirms native quiescence, then reports `SESSION_LOST` over
+the private pipe. The existing Bend session-loss transition retains the
+history and requires containment with an empty effect list. A healthy
+interpreter stays available for drain.
 A trusted drain can then retire recorded roots using
 `HostPublication.revoke`, returning only each call's actual new `StopEffects`
 and retaining the history. Every drain reply requires whole-instance worker

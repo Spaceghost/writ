@@ -293,3 +293,16 @@ program. This checks the supplied mount at launch time. Other mounted
 views and later permission changes remain host responsibilities.
 The protected case and both refusals passed with the harness in a fresh
 Fedora 44 guest.
+
+## Worker lifetime loss
+
+The wait loop observes a reaped worker's retained pidfd. In the ungrouped
+case it stops a second worker before consuming a queued control datagram.
+In the grouped case the leader is already reaped, its orphan still
+populates the group, and the wait empties the subtree. Both cases report
+the loss to Bend without sampling the clock. The supervisor keeps the worker
+registration and Bend's existing transition preserves the lineage, so the
+healthy interpreter can return `DRAIN_STEP` with `S1`. A malformed peer with a clear
+containment flag causes fail-stop after the native shutdown.
+All 104 supervisor and service checks passed locally. The preceding native
+driver failed exactly the three new lifetime-loss checks.
