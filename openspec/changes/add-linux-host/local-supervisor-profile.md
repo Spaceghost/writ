@@ -342,7 +342,8 @@ startup. `writ_supervisor_deliver_input` compares the broker's session and
 reference with the activation receipt retained on the pidfd. It pins a file
 of 1 to 4096 bytes with write, growth and shrink seals. After the exact Bend
 effect it reads the bytes and compares their SHA-256 with the reply. It
-checks liveness and the clock again before sending one packet. The sender closes on delivery,
+checks liveness, the clock, and the pidfd's credentials and cgroup again
+before sending one packet. The sender closes on delivery,
 refusal, or containment. An uncertain handoff after consumption stops the
 instance without retransmission. The operator must authenticate the
 source-version-to-bundle mapping when signing the record. The production
@@ -423,6 +424,17 @@ a mismatched worker number requires containment with no effects. The driver
 reaps the tentative child and preserves the interpreter for drain on a
 valid containment reply. A refused prelude, failed exec, unconfirmed startup
 or inconsistent policy reply instead enters fail-stop.
+The dedicated path uses `PIDFD_GET_INFO` before asking Bend to admit
+the parked exec and again before continuing it. It compares the kernel's
+process and thread-group IDs with the notification PID, the real, effective,
+saved and filesystem IDs with the configured worker IDs, and the cgroup ID
+with the inode of the retained cgroup directory. The input handoff repeats
+the credential and cgroup checks, including after Bend returns delivery
+approval. Incomplete kernel observations and mismatches stop the instance.
+These observations supply native process facts. Binding them to the
+production Barrier and authenticated service principal is still required.
+[Linux pidfd UAPI](https://github.com/torvalds/linux/blob/v7.1/include/uapi/linux/pidfd.h).
+
 The host must reserve the UID, preserve the resource limits and control
 permissions after launch, and account for any other mounted view of the
 hierarchy.

@@ -235,6 +235,8 @@ int writ_supervisor_set_worker_program(struct writ_supervisor *s, int dirfd, con
    The supervisor continues that one request after WORKER_ADMITTED
    from Bend and closes the listener. A clock change before continuation
    requires a new Bend decision for the same worker, session and input.
+   PIDFD_GET_INFO must confirm the prepared process, its credentials and
+   its cgroup before admission and again before continuation.
    Startup confirmation binds that receipt to the registered pidfd.
    The five-second startup deadline
    also bounds the notification and admission exchange.
@@ -256,7 +258,8 @@ int writ_supervisor_launch_input_worker(struct writ_supervisor *s, uint32_t work
 /* The serialized trusted broker resolves `input` on the receipt's session
    to the actual sealed regular file `source`. The file must have WRITE,
    GROW and SHRINK seals and contain 1..WRIT_OWNER_INPUT_MAX bytes. On a
-   fresh exact Bend effect and SHA-256 match, send the snapshot as one packet to
+   fresh exact Bend effect, SHA-256 match, and current pidfd identity and
+   cgroup check, send the snapshot as one packet to
    the bound worker, then close its endpoint. The caller owns `source`.
    A local input error leaves handoff open. Bend refusal closes the input.
    A transport error or lost handoff after consumption triggers fail-stop. */

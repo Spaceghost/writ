@@ -1446,7 +1446,8 @@ static struct writ_clock_sample lose_lifetime_after_admission(void *context)
 
 enum identity_probe {
     IDENTITY_NORMAL, IDENTITY_PRIVILEGED_SETUP_REFUSED, IDENTITY_MEMORY_LIMIT, IDENTITY_CPU_LIMIT,
-    IDENTITY_INPUT, IDENTITY_INPUT_REFUSED, IDENTITY_INPUT_EXPIRED, IDENTITY_INPUT_CLOCK, IDENTITY_INPUT_SUBSTITUTED
+    IDENTITY_INPUT, IDENTITY_INPUT_REFUSED, IDENTITY_INPUT_EXPIRED, IDENTITY_INPUT_CLOCK, IDENTITY_INPUT_SUBSTITUTED,
+    IDENTITY_INPUT_MIGRATED
 };
 
 static _Noreturn void input_worker(void)
@@ -1465,7 +1466,40 @@ static _Noreturn void input_worker(void)
     _exit(0);
 }
 
-static void check_input_worker(struct scenario *s, int pidfd, enum identity_probe probe)
+struct input_migration {
+    struct script *clock;
+    pid_t child;
+    int target;
+    int moved;
+};
+
+/* Observe the actual socket call. A killed, stopped worker alone cannot
+   distinguish an empty socket from a packet queued just before its exit. */
+static int observed_input_fd = -1;
+static unsigned int input_sends;
+
+ssize_t __real_send(int fd, const void *bytes, size_t length, int flags);
+ssize_t __wrap_send(int fd, const void *bytes, size_t length, int flags)
+{
+    if (fd >= 0 && fd == observed_input_fd) ++input_sends;
+    return __real_send(fd, bytes, length, flags);
+}
+
+static struct writ_clock_sample migrate_after_input_decision(void *context)
+{
+    struct input_migration *migration = context;
+    if (migration->clock->next == 3) {
+        /* Test-only migration by the trusted fixture root. The worker
+           still lacks permission to write this control. */
+        int fd = openat(migration->target, "cgroup.procs", O_WRONLY | O_CLOEXEC);
+        if (fd < 0 || dprintf(fd, "%jd\n", (intmax_t)migration->child) < 0 || close(fd) ||
+            group_members(migration->target) != 1) die("move the owned input worker");
+        migration->moved = 1;
+    }
+    return scripted(migration->clock);
+}
+
+static void check_input_worker(struct scenario *s, int pidfd, int target, enum identity_probe probe)
 {
     siginfo_t info;
     if (waitid(P_PIDFD, (id_t)pidfd, &info, WSTOPPED | WEXITED | WNOWAIT) || info.si_code != CLD_STOPPED)
@@ -1485,8 +1519,19 @@ static void check_input_worker(struct scenario *s, int pidfd, enum identity_prob
                     s->sup.sequence == before;
     if (fcntl(source, F_ADD_SEALS, F_SEAL_WRITE | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL))
         die("seal fixture input");
+    struct input_migration migration = { .clock = &s->clock, .child = info.si_pid, .target = target };
+    if (probe == IDENTITY_INPUT_MIGRATED) {
+        s->sup.clock = migrate_after_input_decision;
+        s->sup.clock_context = &migration;
+    }
+    observed_input_fd = s->sup.worker[0].input_sender;
+    input_sends = 0;
     int result = writ_supervisor_deliver_input(&s->sup, 1, 1, input, source);
     int error = errno;
+    observed_input_fd = -1;
+    int send_count = input_sends == (probe == IDENTITY_INPUT ? 1u : 0u);
+    s->sup.clock = scripted;
+    s->sup.clock_context = &s->clock;
     int exhausted = s->sup.worker[0].input_sender < 0 && s->sup.sequence == before + 1;
     int expected;
     if (probe == IDENTITY_INPUT || probe == IDENTITY_INPUT_REFUSED) {
@@ -1509,14 +1554,17 @@ static void check_input_worker(struct scenario *s, int pidfd, enum identity_prob
             int failure = probe == IDENTITY_INPUT_SUBSTITUTED ? EACCES : ESTALE;
             expected = expected && error == failure && s->sup.failed;
         }
+        if (probe == IDENTITY_INPUT_MIGRATED)
+            expected = expected && migration.moved && group_members(target) == 0;
     }
     if (close(source)) die("close fixture input");
     const char *detail = probe == IDENTITY_INPUT ? "exact immutable bytes received once through the confined input" :
                          probe == IDENTITY_INPUT_REFUSED ? "a running worker without a Barrier saw only EOF" :
                          probe == IDENTITY_INPUT_EXPIRED ? "lease expiry contained without delivery and preserved drain" :
                          probe == IDENTITY_INPUT_SUBSTITUTED ? "different sealed bytes under the exact reference failed before send" :
+                         probe == IDENTITY_INPUT_MIGRATED ? "worker moved after Bend approval was killed through its pidfd before send" :
                          "a clock change after Bend consumed the effect stopped before delivery";
-    check(validated && exhausted && expected, "worker_input_handoff", detail);
+    check(validated && exhausted && expected && send_count, "worker_input_handoff", detail);
 }
 
 static void check_memory_worker_exit(struct scenario *s, int group, int pidfd, uint32_t worker)
@@ -1726,7 +1774,7 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
     } else if (probe == IDENTITY_MEMORY_LIMIT) {
         check_memory_worker_exit(&s, group, pidfd, worker);
     } else if (with_input) {
-        check_input_worker(&s, pidfd, probe);
+        check_input_worker(&s, pidfd, target, probe);
     } else {
         siginfo_t info;
         if (waitid(P_PIDFD, (id_t)pidfd, &info, WSTOPPED | WEXITED | WNOWAIT)) die("wait isolated worker probe");
@@ -2671,6 +2719,8 @@ int main(int argc, char **argv)
         return identity_input(argv + 2, IDENTITY_INPUT_CLOCK);
     if (argc == 9 && !strcmp(argv[1], "--identity-owner-input-substituted"))
         return identity_input(argv + 2, IDENTITY_INPUT_SUBSTITUTED);
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-input-migrated"))
+        return identity_input(argv + 2, IDENTITY_INPUT_MIGRATED);
     if (argc == 9 && !strcmp(argv[1], "--identity-owner-clock-crosses-expiry"))
         return identity_clock_changes(argv + 2, at(120), EPERM, "the lease expired after the first admission");
     if (argc == 9 && !strcmp(argv[1], "--identity-owner-clock-unavailable"))

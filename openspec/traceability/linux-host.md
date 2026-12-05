@@ -572,6 +572,12 @@ manifest in a different order from the current plan. The Fedora
 worker and reference. The supervisor detects the SHA-256 mismatch and
 stops before sending bytes.
 
+The native input fixture also moves the stopped worker to a sibling
+cgroup after Bend consumes the delivery effect. The clock stays current.
+The pidfd observation detects the cgroup mismatch, closes the input, and
+kills the worker through the retained pidfd. The test observes that no send
+was attempted and verifies the sibling is empty afterward.
+
 `worker_cgroup_empties_on_release` verifies that terminal release confirms
 the exit of an orphan whose registered parent was already reaped.
 `failed_release_retains_supervisor_handles` and
