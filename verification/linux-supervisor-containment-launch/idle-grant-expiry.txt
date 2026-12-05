@@ -1,0 +1,8 @@
+PASS idle_tick_keeps_current_worker: timer samples current selected grant without a datagram
+PASS idle_tick_contains_on_grant_expiry: timer samples expired grant and stops worker with no control message
+PASS idle_expiry_drains_retained_worker: cleanup still accounts for the expired worker
+RESULT PASS (0 failures)
+FAIL idle_tick_keeps_current_worker: timer samples current selected grant without a datagram
+FAIL idle_tick_contains_on_grant_expiry: timer samples expired grant and stops worker with no control message
+FAIL idle_expiry_drains_retained_worker: cleanup still accounts for the expired worker
+RESULT FAIL (3 failures)

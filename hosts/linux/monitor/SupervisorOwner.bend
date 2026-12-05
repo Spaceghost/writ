@@ -241,6 +241,7 @@ def Owner.roles(owner: Owner) -> C.RoleMap:
 type OwnerInput is Data:
   ControlMessage{fact: C.ChannelFact, bytes: +List<U32>}
   MonitorFrame{bytes: +List<U32>}
+  ClockTick{}
   Drain{}
 
 # What one control message did. Every variant carries the retained state after
@@ -267,9 +268,19 @@ def Handled.state(handled: Handled) -> LH.State:
     case ControlUndecoded{state, _}: state
     case Contained{state}: state
 
+type ClockCheck is Data:
+  Current{state: LH.State, now: Nat}
+  ClockContained{state: LH.State}
+
+def ClockCheck.state(check: ClockCheck) -> LH.State:
+  match check:
+    case Current{state, _}: state
+    case ClockContained{state}: state
+
 type OwnerResult is Data:
   Control{handled: Handled}
   Monitor{served: LH.Served}
+  CheckedClock{check: ClockCheck}
   Cleanup{drain: LH.JointDrain}
 
 def drain_state(drain: LH.JointDrain) -> LH.State:
@@ -298,6 +309,7 @@ def OwnerResult.state(result: OwnerResult) -> LH.State:
   match result:
     case Control{handled}: Handled.state(handled)
     case Monitor{served}: LH.next(served)
+    case CheckedClock{check}: ClockCheck.state(check)
     case Cleanup{drain}: drain_state(drain)
 
 # Public entry point: the only effects the host may execute for one step. A
@@ -306,6 +318,7 @@ def OwnerResult.state(result: OwnerResult) -> LH.State:
 def effects(result: OwnerResult) -> +List<P.Effect>:
   match result:
     case Control{_}: []
+    case CheckedClock{_}: []
     case Monitor{served}: LH.served_effects(served)
     case Cleanup{drain}: drain_effects(drain)
 
@@ -314,6 +327,7 @@ def requires_containment(result: OwnerResult) -> Bool:
   match result:
     case Control{RevokeApplied{_}}: True{}
     case Control{Contained{_}}: True{}
+    case CheckedClock{ClockContained{_}}: True{}
     case Monitor{LH.Served{LH.ContainmentRequired{_}}}: True{}
     case Cleanup{_}: True{}
     case _: False{}
@@ -373,41 +387,40 @@ def surfaced(handled: Handled) -> Handled:
     case ControlUndecoded{state, _}: Contained{state}
     case Contained{state}: Contained{state}
 
-# The owner is contained first (the clock fault or containment outcome), then
-# the message is still handled so that an issuer's revoke remains available.
-def contained_control(+roles: C.RoleMap, outcome: LH.Outcome, fact: C.ChannelFact,
-    +bytes: +List<U32>) -> Handled:
-  surfaced(on_attributed(LH.Outcome.state(outcome), C.attribute(roles, fact), bytes, 0n, False{}))
+# Check the retained clock and joint authority before processing a control
+# message or reporting liveness to the trusted timer.
+def checked_clock(state: LH.State, sample: LH.ClockSample) -> ClockCheck:
+  match state sample:
+    case LH.State{p, records, old, owner} LH.Sample{+now}:
+      +updated = LH.clock_update(old, LH.Sample{now})
+      +next = {LH.State{p, records, updated, owner} : LH.State}
+      f = Bool.pick(Unit -> ClockCheck, LH.clock_current(updated, now),
+        x => Bool.pick(ClockCheck, LH.joint_sample_current(next, now),
+          Current{next, now}, ClockContained{LH.contain_state(next)}),
+        x => ClockContained{LH.Outcome.state(LH.clock_fault(next))})
+      f(Unit{})
+    case _ _:
+      ClockContained{LH.Outcome.state(LH.clock_fault(state))}
 
-# The state has already retained a current sample. A stale or failed owner is
-# contained before attribution, matching `LH.dispatch`.
-def control_sampled(+roles: C.RoleMap, +state: LH.State, +now: Nat, +fact: C.ChannelFact,
-    +bytes: +List<U32>) -> Handled:
-  f = Bool.pick(Unit -> Handled, LH.joint_sample_current(state, now),
-    x => on_attributed(state, C.attribute(roles, fact), bytes, now, True{}),
-    x => contained_control(roles, LH.joint_containment(state), fact, bytes))
-  f(Unit{})
+def handle_checked(+roles: C.RoleMap, check: ClockCheck, +fact: C.ChannelFact, +bytes: +List<U32>) -> Handled:
+  match check:
+    case Current{state, now}:
+      on_attributed(state, C.attribute(roles, fact), bytes, now, True{})
+    case ClockContained{state}:
+      surfaced(on_attributed(state, C.attribute(roles, fact), bytes, 0n, False{}))
 
 # Public entry point for one control message. The sample is taken first and
 # retained whatever the attribution, payload or issuer decision.
 def handle(+roles: C.RoleMap, state: LH.State, +fact: C.ChannelFact, +bytes: +List<U32>,
     sample: LH.ClockSample) -> Handled:
-  match state sample:
-    case LH.State{p, records, old, owner} LH.Sample{+now}:
-      +updated = LH.clock_update(old, LH.Sample{now})
-      +next = {LH.State{p, records, updated, owner} : LH.State}
-      f = Bool.pick(Unit -> Handled, LH.clock_current(updated, now),
-        x => control_sampled(roles, next, now, fact, bytes),
-        x => contained_control(roles, LH.clock_fault(next), fact, bytes))
-      f(Unit{})
-    case LH.State{p, records, old, owner} _:
-      contained_control(roles, LH.clock_fault(LH.State{p, records, old, owner}), fact, bytes)
+  handle_checked(roles, checked_clock(state, sample), fact, bytes)
 
 def result_of(+roles: C.RoleMap, state: LH.State, event: OwnerInput, sample: LH.ClockSample,
     authority: P.AdmissionAuthority) -> OwnerResult:
   match event:
     case ControlMessage{fact, bytes}: Control{handle(roles, state, fact, bytes, sample)}
     case MonitorFrame{bytes}: Monitor{LH.serve(state, bytes, sample, authority)}
+    case ClockTick{}: CheckedClock{checked_clock(state, sample)}
     case Drain{}: Cleanup{LH.joint_drain(state)}
 
 # Public entry point: one serialized step. The owner retains the result's state

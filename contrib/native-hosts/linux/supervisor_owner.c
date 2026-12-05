@@ -15,6 +15,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/timerfd.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -42,6 +43,7 @@ static const char *const outcome_names[] = {
     [WRIT_OWNER_APPROVAL_REFUSED] = "APPROVAL_REFUSED",
     [WRIT_OWNER_ROLE_ADMITTED] = "ROLE_ADMITTED",
     [WRIT_OWNER_ROLE_REFUSED] = "ROLE_REFUSED",
+    [WRIT_OWNER_CLOCK_CURRENT] = "CLOCK_CURRENT",
 };
 
 struct writ_clock_sample writ_clock_boottime(void *unused)
@@ -63,6 +65,7 @@ int writ_supervisor_init(struct writ_supervisor *s, struct writ_policy *policy,
     s->clock = clock;
     s->clock_context = clock_context;
     s->policy_pidfd = -1;
+    s->clock_timer = -1;
     if (!policy || !policy->live || policy->pid <= 0) errno = EINVAL;
     else {
         /* The policy owns this child and has not reaped it. */
@@ -96,6 +99,8 @@ static void register_worker(struct writ_supervisor *s, uint32_t worker, int pidf
    bound, so serving after release would see those processes as unknown. */
 void writ_supervisor_release(struct writ_supervisor *s)
 {
+    if (s->clock_timer >= 0) close(s->clock_timer);
+    s->clock_timer = -1;
     if (s->policy_pidfd >= 0) close(s->policy_pidfd);
     s->policy_pidfd = -1;
     for (size_t i = 0; i < s->workers; ++i)
@@ -449,15 +454,8 @@ int writ_supervisor_provision(struct writ_supervisor *s, int dirfd, const char *
     return 0;
 }
 
-int writ_supervisor_control(struct writ_supervisor *s, const struct writ_channel_record *record,
-                            struct writ_owner_reply *reply)
+static int apply_control_reply(struct writ_supervisor *s, const struct writ_owner_reply *reply)
 {
-    if (s->failed) return fail_stop(s);
-    char frame[WRIT_OWNER_FRAME_CAP];
-    /* Sampled after the record was received, before it is forwarded. */
-    size_t length = writ_owner_format_control(record, s->clock(s->clock_context), frame);
-    if (!length) return fail_stop(s);
-    if (call(s, frame, length, reply, control_outcome)) return -1;
     int containment_outcome = reply->outcome == WRIT_OWNER_REVOKE_APPLIED ||
                               reply->outcome == WRIT_OWNER_CONTAINED;
     if (reply->stops || reply->contain != containment_outcome) {
@@ -467,6 +465,18 @@ int writ_supervisor_control(struct writ_supervisor *s, const struct writ_channel
     if (reply->contain && !s->worker_shutdown_started && contain_workers(s))
         return fail_stop(s);
     return 0;
+}
+
+int writ_supervisor_control(struct writ_supervisor *s, const struct writ_channel_record *record,
+                            struct writ_owner_reply *reply)
+{
+    if (s->failed) return fail_stop(s);
+    char frame[WRIT_OWNER_FRAME_CAP];
+    /* Sampled after the record was received, before it is forwarded. */
+    size_t length = writ_owner_format_control(record, s->clock(s->clock_context), frame);
+    if (!length) return fail_stop(s);
+    if (call(s, frame, length, reply, control_outcome)) return -1;
+    return apply_control_reply(s, reply);
 }
 
 #ifndef MFD_EXEC
@@ -651,22 +661,63 @@ int writ_supervisor_serve_one(struct writ_supervisor *s, int fd, struct writ_own
     return writ_supervisor_control(s, &record, reply);
 }
 
+static int arm_clock_timer(struct writ_supervisor *s)
+{
+    int fd = timerfd_create(CLOCK_BOOTTIME, TFD_NONBLOCK | TFD_CLOEXEC);
+    if (fd < 0) return -1;
+    const struct itimerspec period = { .it_interval = { .tv_sec = 1 }, .it_value = { .tv_sec = 1 } };
+    if (timerfd_settime(fd, 0, &period, NULL)) {
+        int saved = errno;
+        close(fd);
+        errno = saved;
+        return -1;
+    }
+    s->clock_timer = fd;
+    return 0;
+}
+
+static int clock_outcome(enum writ_owner_outcome outcome)
+{
+    return outcome == WRIT_OWNER_CLOCK_CURRENT || outcome == WRIT_OWNER_CONTAINED;
+}
+
+static int clock_tick(struct writ_supervisor *s, struct writ_owner_reply *reply)
+{
+    uint64_t expirations;
+    ssize_t got = read(s->clock_timer, &expirations, sizeof expirations);
+    if (got < 0 && errno == EINTR) return -1;
+    if (got != (ssize_t)sizeof expirations || !expirations) return fail_stop(s);
+    struct writ_clock_sample sample = s->clock(s->clock_context);
+    if ((unsigned int)sample.kind > WRIT_CLOCK_OVERFLOW) return fail_stop(s);
+    uint32_t now = sample.kind == WRIT_CLOCK_READING ? sample.now : 0;
+    char frame[64];
+    int length = snprintf(frame, sizeof frame, "LINUXSUP1\tTICK\t0\t0\t%u\t%" PRIu32 "\t-\n",
+                          (unsigned int)sample.kind, now);
+    if (length < 0 || (size_t)length >= sizeof frame) return fail_stop(s);
+    if (call(s, frame, (size_t)length, reply, clock_outcome)) return -1;
+    return apply_control_reply(s, reply);
+}
+
 int writ_supervisor_wait_one(struct writ_supervisor *s, int fd, int timeout_ms,
                              struct writ_owner_reply *reply)
 {
     if (s->failed) return fail_stop(s);
     if (fd < 0 || timeout_ms < 0) { errno = EINVAL; return -1; }
     if (s->policy_pidfd < 0) { errno = EBADF; return fail_stop(s); }
+    int watch_clock = s->provisioned && s->workers && !s->contained;
+    if (watch_clock && s->clock_timer < 0 && arm_clock_timer(s)) return fail_stop(s);
     struct pollfd ready[] = {
         { .fd = s->policy_pidfd, .events = POLLIN },
+        { .fd = watch_clock ? s->clock_timer : -1, .events = POLLIN },
         { .fd = fd, .events = POLLIN },
     };
-    int count = poll(ready, 2, timeout_ms);
+    int count = poll(ready, 3, timeout_ms);
     if (count == 0) return 0;
     if (count < 0) return errno == EINTR ? -1 : fail_stop(s);
     /* In a simultaneous wake, an exited interpreter takes priority over
        queued control traffic. Do not sample the clock or consume a frame. */
     if (ready[0].revents) { errno = EPIPE; return fail_stop(s); }
+    if (ready[1].revents) return clock_tick(s, reply) < 0 ? -1 : 2;
     return writ_supervisor_serve_one(s, fd, reply) < 0 ? -1 : 1;
 }
 

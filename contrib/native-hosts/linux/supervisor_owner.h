@@ -90,7 +90,8 @@ enum writ_owner_outcome {
     WRIT_OWNER_APPROVAL_ACCEPTED,
     WRIT_OWNER_APPROVAL_REFUSED,
     WRIT_OWNER_ROLE_ADMITTED,
-    WRIT_OWNER_ROLE_REFUSED
+    WRIT_OWNER_ROLE_REFUSED,
+    WRIT_OWNER_CLOCK_CURRENT
 };
 
 struct writ_owner_reply {
@@ -103,6 +104,7 @@ struct writ_owner_reply {
 struct writ_supervisor {
     struct writ_policy *policy;        /* started with supervisor-policy.mjs */
     int policy_pidfd;                  /* retained until release */
+    int clock_timer;                   /* idle authority sampling timer */
     uint32_t sequence;                 /* replies accepted so far */
     writ_clock_source clock;
     void *clock_context;
@@ -213,11 +215,12 @@ int writ_supervisor_control(struct writ_supervisor *s, const struct writ_channel
    interpreter; -1 otherwise on fail-stop. */
 int writ_supervisor_serve_one(struct writ_supervisor *s, int fd, struct writ_owner_reply *reply);
 
-/* Waits up to timeout_ms (nonnegative) for one record or for interpreter
-   exit. Returns 1 after serving one record, 0 on timeout, or -1. An interrupted
-   wait returns EINTR without changing state. Interpreter exit triggers
-   fail-stop even when the channel is idle, and wins if both are ready.
-   Use this entry point in the serialized control loop. */
+/* Waits up to timeout_ms (nonnegative) in the serialized control loop.
+   Returns 1 after serving a record, 2 after a timer sample, 0 on timeout, or
+   -1. With provisioned workers it schedules a clock sample each second
+   on CLOCK_BOOTTIME until containment. Interpreter exit wins over other
+   events and triggers fail-stop. A due timer wins over channel traffic.
+   An interrupted wait returns EINTR without resetting the timer. */
 int writ_supervisor_wait_one(struct writ_supervisor *s, int fd, int timeout_ms,
                              struct writ_owner_reply *reply);
 

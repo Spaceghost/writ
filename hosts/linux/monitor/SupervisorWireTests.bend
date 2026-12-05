@@ -116,6 +116,24 @@ def effects_render() -> Bool:
   String.eq(SW.render_effects([P.StopEffects{1n}, P.Reclaim{2n}, P.StopEffects{30n}]), "S1,R2,S30") &&
   String.eq(SW.render_effects([]), "-")
 
+def tick(clock: String, now: String) -> String:
+  frame("TICK", "0", "0", clock, now, "-")
+
+def tick_expiry(+s: JO.Stages) -> Bool:
+  String.eq(run(wire(s), [tick("0", "124"), tick("0", "125"), drain()]),
+    line("1", "CLOCK_CURRENT", "0", "-") ++ line("2", "CONTAINED", "1", "-") ++ line("3", "DRAIN_STEP", "1", "S1"))
+
+def tick_regression(+s: JO.Stages) -> Bool:
+  String.eq(run(wire(s), [tick("0", "115"), from_role("2", "114", revoke5())]),
+    line("1", "CLOCK_CURRENT", "0", "-") ++ line("2", "CONTAINED", "1", "-"))
+
+def tick_fault(+s: JO.Stages) -> Bool:
+  String.eq(run(wire(s), [tick("1", "0"), tick("0", "112")]),
+    line("1", "CONTAINED", "1", "-") ++ line("2", "CONTAINED", "1", "-"))
+
+def tick_invalid(+s: JO.Stages) -> Bool:
+  stops(s, frame("TICK", "1", "0", "0", "112", "-")) && stops(s, frame("TICK", "0", "0", "0", "112", "00"))
+
 def wire_checks(+s: JO.Stages) -> IO(Unit):
   do IO<Unit>:
     Test.check(issuer_sequence(s), "SupervisorWire refused, applied and drained revoke replies in sequence")
@@ -126,7 +144,11 @@ def wire_checks(+s: JO.Stages) -> IO(Unit):
     Test.check(frames_share_owner(s), "SupervisorWire monitor frames and control messages share one owner and watermark")
     Test.check(bounded_and_stopped(s), "SupervisorWire exhausted and stopped interpreters require containment")
     Test.check(effects_render(), "SupervisorWire renders effects in order")
-    IO.print("SupervisorWire: 8 checks passed")
+    Test.check(tick_expiry(s), "SupervisorWire clock tick detects expiry and leaves cleanup available")
+    Test.check(tick_regression(s), "SupervisorWire clock tick advances the shared watermark")
+    Test.check(tick_fault(s), "SupervisorWire unavailable clock tick contains without later recovery")
+    Test.check(tick_invalid(s), "SupervisorWire clock tick refuses channel identity and payload")
+    IO.print("SupervisorWire: 12 checks passed")
 
 def main() -> IO(Unit):
   wire_checks(JO.owner_stages())

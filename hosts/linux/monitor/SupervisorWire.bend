@@ -40,9 +40,12 @@ import ../../../contrib/rclone/bend/Wire.bend as Wire
 # the kind is 0. Operations:
 #   CONTROL <verdict> <role> <clock> <now> <payload hex>   one channel datagram
 #   FRAME   0 0 <clock> <now> <payload hex>                one monitor frame
+#   TICK    0 0 <clock> <now> -                          trusted timer sample
 #   DRAIN   0 0 0 0 -                                      supervisor cleanup
 #   PROVISION <mode> <links> <owner> <euid> <record hex>   protected bootstrap
 #   ROLE    <index> 0 0 0 <program hex>                    may this role program start
+# TICK returns CLOCK_CURRENT or CONTAINED with no effect list. It is sent
+# by the trusted timer over this private pipe, never decoded from a datagram.
 # For PROVISION the four numeric fields are the configuration file's
 # `st_mode`, `st_nlink`, `st_uid` and the supervisor's effective user ID.
 # ROLE's argument is twelve little-endian words: the program file's
@@ -286,6 +289,8 @@ def outcome_name(result: O.OwnerResult) -> String:
     case O.Control{handled}: handled_name(handled)
     case O.Monitor{served}: served_name(served)
     case O.Cleanup{drain}: drain_name(drain)
+    case O.CheckedClock{O.Current{_, _}}: "CLOCK_CURRENT"
+    case O.CheckedClock{O.ClockContained{_}}: "CONTAINED"
 
 # --- Dispatch ----------------------------------------------------------------------
 
@@ -390,6 +395,11 @@ def first(+state: State, request: Request) -> Step:
     case _:
       failed(state, "ERROR")
 
+def tick(+state: State, read: Maybe<&2, LH.ClockSample>) -> Step:
+  match read:
+    case Some{reading}: apply(state, O.ClockTick{}, reading)
+    case None{}: failed(state, "ERROR")
+
 # The drain takes no clock; the sample passed is never read by `Drain`.
 def command(+state: State, request: Request) -> Step:
   match request:
@@ -397,6 +407,8 @@ def command(+state: State, request: Request) -> Step:
       control(state, verdict, role, clock, now, argument)
     case Request{"FRAME", 0, 0, clock, now, argument}:
       frame(state, clock, now, argument)
+    case Request{"TICK", 0, 0, clock, now, "-"}:
+      tick(state, sample(clock, now))
     case Request{"DRAIN", 0, 0, 0, 0, "-"}:
       apply(state, O.Drain{}, LH.UnavailableClock{})
     case Request{"ROLE", index, 0, 0, 0, argument}:

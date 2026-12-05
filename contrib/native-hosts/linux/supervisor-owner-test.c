@@ -871,6 +871,28 @@ static void idle_interpreter_loss(void)
     end(&s);
 }
 
+static void idle_grant_expiry(void)
+{
+    const struct writ_clock_sample samples[] = { at(124), at(125) };
+    struct scenario s;
+    begin(&s, samples, 2);
+    struct writ_owner_reply r;
+    uint32_t sequence = s.sup.sequence;
+
+    check(writ_supervisor_wait_one(&s.sup, s.channel, 5000, &r) == 2 &&
+          is(&r, WRIT_OWNER_CLOCK_CURRENT, 0, 0) && s.clock.next == 1 &&
+          s.sup.sequence == sequence + 1 && alive(&s.w),
+          "idle_tick_keeps_current_worker", "timer samples current selected grant without a datagram");
+
+    check(writ_supervisor_wait_one(&s.sup, s.channel, 5000, &r) == 2 &&
+          is(&r, WRIT_OWNER_CONTAINED, 1, 0) && s.clock.next == 2 &&
+          s.sup.sequence == sequence + 2 && s.sup.contained && !alive(&s.w),
+          "idle_tick_contains_on_grant_expiry", "timer samples expired grant and stops worker with no control message");
+    check(writ_supervisor_drain(&s.sup, &r) == 0 && is(&r, WRIT_OWNER_DRAIN_STEP, 1, 1) && r.stop[0] == 1,
+          "idle_expiry_drains_retained_worker", "cleanup still accounts for the expired worker");
+    end(&s);
+}
+
 static void interpreter_exit_precedes_queued_control(void)
 {
     const struct writ_clock_sample sample = at(111);
@@ -1455,6 +1477,7 @@ int main(int argc, char **argv)
     interpreter_loss();
     require_live_interpreter();
     idle_interpreter_loss();
+    idle_grant_expiry();
     interpreter_exit_precedes_queued_control();
     malformed_peer();
 

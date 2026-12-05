@@ -1314,6 +1314,11 @@ covers waiting for a channel record or interpreter exit in one native
 call. All 78 native supervisor checks pass. Ignoring the interpreter
 pidfd fails both exit checks.
 
+The [idle grant expiry record](verification/linux-supervisor-containment-launch/README.md#selected-grant-expiry-during-idle-waits)
+covers a real timer sending private clock samples to Bend. The native
+worker exits on the expired selected grant without control traffic.
+All 81 native supervisor checks and 3,293 Bend core checks pass.
+
 The [linear stored-approval lookup record](verification/issuance-linear-lookup/README.md)
 replaces a quadratic duplicate scan in `Issuance.find_stored` with one pass
 that returns the same answer for every list. Six direct lookup checks and two

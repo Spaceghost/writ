@@ -120,3 +120,24 @@ the policy owner remain open.
 All 78 native supervisor checks passed. Ignoring the interpreter pidfd
 failed the idle-loss and simultaneous-readiness checks. See
 [the captured cases](idle-interpreter-lifetime.txt).
+
+## Selected grant expiry during idle waits
+
+The provisioned supervisor arms a periodic CLOCK_BOOTTIME timer when
+the wait loop has registered workers. Each due timer consumes one
+pending expiration count and sends a fresh sample by the private
+`LINUXSUP1 TICK` operation. Bend rechecks joint authority and the shared
+clock watermark. The operation carries neither a role nor a worker
+payload. The native test exercises the real timer with scripted issuer
+times. Sample 124 leaves the worker alive. Sample 125 expires the selected
+grant and the worker exits before the wait call returns. Cleanup still
+accounts for its registered pidfd.
+
+The timer checks current joint authority in a driven control loop.
+Precise enforcement of each worker lease deadline, scheduling latency,
+and a real issuer clock epoch remain separate host work.
+
+All 81 native supervisor checks and all 3,293 Bend core checks passed.
+All 12 SupervisorWire checks passed in the focused native CPU build.
+Ignoring the timer fd failed the two timer checks and their cleanup
+check. See the [captured cases](idle-grant-expiry.txt).

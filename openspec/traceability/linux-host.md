@@ -381,9 +381,21 @@ control channel. Its native tests cover timeout without state changes,
 one ordinary request, interpreter exit without a request, and exit
 winning when a control datagram is queued. The interpreter-exit cases
 observe the registered worker stop without an exchange or clock sample.
-This covers callers that drive the native wait interface. Clock expiry
-during silence and worker descendant containment remain separate host work.
+This covers callers that drive the native wait interface. Worker
+descendant containment remains separate host work.
 See the [native cases](../../verification/linux-supervisor-containment-launch/README.md#interpreter-lifetime-during-an-idle-wait).
+
+### Idle joint authorization checks
+
+The native supervisor's timer sends a private `TICK` once per second
+when the serialized wait loop is serving a provisioned instance with
+workers. The trusted tick shares the CONTROL clock and joint authority
+checks. The Bend tests cover selected grant expiry, the shared clock
+watermark, clock unavailability, and rejection of a tick with a channel
+identity or payload. The real timer fixture samples 124 then 125 without
+a control message, observes the worker exit at the expired grant sample,
+and drains the retained registration.
+See the [native cases](../../verification/linux-supervisor-containment-launch/README.md#selected-grant-expiry-during-idle-waits).
 
 ### Worker exit deadline
 

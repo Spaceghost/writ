@@ -306,10 +306,15 @@ registered worker table, correlate lifetimes with sessions, and order all
 protected effect handoffs. Those host obligations remain open.
 Joint-mode `LINUXMON1` replies redact ordinary details and all session tables;
 FAILSTOP remains visible. The line does not carry stop identities, so a
-line-only consumer cannot operate this variant. Sampled checks also cannot
-stop a worker at its deadline during silence: a trusted timer or equivalent is
-required for a real profile. The traversal and teardown paths have no
-unlimited-resource or bounded-progress claim.
+line-only consumer cannot operate this variant. When the serialized
+control loop uses `writ_supervisor_wait_one`, a one-second CLOCK_BOOTTIME
+timer supplies samples over the private pipe even without a datagram.
+Bend rechecks the selected provider and reader with the same retained
+clock and authority checks used for control. The driver shuts down its
+registered workers on the resulting containment directive. Timer samples
+cover the joint authority checked by Bend. An exact deadline for each
+worker lease, alignment of the host clock with the issuer, and
+whole-instance progress guarantees remain open.
 
 ## Clock, denial and recovery
 
