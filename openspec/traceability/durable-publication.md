@@ -130,9 +130,12 @@ synthetic authority snapshot for the commit probe and a same-machine witness. A 
 live session, ledger and authority inputs and run publication and revocation
 through the same serialized owner. The probe does not exercise that
 deployment or a revocation interleaving at the durable commit point.
-The Alpine/musl build of the full supervisor still stops at the existing
-`posix_spawn_file_actions_addclosefrom_np` dependency and Linux ABI warning
-errors. The separate publication helpers have Alpine execution coverage.
+The supervisor and control-socket suites now build and pass on Alpine/musl
+with Linux 6.18.54. The common interpreter launch uses Linux close-on-exec
+descriptor isolation and reports exec failures through a private status
+pipe. The Alpine transport probe verified both properties. The separate
+publication helpers already have Alpine execution coverage. Privileged
+worker publication on Alpine still needs an integrated run.
 [Handoff ABI](../../contrib/native-hosts/linux/supervisor_owner.h) ·
 [Native identity harness](../../contrib/native-hosts/ci/check-supervisor-identity.sh)
 

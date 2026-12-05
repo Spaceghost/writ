@@ -7,10 +7,11 @@
 #include <limits.h>
 #include <poll.h>
 #include <signal.h>
-#include <spawn.h>
+#include <linux/close_range.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -124,6 +125,70 @@ static int decode(char *line, uint32_t expected, struct writ_reply *reply)
     return 0;
 }
 
+/* Move pipe ends above the stdio targets even if the caller closed one.
+   Every end must stay close-on-exec during concurrent launches. */
+static int private_pipe(int fds[2], int flags)
+{
+    if (pipe2(fds, O_CLOEXEC | flags)) return -1;
+    for (size_t i = 0; i < 2; ++i) {
+        if (fds[i] > STDERR_FILENO) continue;
+        int moved = fcntl(fds[i], F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
+        if (moved < 0) {
+            int error = errno;
+            close(fds[0]);
+            close(fds[1]);
+            errno = error;
+            return -1;
+        }
+        close(fds[i]);
+        fds[i] = moved;
+    }
+    return 0;
+}
+
+static _Noreturn void exec_policy(const char *node, char *const argv[], char *const environment[],
+                        int input, int output, int status)
+{
+    /* Only async-signal-safe calls and the Linux close_range syscall here:
+       the parent may have other threads. The status pipe closes on exec. */
+    if (dup2(input, STDIN_FILENO) >= 0 && dup2(output, STDOUT_FILENO) >= 0) {
+        int errors = open("/dev/null", O_WRONLY | O_CLOEXEC);
+        if (errors >= 0 &&
+            (errors == STDERR_FILENO ? fcntl(errors, F_SETFD, 0) : dup2(errors, STDERR_FILENO)) >= 0 &&
+            !syscall(SYS_close_range, 3u, UINT_MAX, CLOSE_RANGE_CLOEXEC))
+            execve(node, argv, environment);
+    }
+    int error = errno;
+    ssize_t sent;
+    do sent = write(status, &error, sizeof error); while (sent < 0 && errno == EINTR);
+    _exit(127);
+}
+
+static pid_t launch_policy(const char *node, char *const argv[], char *const environment[],
+                           int input, int output)
+{
+    int status[2];
+    if (private_pipe(status, 0)) return -1;
+    pid_t child = fork();
+    if (!child) exec_policy(node, argv, environment, input, output, status[1]);
+
+    int error = errno;
+    close(status[1]);
+    if (child > 0) {
+        ssize_t got;
+        do got = read(status[0], &error, sizeof error); while (got < 0 && errno == EINTR);
+        if (got != 0) {
+            if (got != (ssize_t)sizeof error) error = EIO;
+            kill(child, SIGKILL);
+            while (waitpid(child, NULL, 0) < 0 && errno == EINTR) {}
+            child = -1;
+        }
+    }
+    close(status[0]);
+    if (child < 0) errno = error;
+    return child;
+}
+
 int writ_policy_start(struct writ_policy *p, const char *node,
                       const char *bridge, const char *module)
 {
@@ -132,29 +197,20 @@ int writ_policy_start(struct writ_policy *p, const char *node,
     p->pid = -1;
     if (pthread_mutex_init(&p->lock, NULL)) return -1;
     /* Absolute operator-owned executable/module paths are a launch precondition. */
-    if (*node != '/' || *bridge != '/' || *module != '/') return -1;
+    if (*node != '/' || *bridge != '/' || *module != '/') { errno = EINVAL; return -1; }
     int in[2], out[2];
-    if (pipe2(in, O_CLOEXEC | O_NONBLOCK)) return -1;
-    if (pipe2(out, O_CLOEXEC | O_NONBLOCK)) {
-        close(in[0]); close(in[1]); return -1;
+    if (private_pipe(in, O_NONBLOCK)) return -1;
+    if (private_pipe(out, O_NONBLOCK)) {
+        int error = errno;
+        close(in[0]); close(in[1]); errno = error; return -1;
     }
-    posix_spawn_file_actions_t a;
-    int error = posix_spawn_file_actions_init(&a);
-    if (error) {
-        close(in[0]); close(in[1]); close(out[0]); close(out[1]); return -1;
-    }
-    if (!error) error = posix_spawn_file_actions_adddup2(&a, in[0], STDIN_FILENO);
-    if (!error) error = posix_spawn_file_actions_adddup2(&a, out[1], STDOUT_FILENO);
-    if (!error) error = posix_spawn_file_actions_addopen(&a, STDERR_FILENO,
-                                                       "/dev/null", O_WRONLY, 0);
-    if (!error) error = posix_spawn_file_actions_addclosefrom_np(&a, 3);
     char *argv[] = { (char *)node, "--no-addons", "--disable-proto=throw",
         "--max-old-space-size=256", (char *)bridge, (char *)module, NULL };
     char *environment[] = { "PATH=/usr/bin:/bin", "LANG=C", "LC_ALL=C", NULL };
-    if (!error) error = posix_spawn(&p->pid, node, &a, NULL, argv, environment);
-    posix_spawn_file_actions_destroy(&a);
+    p->pid = launch_policy(node, argv, environment, in[0], out[1]);
+    int error = errno;
     close(in[0]); close(out[1]);
-    if (error) { close(in[1]); close(out[0]); p->pid = -1; return -1; }
+    if (p->pid < 0) { close(in[1]); close(out[0]); errno = error; return -1; }
     p->input = in[1]; p->output = out[0]; p->live = 1;
     return 0;
 }

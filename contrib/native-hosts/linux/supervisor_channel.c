@@ -1,6 +1,7 @@
 /* See supervisor_channel.h. Translates kernel facts only; policy, grants and
    principal naming stay in Bend (hosts/linux/monitor/LocalChannel.bend). */
 #define _GNU_SOURCE
+#include "ancillary.h"
 #include "supervisor_channel.h"
 
 #include <errno.h>
@@ -101,7 +102,7 @@ static void classify(struct msghdr *msg, size_t got, const struct writ_roles *ro
     int pidfd = -1;
     int pidfds = 0, rights = 0, other = 0, negative = 0, short_control = 0;
     const unsigned char *control_end = (const unsigned char *)msg->msg_control + msg->msg_controllen;
-    for (struct cmsghdr *c = CMSG_FIRSTHDR(msg); c; c = CMSG_NXTHDR(msg, c)) {
+    for (struct cmsghdr *c = CMSG_FIRSTHDR(msg); c; c = writ_cmsg_next(msg, c)) {
         if (c->cmsg_level != SOL_SOCKET || c->cmsg_len < CMSG_LEN(0)) { ++other; continue; }
         /* Read only bytes the kernel actually returned: a header claiming
            more than msg_controllen is control truncation, and every
@@ -172,7 +173,7 @@ static int receive_impl(int fd, const struct writ_roles *roles,
 
     struct iovec iov = { .iov_base = out->payload, .iov_len = sizeof out->payload };
     struct msghdr msg = { .msg_iov = &iov, .msg_iovlen = 1,
-                          .msg_control = control.buf, .msg_controllen = control_len };
+                          .msg_control = control.buf, .msg_controllen = (unsigned int)control_len };
     ssize_t got = recvmsg(fd, &msg, MSG_CMSG_CLOEXEC | MSG_DONTWAIT);
     if (got < 0) return -1;
     /* End of stream is not a record: the peer closed and nothing is queued. */

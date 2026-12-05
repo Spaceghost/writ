@@ -12,6 +12,7 @@
    system call failed; 77 a required kernel feature is missing. Death by
    SIGALRM (the fixed timeout) is a failure. */
 #define _GNU_SOURCE
+#include "ancillary.h"
 #include "supervisor_channel.h"
 
 #include <dirent.h>
@@ -90,7 +91,7 @@ static int receive_endpoint(int fd)
         return -1;
     struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg);
     if (!cmsg || cmsg->cmsg_level != SOL_SOCKET || cmsg->cmsg_type != SCM_RIGHTS
-        || cmsg->cmsg_len != CMSG_LEN(sizeof(int)) || CMSG_NXTHDR(&msg, cmsg))
+        || cmsg->cmsg_len != CMSG_LEN(sizeof(int)) || writ_cmsg_next(&msg, cmsg))
         return -1;
     int received;
     memcpy(&received, CMSG_DATA(cmsg), sizeof(int));
@@ -284,7 +285,7 @@ static size_t put_cmsg(union cbuf *c, size_t off, int level, int type, const int
     struct cmsghdr *h = (struct cmsghdr *)(void *)(c->buf + off);
     h->cmsg_level = level;
     h->cmsg_type = type;
-    h->cmsg_len = CMSG_LEN(n * sizeof(int));
+    h->cmsg_len = (unsigned int)CMSG_LEN(n * sizeof(int));
     if (n) memcpy(CMSG_DATA(h), fds, n * sizeof(int));
     return off + CMSG_SPACE(n * sizeof(int));
 }
@@ -303,7 +304,8 @@ static struct writ_channel_record classify_built(union cbuf *c, size_t len, int 
     struct msghdr msg;
     memset(&msg, 0, sizeof msg);
     msg.msg_control = c->buf;
-    msg.msg_controllen = len;
+    if (len > sizeof c->buf) die("ancillary fixture length");
+    msg.msg_controllen = (unsigned int)len;
     msg.msg_flags = flags;
     writ_channel_classify(&msg, 0, roles, &r);
     return r;

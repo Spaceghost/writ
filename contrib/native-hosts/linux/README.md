@@ -70,9 +70,12 @@ already observed. See the [kernel FUSE I/O documentation](https://docs.kernel.or
 
 ## Build and exercise
 
-The initial target is Linux x86_64 with libfuse 3.14+, glibc 2.34+ (for the
-private spawn/FD setup), Node 22.23.4, and Bend 2.0.39. Native Bend test executables
-use clang 19. Generated JavaScript and binaries stay outside the checkout.
+The initial FUSE target is Linux x86_64 with libfuse 3.14+, glibc 2.30+
+(for the monotonic cleanup lock), Node 22.23.4, and Bend 2.0.39. The
+supervisor and its pipe transport also build and run on musl. Starting the
+interpreter requires Linux `close_range` with `CLOSE_RANGE_CLOEXEC`. Native
+Bend test executables use clang 19. Generated JavaScript and binaries stay
+outside the checkout.
 
 ```sh
 export BEND_NO_TELEMETRY=1
@@ -83,6 +86,13 @@ make -C contrib/native-hosts/linux OUT="$WRIT_BUILD"
 "$WRIT_BUILD/transport-probe" /absolute/path/to/node \
   "$PWD/contrib/native-hosts/runtime/node-policy.mjs" "$WRIT_BUILD/mount.mjs"
 ```
+
+The transport probe checks that the interpreter reports missing executables
+synchronously, inherits only its standard streams, and receives a fixed
+environment. The native supervisor, its socket receiver and the transport
+probe passed on Alpine/musl with Linux 6.18.54 alongside the glibc builds.
+That run exercised owned processes and control sockets. Privileged worker
+confinement is tested separately.
 
 Use a disposable native Linux VM for the privileged launch tests. A container
 without `/dev/fuse`, the necessary privileges, namespaces, Landlock or seccomp
@@ -296,8 +306,9 @@ The current profile does not qualify general applications, external grant
 issuance, multi-user authorization, durable publication/recovery, persistent
 audit, host-wide DLP, or hostile-administrator/kernel resistance. UID/PID values
 are local observations, never portable credentials. Physical GPU execution and
-other CPU architectures are unverified. The witness runner has Alpine/musl
-coverage. The broader host runtime still needs that coverage.
+other CPU architectures are unverified. The private publication helpers
+and the unprivileged supervisor suites have Alpine/musl coverage. The
+privileged worker and FUSE profiles still need Alpine execution evidence.
 
 Primary interface references: [libfuse low-level API](https://libfuse.github.io/doxygen/structfuse__lowlevel__ops.html),
 [Landlock](https://docs.kernel.org/userspace-api/landlock.html),

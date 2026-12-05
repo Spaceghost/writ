@@ -29,6 +29,7 @@
    Exit status: 0 every expected outcome observed; 1 an outcome changed or a
    system call failed; 77 a required kernel feature is missing. */
 #define _GNU_SOURCE
+#include "ancillary.h"
 #include "supervisor_owner.h"
 #include "worker_identity.h"
 #include "sha256.h"
@@ -1503,7 +1504,7 @@ static _Noreturn void input_worker(int with_result)
     if (got != sizeof marker || marker || (message.msg_flags & (MSG_TRUNC | MSG_CTRUNC))) _exit(24);
     struct cmsghdr *rights = CMSG_FIRSTHDR(&message);
     if (!rights || rights->cmsg_level != SOL_SOCKET || rights->cmsg_type != SCM_RIGHTS ||
-        rights->cmsg_len != CMSG_LEN(sizeof(int)) || CMSG_NXTHDR(&message, rights)) _exit(29);
+        rights->cmsg_len != CMSG_LEN(sizeof(int)) || writ_cmsg_next(&message, rights)) _exit(29);
     int file;
     memcpy(&file, CMSG_DATA(rights), sizeof file);
     if ((fcntl(file, F_GETFL) & O_ACCMODE) != O_RDONLY || (fcntl(file, F_GETFD) & FD_CLOEXEC) != FD_CLOEXEC ||

@@ -22,6 +22,7 @@
    changed or a system call failed; 77 a required kernel feature is missing.
    A harness must count death by SIGALRM (the fixed timeout) as a failure. */
 #define _GNU_SOURCE
+#include "ancillary.h"
 #include <errno.h>
 #include <dirent.h>
 #include <fcntl.h>
@@ -149,7 +150,7 @@ static int receive_endpoint(int fd)
         return -1;
     struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg);
     if (!cmsg || cmsg->cmsg_level != SOL_SOCKET || cmsg->cmsg_type != SCM_RIGHTS
-        || cmsg->cmsg_len != CMSG_LEN(sizeof(int)) || CMSG_NXTHDR(&msg, cmsg))
+        || cmsg->cmsg_len != CMSG_LEN(sizeof(int)) || writ_cmsg_next(&msg, cmsg))
         return -1;
     int received;
     memcpy(&received, CMSG_DATA(cmsg), sizeof(int));
@@ -290,7 +291,7 @@ static struct received receive_record(int fd, size_t control_len)
     if (control_len > sizeof control.buf) control_len = sizeof control.buf;
     struct iovec iov = { .iov_base = payload, .iov_len = sizeof payload };
     struct msghdr msg = { .msg_iov = &iov, .msg_iovlen = 1,
-                          .msg_control = control_len ? control.buf : NULL, .msg_controllen = control_len };
+                          .msg_control = control_len ? control.buf : NULL, .msg_controllen = (unsigned int)control_len };
     ssize_t got = recvmsg(fd, &msg, MSG_CMSG_CLOEXEC | MSG_DONTWAIT);
     if (got < 0) die("recvmsg");
     size_t len = (size_t)got < sizeof payload ? (size_t)got : sizeof payload;
@@ -299,7 +300,7 @@ static struct received receive_record(int fd, size_t control_len)
 
     int pidfd = -1, pidfds = 0, rights = 0, other = 0, negative = 0, short_control = 0;
     const unsigned char *control_end = (const unsigned char *)control.buf + msg.msg_controllen;
-    for (struct cmsghdr *c = CMSG_FIRSTHDR(&msg); c; c = CMSG_NXTHDR(&msg, c)) {
+    for (struct cmsghdr *c = CMSG_FIRSTHDR(&msg); c; c = writ_cmsg_next(&msg, c)) {
         if (c->cmsg_level != SOL_SOCKET) { ++other; continue; }
         if (c->cmsg_len < CMSG_LEN(0)) { ++other; continue; }
         /* Read only bytes the kernel actually returned: a header claiming

@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include "ancillary.h"
 #include "supervisor_owner.h"
 #include "sha256.h"
 #include "worker_identity.h"
@@ -1458,7 +1459,7 @@ static int worker_status_packet(int fd, int permitted, int *listener)
 
     int received = -1, malformed = !!(msg.msg_flags & (MSG_TRUNC | MSG_CTRUNC));
     const unsigned char *control_end = control.data + msg.msg_controllen;
-    for (struct cmsghdr *c = CMSG_FIRSTHDR(&msg); c; c = CMSG_NXTHDR(&msg, c)) {
+    for (struct cmsghdr *c = CMSG_FIRSTHDR(&msg); c; c = writ_cmsg_next(&msg, c)) {
         if (c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS || c->cmsg_len < CMSG_LEN(0)) {
             malformed = 1;
             continue;
@@ -1519,7 +1520,7 @@ static int worker_exec_request(int listener, int fd, int64_t started, struct sec
         }
         if (!(waiters[0].revents & POLLIN)) return EIO;
         *request = (struct seccomp_notif){0};
-        if (!ioctl(listener, SECCOMP_IOCTL_NOTIF_RECV, request)) return 0;
+        if (!syscall(SYS_ioctl, listener, SECCOMP_IOCTL_NOTIF_RECV, request)) return 0;
         if (errno != EINTR) return errno;
     }
     return ETIMEDOUT;
@@ -1608,7 +1609,7 @@ static int check_worker_identity(const struct writ_supervisor *s, int pidfd, uin
     struct stat group;
     if (fstat(s->worker_group, &group)) return errno;
     struct worker_pidfd_info info = {0};
-    if (ioctl(pidfd, WRIT_PIDFD_GET_INFO, &info)) return errno;
+    if (syscall(SYS_ioctl, pidfd, WRIT_PIDFD_GET_INFO, &info)) return errno;
     if ((info.mask & WRIT_PIDFD_WORKER_FIELDS) != WRIT_PIDFD_WORKER_FIELDS) return EOPNOTSUPP;
     if (!info.pid || info.pid != info.tgid || (expected_pid && info.pid != expected_pid)) return ESTALE;
     if (info.cgroupid != (uint64_t)group.st_ino) return ESTALE;
@@ -1966,7 +1967,7 @@ static int release_worker_exec(struct writ_supervisor *s, uint32_t worker, int l
             if (error) return error;
             if (!stop_wait_remaining(started)) return ETIMEDOUT;
             struct seccomp_notif_resp response = { .id = request->id, .flags = SECCOMP_USER_NOTIF_FLAG_CONTINUE };
-            return ioctl(listener, SECCOMP_IOCTL_NOTIF_SEND, &response) < 0 ? errno : 0;
+            return syscall(SYS_ioctl, listener, SECCOMP_IOCTL_NOTIF_SEND, &response) < 0 ? errno : 0;
         }
         sample = current;
     }

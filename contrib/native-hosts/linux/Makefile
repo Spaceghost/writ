@@ -42,18 +42,18 @@ $(OUT)/retire-error-test: retire-error-test.c worker.c worker.h worker_identity.
 
 # Owned-process kernel test (board question 23): two disposable clone3
 # children and private socket pairs only; no privilege, mount or host probing.
-$(OUT)/channel-identity-test: channel-identity-test.c | $(OUT)
+$(OUT)/channel-identity-test: channel-identity-test.c ancillary.h | $(OUT)
 	$(CC) $(CPPFLAGS) $(CFLAGS) channel-identity-test.c -o "$@"
 
 # Owned-process test of the native supervisor channel receiver (board
 # question 23 scope): clone3 children and private socket pairs only.
-$(OUT)/supervisor-channel-test: supervisor-channel-test.c supervisor_channel.c supervisor_channel.h | $(OUT)
+$(OUT)/supervisor-channel-test: supervisor-channel-test.c supervisor_channel.c supervisor_channel.h ancillary.h | $(OUT)
 	$(CC) $(CPPFLAGS) -DWRIT_CHANNEL_TESTING $(CFLAGS) supervisor-channel-test.c supervisor_channel.c -o "$@"
 
 # Owned-process test of the supervisor driver against the generated Bend
 # owner (SYNTHETIC provisioning module); clone3 children and private sockets.
 # The test (not the driver) links libcrypto to sign its SYNTHETIC records.
-$(OUT)/supervisor-owner-test: supervisor-owner-test.c supervisor_owner.c supervisor_owner.h worker_identity.h supervisor_channel.c supervisor_channel.h policy_pipe.c policy_pipe.h sha256.c sha256.h | $(OUT)
+$(OUT)/supervisor-owner-test: supervisor-owner-test.c supervisor_owner.c supervisor_owner.h worker_identity.h supervisor_channel.c supervisor_channel.h policy_pipe.c policy_pipe.h sha256.c sha256.h ancillary.h | $(OUT)
 	$(CC) $(CPPFLAGS) -DWRIT_OWNER_TESTING $(CFLAGS) $(shell $(PKG_CONFIG) --cflags libcrypto) supervisor-owner-test.c supervisor_owner.c supervisor_channel.c policy_pipe.c sha256.c -pthread -Wl,--wrap=poll,--wrap=clock_gettime,--wrap=timerfd_settime,--wrap=sendmsg $(shell $(PKG_CONFIG) --libs libcrypto) -o "$@"
 
 # Uses private files and owned children to inject outbox process crashes.

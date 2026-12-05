@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "policy_pipe.h"
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <signal.h>
 #include <stdio.h>
@@ -11,11 +12,15 @@
 
 /* These malformed peers test only native framing failure. They never mount or
    serve data, and are not alternate policy implementations. */
-static int malformed_peer(const char *which)
+static int malformed_peer(const char *which, const char *module)
 {
     char buffer[512];
     if (read(STDIN_FILENO, buffer, sizeof buffer) <= 0) return 2;
-    if (!strcmp(which, "/sequence")) fputs("WRITFS1\t2\tOK\t1\tADMITTED\n", stdout);
+    if (!strcmp(which, "/descriptor")) {
+        int inherited = (int)strtol(module + 1, NULL, 10);
+        if (fcntl(inherited, F_GETFD) >= 0 || errno != EBADF) return 2;
+        fputs("WRITFS1\t1\tOK\t0\tCLEAN\n", stdout);
+    } else if (!strcmp(which, "/sequence")) fputs("WRITFS1\t2\tOK\t1\tADMITTED\n", stdout);
     else if (!strcmp(which, "/leading-zero")) fputs("WRITFS1\t01\tOK\t1\tADMITTED\n", stdout);
     else if (!strcmp(which, "/overflow")) fputs("WRITFS1\t1\tOK\t4294967296\tSTAT\n", stdout);
     else if (!strcmp(which, "/trailing")) fputs("WRITFS1\t1\tOK\t0\tSTAT\textra\n", stdout);
@@ -85,9 +90,36 @@ done:
     return result;
 }
 
+static int launch_contract(const char *self)
+{
+    struct writ_policy rejected;
+    int status = writ_policy_start(&rejected, "/proc/self/writ-no-such-executable", self, "/ignored");
+    int failed_cleanly = status == -1 && errno == ENOENT && rejected.pid < 0 && !rejected.live;
+    writ_policy_stop(&rejected);
+    if (!failed_cleanly) return 1;
+
+    int source = open("/dev/null", O_RDONLY | O_CLOEXEC);
+    if (source < 0) return 1;
+    int inherited = fcntl(source, F_DUPFD, 64);
+    close(source);
+    if (inherited < 0) return 1;
+    char argument[24];
+    snprintf(argument, sizeof argument, "/%d", inherited);
+    struct writ_policy policy;
+    status = writ_policy_start(&policy, self, "/descriptor", argument);
+    struct writ_reply reply;
+    int clean = !status && !writ_policy_call(&policy, "STATUS", 0, 0, 0, 0, "-", &reply) &&
+                reply.status == WRIT_OK && !strcmp(reply.detail, "CLEAN") && fcntl(inherited, F_GETFD) >= 0;
+    writ_policy_stop(&policy);
+    close(inherited);
+    if (!clean) return 1;
+    puts("PASS interpreter launch reports exec failure and excludes inherited descriptors");
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
-    if (argc == 6 && !strcmp(argv[1], "--no-addons")) return malformed_peer(argv[4]);
+    if (argc == 6 && !strcmp(argv[1], "--no-addons")) return malformed_peer(argv[4], argv[5]);
     if (argc != 4) {
         fputs("Usage: transport-probe ABS_NODE ABS_BRIDGE ABS_MODULE\n", stderr); return 2;
     }
@@ -110,6 +142,7 @@ int main(int argc, char **argv)
     ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1);
     if (n <= 0 || n == (ssize_t)sizeof self - 1) return 1;
     self[n] = 0;
+    if (launch_contract(self)) return 1;
     const char *cases[] = { "/sequence", "/leading-zero", "/overflow", "/trailing",
                             "/status", "/partial", "/oversize", "/timeout" };
     for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
