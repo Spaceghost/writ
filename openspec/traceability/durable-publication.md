@@ -117,6 +117,23 @@ and deployed independent witness transport still require evidence.
 [Commit checks](../../PublicationCommit.bend) ·
 [Live binding](../../contrib/native-hosts/runtime/publication-commit.mjs)
 
+The Linux supervisor's synchronous publication handoff borrows the exact
+sealed result only after registration in Bend. A confined worker in the
+identity fixture transforms 8 MiB plus 17 bytes. The publication callback
+passes that descriptor to the private commit probe, which verifies the
+complete write and read-back. Separate callback cases verify denial closes
+the descriptor without containment and uncertainty closes it and stops the
+supervisor. The fixture uses a synthetic authority snapshot for the commit
+probe and a same-machine witness. A deployed monitor must supply its own
+live session, ledger and authority inputs and run publication and revocation
+through the same serialized owner. The probe does not exercise that
+deployment or a revocation interleaving at the durable commit point.
+The Alpine/musl build of the full supervisor still stops at the existing
+`posix_spawn_file_actions_addclosefrom_np` dependency and Linux ABI warning
+errors. The separate publication helpers have Alpine execution coverage.
+[Handoff ABI](../../contrib/native-hosts/linux/supervisor_owner.h) ·
+[Native identity harness](../../contrib/native-hosts/ci/check-supervisor-identity.sh)
+
 Five ordinary laws cover the actual resolve/prepare/retry/restore entry points:
 `durable_unknown_emits_nothing`, `durable_unknown_preserves_current`,
 `durable_uncertain_blocks_preparation`, and

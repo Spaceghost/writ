@@ -1917,6 +1917,33 @@ int writ_supervisor_stage_result(struct writ_supervisor *s, uint32_t worker, uin
     return status;
 }
 
+int writ_supervisor_publish_result(struct writ_supervisor *s, uint32_t worker, uint32_t session,
+                                   writ_publish_result publish, void *context)
+{
+    if (!publish) { errno = EINVAL; return -1; }
+    struct writ_worker_result result;
+    int status = writ_supervisor_stage_result(s, worker, session, &result);
+    if (status <= 0) return status;
+
+    size_t index = 0;
+    while (index < s->workers && s->worker[index].worker != worker) ++index;
+    if (index == s->workers) {
+        close(result.file);
+        errno = EPROTO;
+        return fail_stop(s);
+    }
+    const struct writ_worker_activation binding = s->worker[index].activation;
+    enum writ_publication_status outcome = publish(context, &binding, &result);
+    close(result.file);
+
+    switch (outcome) {
+    case WRIT_PUBLICATION_COMMITTED: return 1;
+    case WRIT_PUBLICATION_DENIED: errno = EACCES; return -1;
+    case WRIT_PUBLICATION_UNCERTAIN: errno = EIO; return fail_stop(s);
+    default: errno = EPROTO; return fail_stop(s);
+    }
+}
+
 static int release_worker_exec(struct writ_supervisor *s, uint32_t worker, int listener, int pidfd,
                                const struct seccomp_notif *request, int input_worker, int64_t started, int *policy_contained,
                                struct writ_worker_activation *activation)

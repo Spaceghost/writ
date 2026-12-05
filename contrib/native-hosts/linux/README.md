@@ -177,6 +177,15 @@ trusted broker receives a read-only descriptor, length, digest and artifact
 key only after registration. Publication still requires the durable commit
 path.
 
+`writ_supervisor_publish_result` is the serialized handoff for that path.
+It stages one chunk at a time and calls the trusted publication binding
+only after Bend registers the sealed result. The binding borrows the
+descriptor and receives the supervisor's exact worker/session activation.
+It must obtain the current authority inputs and finish synchronously in
+the same owner loop that handles revocation. A denial closes the file.
+An uncertain outcome also contains the supervisor so it can reconcile
+the outbox before accepting further work.
+
 The private outbox can store the complete record beside an 8 MiB artifact
 in one file. Only the trusted publication monitor should supply its record
 bytes and artifact digest. After an interrupted install, read the current
@@ -265,6 +274,15 @@ slot and witness executables. Set `TMPDIR` on the filesystem under test.
 [Commit binding](../runtime/publication-commit.mjs) ·
 [Recovery binding](../runtime/publication-recovery.mjs) ·
 [Probe](../runtime/check-publication-slot.py)
+
+The native identity harness accepts a final optional absolute path to an
+executable publication probe after its input driver module. The executable
+receives the inherited artifact descriptor number as its only argument.
+To test the live handoff, have it invoke `check-publication-slot.mjs` with
+the same five modules and two executables, followed by that descriptor
+number. The identity harness supplies the real confined worker output
+in place of the Python probe's synthetic file. The commit uses synthetic
+authority in both cases. [Identity harness](../ci/check-supervisor-identity.sh)
 
 ### Host events and profile limits
 

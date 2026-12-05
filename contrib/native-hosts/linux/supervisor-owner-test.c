@@ -36,6 +36,7 @@
 #include <openssl/evp.h>
 
 #include <dirent.h>
+#include <spawn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/capability.h>
@@ -1604,18 +1605,63 @@ static int lose_result_writer(struct scenario *s, int pidfd, struct writ_worker_
            writ_supervisor_stage_result(&s->sup, 1, 1, result) == -1 && errno == EPERM && result->file < 0;
 }
 
+/* Optional executable probe. It receives only the read-only artifact on fd 3.
+   The integration harness supplies synthetic publication authority separately. */
+static const char *publication_probe;
+static enum writ_publication_status expected_publication;
+
+struct publication_check {
+    unsigned int calls;
+    int borrowed;
+};
+
+static enum writ_publication_status publish_fixture(void *context,
+    const struct writ_worker_activation *binding, const struct writ_worker_result *result)
+{
+    struct publication_check *check = context;
+    ++check->calls;
+    check->borrowed = result->file;
+    if (binding->worker != 1 || binding->session != 1 || binding->host != 60 ||
+        binding->incarnation != 1 || !check_result_bytes(*result) || lseek(result->file, 0, SEEK_SET))
+        die("validate the registered artifact in the publication callback");
+    if (expected_publication != WRIT_PUBLICATION_COMMITTED) return expected_publication;
+
+    posix_spawn_file_actions_t actions;
+    if (posix_spawn_file_actions_init(&actions)) die("prepare publication fixture");
+    if (posix_spawn_file_actions_adddup2(&actions, result->file, 3)) die("inherit publication artifact");
+    char *args[] = { (char *)publication_probe, "3", NULL };
+    pid_t child;
+    extern char **environ;
+    int error = posix_spawn(&child, publication_probe, &actions, NULL, args, environ);
+    if (posix_spawn_file_actions_destroy(&actions)) die("destroy publication spawn actions");
+    if (error) { errno = error; die("run publication fixture"); }
+    int status;
+    pid_t waited;
+    do waited = waitpid(child, &status, 0); while (waited < 0 && errno == EINTR);
+    if (waited != child) die("wait for publication fixture");
+    if (!WIFEXITED(status)) return WRIT_PUBLICATION_UNCERTAIN;
+    if (WEXITSTATUS(status) == 0) return WRIT_PUBLICATION_COMMITTED;
+    if (WEXITSTATUS(status) == 2) return WRIT_PUBLICATION_DENIED;
+    return WRIT_PUBLICATION_UNCERTAIN;
+}
+
 static int finish_result_fixture(struct scenario *s, int pidfd, enum identity_probe probe)
 {
     struct writ_owner_reply reply;
     struct writ_worker_result result = { .file = -1 };
-    int wrong_session = writ_supervisor_stage_result(&s->sup, 1, 2, &result) == -1 && errno == ESTALE;
+    struct publication_check publication = { .borrowed = -1 };
+    int status = publication_probe ?
+        writ_supervisor_publish_result(&s->sup, 1, 2, publish_fixture, &publication) :
+        writ_supervisor_stage_result(&s->sup, 1, 2, &result);
+    int wrong_session = status == -1 && errno == ESTALE && !publication.calls;
     s->sup.clock = result_fixture_clock;
-    int status;
     do {
         int ready = writ_supervisor_wait_one(&s->sup, s->channel, 5000, &reply);
         if (ready == 2) continue;
         if (ready != 4 || reply.result_worker != 1) die("wait for private result pipe");
-        status = writ_supervisor_stage_result(&s->sup, 1, 1, &result);
+        status = publication_probe ?
+            writ_supervisor_publish_result(&s->sup, 1, 1, publish_fixture, &publication) :
+            writ_supervisor_stage_result(&s->sup, 1, 1, &result);
         if (status) break;
         if (probe == IDENTITY_RESULT_LOST && s->sup.worker[0].result_length)
             return lose_result_writer(s, pidfd, &result) && wrong_session;
@@ -1624,9 +1670,23 @@ static int finish_result_fixture(struct scenario *s, int pidfd, enum identity_pr
     if (probe == IDENTITY_RESULT_OVERSIZE)
         return wrong_session && status == -1 && errno == EFBIG && result.file < 0 &&
                s->sup.worker[0].result_reader < 0 && s->sup.worker[0].result_file < 0;
-    if (status != 1 || probe == IDENTITY_RESULT_LOST) die("stage complete worker result");
-    int verified = check_result_bytes(result);
-    if (close(result.file)) die("close private result");
+    int verified;
+    if (publication_probe) {
+        int outcome = expected_publication == WRIT_PUBLICATION_COMMITTED ? status == 1 :
+            status == -1 && errno == (expected_publication == WRIT_PUBLICATION_DENIED ? EACCES : EIO);
+        verified = outcome && publication.calls == 1 && publication.borrowed >= 0 &&
+                   fcntl(publication.borrowed, F_GETFD) == -1 && errno == EBADF;
+        if (expected_publication == WRIT_PUBLICATION_UNCERTAIN) {
+            return wrong_session && verified && s->sup.failed && s->sup.contained &&
+                writ_supervisor_publish_result(&s->sup, 1, 1, publish_fixture, &publication) == -1 &&
+                errno == EPERM && publication.calls == 1;
+        }
+        verified = verified && !s->sup.contained;
+    } else {
+        if (status != 1 || probe == IDENTITY_RESULT_LOST) die("stage complete worker result");
+        verified = check_result_bytes(result);
+        if (close(result.file)) die("close private result");
+    }
     verified = verified && writ_supervisor_stage_result(&s->sup, 1, 1, &result) == -1 && errno == ENOENT;
     siginfo_t info;
     if (waitid(P_PIDFD, (id_t)pidfd, &info, WSTOPPED | WEXITED | WNOWAIT) ||
@@ -1691,7 +1751,10 @@ static void check_input_worker(struct scenario *s, int pidfd, int target, enum i
         if (with_result) expected = finish_result_fixture(s, pidfd, probe) && expected;
         if (probe != IDENTITY_RESULT_OVERSIZE && probe != IDENTITY_RESULT_LOST) {
             if (waitid(P_PIDFD, (id_t)pidfd, &info, WEXITED | WNOWAIT)) die("observe input worker");
-            expected = expected && info.si_code == CLD_EXITED && info.si_status == (delivered ? 0 : 20);
+            if (publication_probe && expected_publication == WRIT_PUBLICATION_UNCERTAIN)
+                expected = expected && info.si_code == CLD_KILLED && info.si_status == SIGKILL;
+            else
+                expected = expected && info.si_code == CLD_EXITED && info.si_status == (delivered ? 0 : 20);
         }
     } else {
         if (waitid(P_PIDFD, (id_t)pidfd, &info, WEXITED | WNOWAIT)) die("observe contained input worker");
@@ -1710,7 +1773,12 @@ static void check_input_worker(struct scenario *s, int pidfd, int target, enum i
     }
     if (lseek(source, 0, SEEK_CUR) != (off_t)INPUT_FIXTURE_BYTES || close(source))
         die("preserve the staging writer offset");
-    const char *detail = probe == IDENTITY_RESULT ? "transformed 8 MiB plus 17 bytes into one sealed private result" :
+    const char *detail = publication_probe && expected_publication == WRIT_PUBLICATION_UNCERTAIN ?
+                         "uncertain publication contained the supervisor and closed the artifact" :
+                         publication_probe && expected_publication == WRIT_PUBLICATION_DENIED ?
+                         "publication denial closed the artifact without containment" :
+                         publication_probe ? "registered 8 MiB plus 17 bytes reached the private publication callback" :
+                         probe == IDENTITY_RESULT ? "transformed 8 MiB plus 17 bytes into one sealed private result" :
                          probe == IDENTITY_RESULT_OVERSIZE ? "result exceeding its staging budget returned no file" :
                          probe == IDENTITY_RESULT_LOST ? "losing the worker discarded its partial result before collection" :
                          probe == IDENTITY_INPUT ? "exact 8 MiB plus 17 bytes read through one sealed read-only descriptor" :
@@ -2876,6 +2944,15 @@ int main(int argc, char **argv)
     }
     if (argc == 9 && !strcmp(argv[1], "--identity-owner-clock-advances"))
         return identity_clock_changes(argv + 2, at(112), 0, "a later current sample needs a second admission");
+    if (argc == 11 && !strcmp(argv[1], "--identity-owner-publication")) {
+        publication_probe = argv[9];
+        if (publication_probe[0] != '/') die("use an absolute publication probe path");
+        if (!strcmp(argv[10], "committed")) expected_publication = WRIT_PUBLICATION_COMMITTED;
+        else if (!strcmp(argv[10], "denied")) expected_publication = WRIT_PUBLICATION_DENIED;
+        else if (!strcmp(argv[10], "uncertain")) expected_publication = WRIT_PUBLICATION_UNCERTAIN;
+        else die("unknown publication fixture outcome");
+        return identity_input(argv + 2, IDENTITY_RESULT);
+    }
     if (argc == 9 && !strcmp(argv[1], "--identity-owner-result"))
         return identity_input(argv + 2, IDENTITY_RESULT);
     if (argc == 9 && !strcmp(argv[1], "--identity-owner-result-oversize"))

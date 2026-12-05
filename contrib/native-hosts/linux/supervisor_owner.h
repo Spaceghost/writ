@@ -284,6 +284,27 @@ int writ_supervisor_launch_transform_worker(struct writ_supervisor *s, uint32_t 
 int writ_supervisor_stage_result(struct writ_supervisor *s, uint32_t worker, uint32_t session,
                                  struct writ_worker_result *result);
 
+enum writ_publication_status {
+    WRIT_PUBLICATION_DENIED,             /* no durable authorization was attempted */
+    WRIT_PUBLICATION_COMMITTED,          /* confirmed durable receiver receipt */
+    WRIT_PUBLICATION_UNCERTAIN           /* reconcile before admitting more work */
+};
+
+typedef enum writ_publication_status (*writ_publish_result)(
+    void *context, const struct writ_worker_activation *binding, const struct writ_worker_result *result);
+
+/* Stage one chunk, then invoke the trusted publication binding synchronously
+   after Bend registers the sealed result. The binding borrows the file only
+   for the call, consumes the live authority snapshot, and must return only
+   after the commit outcome is known or marked uncertain. The caller must
+   use the same serialized owner loop for this operation and for revocation.
+   The callback must not reenter the supervisor or queue publication later.
+   Returns 0 while staging, 1 after a durable receipt, or -1. A denial sets
+   EACCES. Uncertainty or an invalid callback result contains the supervisor.
+   No artifact descriptor escapes to the staging caller. */
+int writ_supervisor_publish_result(struct writ_supervisor *s, uint32_t worker, uint32_t session,
+                                   writ_publish_result publish, void *context);
+
 /* The serialized trusted broker resolves `input` on the receipt's session
    to the actual sealed regular file `source`. The file must have WRITE,
    GROW and SHRINK seals. On a fresh exact Bend effect, SHA-256 match and

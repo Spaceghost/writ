@@ -2,8 +2,8 @@
 # Run in a disposable Linux guest with fixture UID and GID 1001 reserved.
 set -euo pipefail
 
-if (( $# < 5 || $# > 6 || EUID != 0 )); then
-  echo "usage: $0 OWNER_TEST NODE BRIDGE MODULE FAKE [INPUT_MODULE] (as root in a disposable guest)" >&2
+if (( $# < 5 || $# > 7 || EUID != 0 )); then
+  echo "usage: $0 OWNER_TEST NODE BRIDGE MODULE FAKE [INPUT_MODULE [PUBLICATION_PROBE]] (as root in a disposable guest)" >&2
   exit 2
 fi
 
@@ -23,10 +23,17 @@ printf '+pids +memory +cpu\n' > "$root/cgroup.subtree_control"
 owner=$1
 shift
 input_module=${5-}
+publication_probe=${6-}
 set -- "${@:1:4}"
 input_cases=()
 if [[ -n $input_module ]]; then
   input_cases=(input-delivery input-refused input-expired input-clock input-substituted input-migrated input-wrong-uid input-wrong-subject result result-oversize result-lost)
+fi
+
+publication_cases=()
+if [[ -n $publication_probe ]]; then
+  [[ -n $input_module && $publication_probe == /* && -x $publication_probe ]]
+  publication_cases=(publication-committed publication-denied publication-uncertain)
 fi
 
 trees=$(mktemp -d "$TMPDIR/writ-runtime.XXXXXXXX")
@@ -55,7 +62,7 @@ for control in protected cgroup.procs cgroup.threads missing-task-limit unlimite
                missing-cpu-limit unlimited-cpu-limit writable-cpu-limit writable-cpu-burst cpu-scheduler-unavailable cpu-throttle \
                namespace-denied root-denied landlock-unavailable exec-listener-unavailable seccomp-unavailable missing-image-pin different-image-pin invalid-program early-exit timeout \
                policy-timeout expired unknown-worker malformed-admission wrong-worker-receipt changed-input-receipt \
-               clock-advances clock-crosses-expiry clock-unavailable worker-exit interpreter-exit role-exit "${input_cases[@]}"; do
+               clock-advances clock-crosses-expiry clock-unavailable worker-exit interpreter-exit role-exit "${input_cases[@]}" "${publication_cases[@]}"; do
   parent="$root/writ-$control"
   worker="$parent/worker"
   target="$parent/target"
@@ -109,6 +116,10 @@ for control in protected cgroup.procs cgroup.threads missing-task-limit unlimite
   case $control in
     input-delivery|input-expired|input-clock|input-substituted|input-migrated|input-wrong-uid|input-wrong-subject|result|result-oversize|result-lost)
       "$owner" "--identity-owner-$control" "$1" "$2" "$input_module" "$4" "$worker" "$target" "$runtime"
+      ;;
+    publication-*)
+      "$owner" --identity-owner-publication "$1" "$2" "$input_module" "$4" "$worker" "$target" "$runtime" \
+        "$publication_probe" "${control#publication-}"
       ;;
     protected)
       "$owner" --identity-owner "$@" "$worker" "$target" "$runtime"
