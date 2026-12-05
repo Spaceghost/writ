@@ -222,3 +222,9 @@ groups. Preventing migration and qualifying a protected host remain open.
 All 91 native checks passed in the delegated service. A variant that
 omitted the group signal failed three descendant and cleanup checks.
 See the [captured cases](worker-cgroup.txt).
+
+The Fedora workflow now invokes the same native suite through a delegated
+user service. The runner creates fresh cgroups for both scenarios and
+retains the output in `supervisor-owner.log`. A disposable Fedora 44 guest
+verified all 92 checks as UID 1000, including the orphan cleanup and the
+drain-first case. The guest used its own systemd 259.10 user manager.

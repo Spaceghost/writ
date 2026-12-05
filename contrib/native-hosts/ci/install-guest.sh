@@ -13,6 +13,8 @@ dnf -y install git curl tar gzip xz nodejs nodejs-npm gcc clang make \
   pkgconf-pkg-config fuse3-devel libicu openssl-devel zlib libstdc++ \
   libunwind shadow-utils findutils diffutils which
 useradd --uid 1000 --create-home --shell /bin/bash runner
+# The unprivileged workflow asks this user manager for a disposable cgroup.
+loginctl enable-linger runner
 mkdir -p /opt/actions-runner /opt/bend /etc/systemd/journald.conf.d
 printf '[Journal]\nStorage=volatile\nRuntimeMaxUse=64M\n' \
   > /etc/systemd/journald.conf.d/writ-runner.conf

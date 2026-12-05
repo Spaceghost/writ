@@ -70,7 +70,10 @@ jobs:
           } 2>&1 | tee "$logs/supervisor-build.log"
           "$build/channel-identity-test" 2>&1 | tee "$logs/channel-identity.log"
           "$build/supervisor-channel-test" 2>&1 | tee "$logs/supervisor-channel.log"
-          "$build/supervisor-owner-test" "$(command -v node)" \
+          runner_uid=$(id -u)
+          export XDG_RUNTIME_DIR="/run/user/$runner_uid"
+          bash contrib/native-hosts/ci/check-supervisor-cgroup.sh \
+            "$build/supervisor-owner-test" "$(command -v node)" \
             "$GITHUB_WORKSPACE/contrib/native-hosts/runtime/supervisor-policy.mjs" \
             "$build/supervisor-driver.mjs" \
             "$GITHUB_WORKSPACE/contrib/native-hosts/linux/supervisor-owner-fake.mjs" \

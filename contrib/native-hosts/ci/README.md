@@ -67,6 +67,7 @@ GitHub retires its pinned runner version.
 | Source or resource | Responsibility and limit |
 | --- | --- |
 | `install-guest.sh` | Native CI packaging only; installs tools in the bounded guest, creates UID 1000 without sudo, and leaves no registered runner or GitHub credential in the base |
+| `check-supervisor-cgroup.sh` | Runs the owned-process suite as the guest runner in a disposable systemd service, with one fresh cgroup per containment case |
 | `incus-runner.sh` | Controller-only lifecycle: serial clone, start, one-use registration via stdin, execution, runner deregistration and guest deletion; no Writ decisions |
 | `writ-incus-runner.service` | User service on the controller; restarts after failure and serializes supervisors with a lock |
 | `.github/workflows/writ-fedora.yml` | Read-only repository token; master pushes and master dispatches only; CPU/model/transport/proof checks and retained logs |
@@ -97,6 +98,12 @@ The base includes OpenSSL development headers for the supervisor test's
 synthetic signing fixture. The suite runs as the unprivileged runner
 user and requires pidfs, `SO_PASSPIDFD`, and `SO_PASSRIGHTS`. A missing
 kernel capability fails the check and leaves its diagnostic log.
+The install enables the runner's guest-local user manager at boot. The
+workflow uses that manager to delegate a subtree for the cgroup cases.
+The owned-process suite verifies descendant cleanup on revoke and on
+drain. To upgrade a base built before this check, start it, run
+`loginctl enable-linger runner` inside it, then stop it before cloning.
+The runner account keeps its existing unprivileged credentials.
 
 The native CPU check generates C and compiles it at `-O0`, matching the
 [Fedora parity run](../../../verification/linux-supervisor-containment-launch/fedora-cpu.txt).
