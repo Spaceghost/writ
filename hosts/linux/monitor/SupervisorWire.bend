@@ -41,15 +41,17 @@ import ../../../contrib/rclone/bend/Wire.bend as Wire
 #   CONTROL <verdict> <role> <clock> <now> <payload hex>   one channel datagram
 #   FRAME   0 0 <clock> <now> <payload hex>                one monitor frame
 #   TICK    0 0 <clock> <now> -                          trusted timer sample
-#   WORKER  <id> 0 <clock> <now> -                      prepared worker request
+#   WORKER  <id> 0 <clock> <now> <digest hex>           prepared worker request
 #   SESSION_LOST 0 0 0 0 -                              trusted lifetime loss
 #   DRAIN   0 0 0 0 -                                      supervisor cleanup
 #   PROVISION <mode> <links> <owner> <euid> <record hex>   protected bootstrap
 #   ROLE    <index> 0 0 0 <program hex>                    may this role program start
 # TICK returns CLOCK_CURRENT or CONTAINED with no effect list. It is sent
 # by the trusted timer over this private pipe, never decoded from a datagram.
-# WORKER returns WORKER_ADMITTED for a current running worker or CONTAINED,
-# with no effect list. Only the trusted supervisor sends this request.
+# WORKER carries the sealed image SHA-256 in the same word order as ROLE.
+# It returns WORKER_ADMITTED for a current running worker whose image matches
+# the signed worker pin, or CONTAINED, with no effect list. Only the trusted
+# supervisor sends this request.
 # SESSION_LOST reports SERVED with containment in the joint owner and no
 # effects. It takes no clock sample and is never decoded from a datagram.
 # For PROVISION the four numeric fields are the configuration file's
@@ -408,9 +410,20 @@ def tick(+state: State, read: Maybe<&2, LH.ClockSample>) -> Step:
     case Some{reading}: apply(state, O.ClockTick{}, reading)
     case None{}: failed(state, "ERROR")
 
-def worker(+state: State, id: U32, read: Maybe<&2, LH.ClockSample>) -> Step:
-  match read:
-    case Some{reading}: apply(state, O.WorkerStart{U32.to_nat(id)}, reading)
+def worker_digest(+state: State, id: U32, read: Maybe<&2, LH.ClockSample>, digest: Maybe<&2, SR.Digest>) -> Step:
+  match read digest:
+    case Some{reading} Some{measured}:
+      apply(state, O.WorkerStart{U32.to_nat(id), SR.worker_matches(launches_of(state), measured)}, reading)
+    case _ _: failed(state, "ERROR")
+
+def worker_packed(+state: State, id: U32, read: Maybe<&2, LH.ClockSample>, packed: LH.Packed) -> Step:
+  match packed:
+    case LH.Packed{words}: worker_digest(state, id, read, SR.digest_of_words(words))
+    case LH.Unpacked{_}: failed(state, "ERROR")
+
+def worker(+state: State, id: U32, read: Maybe<&2, LH.ClockSample>, bytes: Maybe<&2, +List<U32>>) -> Step:
+  match bytes:
+    case Some{+found}: worker_packed(state, id, read, LH.pack(found))
     case None{}: failed(state, "ERROR")
 
 # The drain takes no clock; the sample passed is never read by `Drain`.
@@ -422,8 +435,8 @@ def command(+state: State, request: Request) -> Step:
       frame(state, clock, now, argument)
     case Request{"TICK", 0, 0, clock, now, "-"}:
       tick(state, sample(clock, now))
-    case Request{"WORKER", id, 0, clock, now, "-"}:
-      worker(state, id, sample(clock, now))
+    case Request{"WORKER", id, 0, clock, now, argument}:
+      worker(state, id, sample(clock, now), payload(argument))
     case Request{"SESSION_LOST", 0, 0, 0, 0, "-"}:
       apply(state, O.SessionLost{}, LH.UnavailableClock{})
     case Request{"DRAIN", 0, 0, 0, 0, "-"}:

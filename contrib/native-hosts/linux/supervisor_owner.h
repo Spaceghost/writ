@@ -108,6 +108,7 @@ struct writ_supervisor {
     int clock_timer;                   /* idle authority sampling timer */
     int worker_group, worker_group_kill, worker_group_events;
     int worker_program;
+    unsigned char worker_program_digest[32];
     uid_t worker_uid;
     gid_t worker_gid;
     uint32_t sequence;                 /* replies accepted so far */
@@ -169,8 +170,9 @@ int writ_supervisor_set_worker_identity(struct writ_supervisor *s, uid_t uid, gi
    worker identity and before launching workers. Resolves a regular file
    beneath dirfd without following links, seals a bounded copy and checks
    its SHA-256 against the caller's trusted pin. The supervisor owns the
-   sealed program until release. Callers must supply an authorized pin and
-   trust the program's interpreter, dependencies and launch parameters. */
+   sealed program until release. Bend also checks the measured SHA-256 against
+   the signed worker pin before each activation. Callers must trust the
+   program's interpreter, dependencies and launch parameters. */
 int writ_supervisor_set_worker_program(struct writ_supervisor *s, int dirfd, const char *name,
                                        const unsigned char pin[32]);
 

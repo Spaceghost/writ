@@ -123,6 +123,7 @@ static unsigned char submit_source[4 * APPROVAL_WORDS], submit_write[4 * APPROVA
    program (see make_records); the constant pins are checked against the
    native SHA-256 instead. */
 #define CANARY_WORDS 62
+#define WORKER_CANARY_WORDS (CANARY_WORDS + 8)
 #define SERIAL_WORD 1
 #define PIN_ROLE1 45
 #define PIN_ROLE2 54
@@ -172,8 +173,8 @@ static void write_record(const char *name, const unsigned char *bytes, size_t le
 static void sign_record(const unsigned char secret[32], const unsigned char *body, size_t length,
                         unsigned char *out)
 {
-    unsigned char message[sizeof signing_context - 1 + 4 * CANARY_WORDS];
-    if (length > 4 * CANARY_WORDS) { errno = EOVERFLOW; die("sign record"); }
+    unsigned char message[sizeof signing_context - 1 + 4 * WORKER_CANARY_WORDS];
+    if (length > 4 * WORKER_CANARY_WORDS) { errno = EOVERFLOW; die("sign record"); }
     memcpy(message, signing_context, sizeof signing_context - 1);
     memcpy(message + sizeof signing_context - 1, body, length);
     memcpy(out, body, length);
@@ -191,6 +192,7 @@ static void sign_record(const unsigned char secret[32], const unsigned char *bod
 static const char *const record_names[] = {
     "canary", "writable", "linked", "linked-too", "fifo", "mismatch", "symlink", "oversized", "via",
     "unsigned", "rewritten", "other-key", "stale",
+    "worker-canary", "invalid-worker-canary", "rewritten-worker-canary",
     "role-program", "shared-program", "linked-program", "linked-program-too", "notelf", "program-symlink"
 };
 
@@ -199,6 +201,19 @@ static void digest_words(const unsigned char digest[32], uint32_t *words)
     for (unsigned int i = 0; i < 8; ++i)
         words[i] = (uint32_t)digest[4 * i] << 24 | (uint32_t)digest[4 * i + 1] << 16 |
                    (uint32_t)digest[4 * i + 2] << 8 | (uint32_t)digest[4 * i + 3];
+}
+
+static void write_worker_record(const char *name, const uint32_t roles[CANARY_WORDS],
+                                const unsigned char digest[32], int rewrite)
+{
+    uint32_t words[WORKER_CANARY_WORDS] = { 5 };
+    digest_words(digest, words + 1);
+    memcpy(words + 9, roles + 1, (CANARY_WORDS - 1) * sizeof *roles);
+    unsigned char body[sizeof words], bytes[sizeof words + SIGNATURE_BYTES];
+    record_bytes(words, WORKER_CANARY_WORDS, body);
+    sign_record(operator_secret, body, sizeof body, bytes);
+    if (rewrite) bytes[4] ^= 1;
+    write_record(name, bytes, sizeof bytes, 0600);
 }
 
 /* Copies this test's own binary to `name` beneath the record directory with
@@ -233,6 +248,14 @@ static void discard_records(void)
 
 static const unsigned char not_elf[] = "not a program\n";
 
+static void invalid_program_digest(unsigned char digest[32])
+{
+    struct writ_sha256 h;
+    writ_sha256_init(&h);
+    writ_sha256_update(&h, not_elf, sizeof not_elf - 1);
+    writ_sha256_final(&h, digest);
+}
+
 static void make_records(void)
 {
     const char *base = getenv("TMPDIR");
@@ -262,6 +285,11 @@ static void make_records(void)
     record_bytes(words, CANARY_WORDS, body);
     sign_record(operator_secret, body, sizeof body, bytes);
     write_record("canary", bytes, sizeof bytes, 0600);
+    write_worker_record("worker-canary", words, program_digest, 0);
+    write_worker_record("rewritten-worker-canary", words, program_digest, 1);
+    unsigned char invalid_digest[32];
+    invalid_program_digest(invalid_digest);
+    write_worker_record("invalid-worker-canary", words, invalid_digest, 0);
     write_record("writable", bytes, sizeof bytes, 0620);
     write_record("linked", bytes, sizeof bytes, 0600);
     if (linkat(records, "linked", records, "linked-too", 0)) die("linkat");
@@ -1164,7 +1192,7 @@ static struct writ_clock_sample lose_lifetime_after_admission(void *context)
 }
 
 static int identity_owner(char **args, uint32_t worker, const struct writ_clock_sample *samples,
-                          size_t sample_count, int start_error, const char *detail, int lose_role)
+                          size_t sample_count, int start_error, const char *detail, int lose_role, const char *record)
 {
     node = args[0]; bridge = args[1]; module = args[2]; fake = args[3];
     make_records();
@@ -1172,7 +1200,8 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
     int stalled_policy = worker == 3 && start_error == ETIMEDOUT;
     begin_raw(&s, samples, sample_count, start_error == EPROTO || stalled_policy, NULL);
     struct writ_owner_reply reply;
-    if (writ_supervisor_provision(&s.sup, records, "canary", &reply)) die("provision identity fixture");
+    if (!record) record = start_error == ENOEXEC ? "invalid-worker-canary" : "worker-canary";
+    if (writ_supervisor_provision(&s.sup, records, record, &reply)) die("provision identity fixture");
     int group = open(args[4], O_PATH | O_DIRECTORY | O_CLOEXEC);
     int target = open(args[5], O_PATH | O_DIRECTORY | O_CLOEXEC);
     if (group < 0 || target < 0) die("open owned identity fixture groups");
@@ -1182,10 +1211,7 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
     const char *program = "role-program";
     memcpy(pin, program_digest, sizeof pin);
     if (start_error == ENOEXEC) {
-        struct writ_sha256 h;
-        writ_sha256_init(&h);
-        writ_sha256_update(&h, not_elf, sizeof not_elf - 1);
-        writ_sha256_final(&h, pin);
+        invalid_program_digest(pin);
         program = "notelf";
     }
     int replace_path = !start_error && sample_count == 2;
@@ -1300,19 +1326,25 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
 static int identity_at(char **args, uint32_t worker, uint32_t now, int error, const char *detail)
 {
     const struct writ_clock_sample samples[] = { at(now), at(now) };
-    return identity_owner(args, worker, samples, error == EPERM ? 1u : 2u, error, detail, 0);
+    return identity_owner(args, worker, samples, error == EPERM ? 1u : 2u, error, detail, 0, NULL);
+}
+
+static int identity_unapproved_image(char **args, const char *record, const char *detail)
+{
+    const struct writ_clock_sample samples[] = { at(111) };
+    return identity_owner(args, 1, samples, 1, EPERM, detail, 0, record);
 }
 
 static int identity_clock_changes(char **args, struct writ_clock_sample next, int error, const char *detail)
 {
     const struct writ_clock_sample samples[] = { at(111), next, next };
-    return identity_owner(args, 1, samples, error ? 2u : 3u, error, detail, 0);
+    return identity_owner(args, 1, samples, error ? 2u : 3u, error, detail, 0, NULL);
 }
 
 static int identity_role_exits(char **args)
 {
     const struct writ_clock_sample samples[] = { at(111), at(111) };
-    return identity_owner(args, 1, samples, 2, ESTALE, "an admitted role exited after worker admission", 1);
+    return identity_owner(args, 1, samples, 2, ESTALE, "an admitted role exited after worker admission", 1, NULL);
 }
 
 static void release_retries_unconfirmed_exit(void)
@@ -1497,6 +1529,8 @@ static void provisioning(void)
                     "protected 0600 record without a signature: PROVISION_REFUSED, fail-stop");
     provision_fails("rewritten", 1, WRIT_OWNER_PROVISION_REFUSED, 0, "rewritten_record_refused",
                     "signed record with role 2 rewritten to 101 afterwards: PROVISION_REFUSED, fail-stop");
+    provision_fails("rewritten-worker-canary", 1, WRIT_OWNER_PROVISION_REFUSED, 0, "rewritten_worker_pin_refused",
+                    "changing the worker pin after signing invalidates the provisioning record");
     provision_fails("other-key", 1, WRIT_OWNER_PROVISION_REFUSED, 0, "other_key_record_refused",
                     "record signed by the RFC 8032 TEST 2 key: PROVISION_REFUSED, fail-stop");
     provision_fails("stale", 1, WRIT_OWNER_PROVISION_REFUSED, 0, "stale_record_refused",
@@ -2062,6 +2096,10 @@ int main(int argc, char **argv)
     if (argc == 8 && !strcmp(argv[1], "--identity-owner")) return identity_at(argv + 2, 1, 111, 0, NULL);
     if (argc == 9 && !strcmp(argv[1], "--identity-owner-refuses-migration"))
         return identity_at(argv + 2, 1, 111, EACCES, argv[8]);
+    if (argc == 8 && !strcmp(argv[1], "--identity-owner-missing-image-pin"))
+        return identity_unapproved_image(argv + 2, "canary", "version 4 provisioned the roles without a worker image pin");
+    if (argc == 8 && !strcmp(argv[1], "--identity-owner-different-image-pin"))
+        return identity_unapproved_image(argv + 2, "invalid-worker-canary", "the local pin matched the ELF and the signed worker pin differed");
     if (argc == 8 && !strcmp(argv[1], "--identity-owner-invalid-program"))
         return identity_at(argv + 2, 1, 111, ENOEXEC, "sealed program was not an executable image");
     if (argc == 8 && !strcmp(argv[1], "--identity-owner-early-exit"))

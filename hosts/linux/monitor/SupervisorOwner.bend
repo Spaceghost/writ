@@ -241,7 +241,7 @@ type OwnerInput is Data:
   ControlMessage{fact: C.ChannelFact, bytes: +List<U32>}
   MonitorFrame{bytes: +List<U32>}
   ClockTick{}
-  WorkerStart{id: Nat}
+  WorkerStart{id: Nat, image_current: Bool}
   SessionLost{}
   Drain{}
 
@@ -413,11 +413,12 @@ def running_worker(found: P.WorkerLookup) -> Bool:
     case _: False{}
 
 # The prepared host child is waiting before exec. Its number must name
-# one existing running worker in a current joint instance.
-def worker_start(check: ClockCheck, id: Nat) -> OwnerResult:
+# one existing running worker in a current joint instance, and Bend must
+# have matched the sealed image to the signed worker pin.
+def worker_start(check: ClockCheck, id: Nat, image_current: Bool) -> OwnerResult:
   match check:
     case Current{+state, _}:
-      Bool.pick(OwnerResult, Bool.not(LH.standalone(state)) &&
+      Bool.pick(OwnerResult, image_current && Bool.not(LH.standalone(state)) &&
         running_worker(P.worker_at(P.workers(LH.portable(state)), id)),
         CheckedWorker{state, True{}}, CheckedWorker{LH.contain_state(state), False{}})
     case ClockContained{state}: CheckedWorker{state, False{}}
@@ -441,7 +442,7 @@ def result_of(+roles: C.RoleMap, state: LH.State, event: OwnerInput, sample: LH.
     case ControlMessage{fact, bytes}: Control{handle(roles, state, fact, bytes, sample)}
     case MonitorFrame{bytes}: Monitor{LH.serve(state, bytes, sample, authority)}
     case ClockTick{}: CheckedClock{checked_clock(state, sample)}
-    case WorkerStart{id}: worker_start(checked_clock(state, sample), id)
+    case WorkerStart{id, image_current}: worker_start(checked_clock(state, sample), id, image_current)
     case SessionLost{}: Monitor{LH.Served{LH.session_lost(state)}}
     case Drain{}: Cleanup{LH.joint_drain(state)}
 

@@ -465,7 +465,13 @@ delegation and any additional confinement.
 
 The dedicated worker waits before exec for a private `WORKER_ADMITTED`
 reply. The Bend wire checks cover the exact running worker number, expiry
-at the lease boundary, and rejection of channel-supplied worker requests.
+at the lease boundary, rejection of channel-supplied worker requests, and
+the SHA-256 of the sealed image against the version 5 signed record.
+The native suite also rejects a worker pin changed after signing.
+The identity fixture proves that a valid local pin alone cannot authorize
+execution. It tests a version 4 record with no worker pin and a version 5
+record with a different pin. Both keep the child behind the exec gate and
+preserve exact drain.
 The native identity fixture covers both Bend denials before exec, exact
 drain after expiry, and fail-stop on an inconsistent admission reply.
 The same fixture moves or loses the clock between the first admission

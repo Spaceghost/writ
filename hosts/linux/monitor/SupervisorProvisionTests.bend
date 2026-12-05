@@ -230,8 +230,8 @@ def byte_faults() -> Bool:
   bytes_refused(SP.words_bytes([1, 1, 2, 3, 0, 0, 0]), SP.RecordVersion{}) &&
   bytes_refused(SP.words_bytes([2, 1, 2, 3, 0, 0, 0]), SP.RecordVersion{}) &&
   bytes_refused(SP.words_bytes([3, 1, 2, 3, 0, 0, 0, 0]), SP.RecordVersion{}) &&
-  bytes_refused(SP.words_bytes([5, 2, 1, 2, 3, 0, 0, 0]), SP.RecordVersion{}) &&
-  bytes_refused([5, 0, 0, 0], SP.RecordVersion{}) &&
+  bytes_refused(SP.words_bytes([5, 2, 1, 2, 3, 0, 0, 0]), SP.RecordLength{}) &&
+  bytes_refused([6, 0, 0, 0], SP.RecordVersion{}) &&
   bytes_refused([4, 0, 0, 0], SP.RecordLength{}) &&
   bytes_refused([], SP.RecordLength{})
 

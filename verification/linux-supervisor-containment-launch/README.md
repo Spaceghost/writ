@@ -383,6 +383,13 @@ Once installed, the pin rejects replacement and the launch rejects a
 pathname. The fixture overwrites the original ELF with non-executable
 bytes and checks that the worker runs the sealed copy. A separate case
 pins a non-ELF fixture and gets `ENOEXEC` from the confirmed launch path.
-Pin authentication and the executable's loader, libraries and launch
-parameters remain under trusted host configuration.
-All 17 dedicated launch checks passed in a fresh Fedora 44 guest.
+Bend checks the measured SHA-256 against the worker pin in the version 5
+signed record before giving permission to exec. The privileged fixture
+installs the correct local pin and exercises both a version 4 record with
+no worker pin and a version 5 record with a different worker pin. In each
+case the child's execution receipt stays empty, the cgroup clears, and
+drain returns the exact worker stop. An unprivileged case changes the
+worker pin after signing and verifies that provisioning fails.
+The executable's loader, libraries and launch parameters remain under
+trusted host configuration.
+All 19 dedicated launch checks passed in a disposable Fedora guest.

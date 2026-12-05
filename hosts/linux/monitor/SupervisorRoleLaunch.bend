@@ -33,10 +33,11 @@ import ./LocalChannel.bend as C
 type Digest is Data:
   Digest{a: U32, b: U32, c: U32, d: U32, e: U32, f: U32, g: U32, h: U32}
 
-# Each provisioned role's program digest.
+# Program digests from the signed provisioning record.
 type Programs is Data:
   NoPrograms{}
   Program{index: Nat, digest: Digest, rest: Programs}
+  WorkerProgram{digest: Digest, rest: Programs}
 
 # What the driver observed about the opened program file: `st_mode`,
 # `st_nlink` (saturated), `st_uid`, the supervisor's effective user ID, and
@@ -85,6 +86,7 @@ def program_counted(here: Bool, later: Nat) -> Nat:
 def program_count(programs: Programs, +index: Nat) -> Nat:
   match programs:
     case NoPrograms{}: 0n
+    case WorkerProgram{_, rest}: program_count(rest, index)
     case Program{i, _, rest}: program_counted(Nat.is_eq(i, index), program_count(rest, index))
 
 def pinned_here(here: Bool, digest: Digest, later: Maybe<&2, Digest>) -> Maybe<&2, Digest>:
@@ -96,7 +98,14 @@ def pinned_here(here: Bool, digest: Digest, later: Maybe<&2, Digest>) -> Maybe<&
 def pinned(programs: Programs, +index: Nat) -> Maybe<&2, Digest>:
   match programs:
     case NoPrograms{}: None{}
+    case WorkerProgram{_, rest}: pinned(rest, index)
     case Program{i, digest, rest}: pinned_here(Nat.is_eq(i, index), digest, pinned(rest, index))
+
+def worker_pin(programs: Programs) -> Maybe<&2, Digest>:
+  match programs:
+    case NoPrograms{}: None{}
+    case Program{_, _, rest}: worker_pin(rest)
+    case WorkerProgram{digest, _}: Some{digest}
 
 def is_bound(bound: Bound, +index: Nat) -> Bool:
   match bound:
@@ -132,6 +141,10 @@ def matches(pin: Maybe<&2, Digest>, +digest: Digest) -> Bool:
   match pin:
     case None{}: False{}
     case Some{want}: digest_equal(want, digest)
+
+def worker_matches(launches: Launches, digest: Digest) -> Bool:
+  match launches:
+    case Launches{programs, _}: matches(worker_pin(programs), digest)
 
 def bind(+launches: Launches, +index: Nat) -> Launches:
   match launches:
@@ -175,6 +188,11 @@ def facts_of_words(+words: +List<U32>) -> Maybe<&2, ProgramFacts>:
   match words:
     case +mode <> +links <> +owner <> +euid <> +a <> +b <> +c <> +d <> +e <> +f <> +g <> +h <> []:
       Some{ProgramFacts{mode, links, owner, euid, Digest{a, b, c, d, e, f, g, h}}}
+    case _: None{}
+
+def digest_of_words(+words: +List<U32>) -> Maybe<&2, Digest>:
+  match words:
+    case a <> b <> c <> d <> e <> f <> g <> h <> []: Some{Digest{a, b, c, d, e, f, g, h}}
     case _: None{}
 
 # Exported for SupervisorProvision: a digest's eight words, in order.

@@ -257,8 +257,8 @@ file's `fstat` facts and bytes, and Bend accepts only a regular, singly linked
 file owned by the supervisor's user and writable by no one else, holding a
 consistent record whose issuer root equals the retained issuer's. That root
 match is a consistency check, not authority: the canary root is public. Record
-version 4 is signed: the provisioning module pins the operator's Ed25519
-public key, and Bend verifies the record's trailing signature over a fixed
+versions 4 and 5 are signed. The provisioning module pins the operator's
+Ed25519 public key, and Bend verifies the trailing signature over a fixed
 context and the body before parsing it (`lib/Ed25519.bend`), so a process
 of the supervisor's user cannot install a record the operator key did not
 sign. The signed body carries a serial, and the module also pins a floor:
@@ -328,9 +328,10 @@ before launching workers. It then pins one worker ELF with
 `writ_supervisor_set_worker_program`, using the SHA-256 from its trusted
 configuration. The driver seals a bounded copy before comparing the hash.
 The child executes that copy with `execveat`. A source file change after
-pinning leaves the executable image intact. The host owns pin
-authentication, the ELF interpreter and libraries, and the argument and
-environment policy. The worker enters the cgroup at clone time,
+pinning leaves the executable image intact. Dedicated activation requires a
+version 5 record, which also signs the worker image SHA-256. Version 4 still
+provisions the administrative roles. The host owns the ELF interpreter and
+libraries and the argument and environment policy. The worker enters the cgroup at clone time,
 clears supplementary groups and capabilities, enables `no_new_privs`,
 re-arms the parent-death signal and checks the launch thread's pidfd. It
 closes inherited descriptors before executing its
@@ -339,8 +340,10 @@ on the supplied group and each ancestor in the same mount under the final
 worker credentials, and exits if write denial cannot be confirmed.
 The dedicated launch waits on a close-on-exec socket. After the trusted
 prelude reports readiness, the supervisor samples the clock and sends
-`WORKER` over the private pipe. Bend admits only a current joint owner and
-a number that names exactly one running worker. The child executes its
+`WORKER` over the private pipe with the measured digest of the sealed image.
+Bend checks the current joint owner, the exact running worker number and the
+signed image pin. A missing or different digest pin contains the instance and
+keeps drain available. The child executes its
 program only after an admission within the native startup window and a
 matching clock reading at handoff. An advanced or failed clock read goes
 back to Bend while the child waits. The same five-second monotonic startup

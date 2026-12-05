@@ -793,7 +793,15 @@ int writ_supervisor_set_worker_program(struct writ_supervisor *s, int dirfd, con
         return -1;
     }
     s->worker_program = program;
+    memcpy(s->worker_program_digest, digest, sizeof digest);
     return 0;
+}
+
+/* Digest words are big-endian values serialized as little-endian U32s. */
+static void digest_wire_bytes(const unsigned char digest[32], unsigned char bytes[32])
+{
+    for (size_t i = 0; i < 32; i += 4)
+        for (size_t b = 0; b < 4; ++b) bytes[i + b] = digest[i + 3 - b];
 }
 
 #ifndef WRIT_OWNER_TESTING
@@ -803,13 +811,11 @@ size_t writ_owner_format_role(uint32_t index, const struct stat *st, uint32_t eu
                               char frame[WRIT_OWNER_FRAME_CAP])
 {
     uint32_t links = st->st_nlink > UINT32_MAX ? UINT32_MAX : (uint32_t)st->st_nlink;
-    uint32_t words[12] = { (uint32_t)st->st_mode, links, (uint32_t)st->st_uid, euid };
-    for (unsigned int i = 0; i < 8; ++i)
-        words[4 + i] = (uint32_t)digest[4 * i] << 24 | (uint32_t)digest[4 * i + 1] << 16 |
-                       (uint32_t)digest[4 * i + 2] << 8 | (uint32_t)digest[4 * i + 3];
+    uint32_t words[4] = { (uint32_t)st->st_mode, links, (uint32_t)st->st_uid, euid };
     unsigned char bytes[48];
-    for (unsigned int i = 0; i < 12; ++i)
-        for (unsigned int b = 0; b < 4; ++b) bytes[4 * i + b] = (unsigned char)(words[i] >> (8 * b));
+    for (size_t i = 0; i < 4; ++i)
+        for (size_t b = 0; b < 4; ++b) bytes[4 * i + b] = (unsigned char)(words[i] >> (8 * b));
+    digest_wire_bytes(digest, bytes + 16);
     int used = snprintf(frame, WRIT_OWNER_FRAME_CAP, "LINUXSUP1\tROLE\t%" PRIu32 "\t0\t0\t0\t", index);
     if (used <= 0 || (size_t)used + 2 * sizeof bytes + 1 > WRIT_OWNER_FRAME_CAP) return 0;
     return append_hex(frame, (size_t)used, bytes, sizeof bytes);
@@ -1040,12 +1046,15 @@ static int check_worker_sample(struct writ_supervisor *s, uint32_t worker, struc
 {
     if ((unsigned int)sample.kind > WRIT_CLOCK_OVERFLOW) return EPROTO;
     uint32_t now = sample.kind == WRIT_CLOCK_READING ? sample.now : 0;
-    char frame[64];
-    int length = snprintf(frame, sizeof frame, "LINUXSUP1\tWORKER\t%" PRIu32 "\t0\t%u\t%" PRIu32 "\t-\n",
+    unsigned char digest[32];
+    digest_wire_bytes(s->worker_program_digest, digest);
+    char frame[128];
+    int prefix = snprintf(frame, sizeof frame, "LINUXSUP1\tWORKER\t%" PRIu32 "\t0\t%u\t%" PRIu32 "\t",
                           worker, (unsigned int)sample.kind, now);
-    if (length < 0 || (size_t)length >= sizeof frame) return EPROTO;
+    if (prefix < 0 || (size_t)prefix + 2 * sizeof digest + 1 > sizeof frame) return EPROTO;
+    size_t length = append_hex(frame, (size_t)prefix, digest, sizeof digest);
     struct writ_owner_reply reply;
-    if (call_until(s, frame, (size_t)length, &reply, worker_admission_outcome, deadline)) return errno;
+    if (call_until(s, frame, length, &reply, worker_admission_outcome, deadline)) return errno;
     if (reply.stops || reply.contain != (reply.outcome == WRIT_OWNER_CONTAINED)) return EPROTO;
     if (reply.contain) { *policy_contained = 1; return EPERM; }
     return sample.kind == WRIT_CLOCK_READING ? 0 : EPROTO;

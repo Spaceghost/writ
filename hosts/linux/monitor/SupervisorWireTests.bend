@@ -172,15 +172,31 @@ def lost_session_clock_refused(+s: JO.Stages) -> Bool:
 def lost_session_is_private(+s: JO.Stages) -> Bool:
   lost_session_payload_denied(s) && lost_session_role_refused(s) && lost_session_clock_refused(s)
 
+def worker_wire(+s: JO.Stages) -> SW.State:
+  SW.provisioned_with(OT.owner_of(JO.stage_running(s)), OT.authority(),
+    SR.WorkerProgram{SR.Digest{1, 2, 3, 4, 5, 6, 7, 8}, SR.NoPrograms{}})
+
+def worker_digest() -> String:
+  "0100000002000000030000000400000005000000060000000700000008000000"
+
 def worker_start(id: String, now: String) -> String:
-  frame("WORKER", id, "0", "0", now, "-")
+  frame("WORKER", id, "0", "0", now, worker_digest())
 
 def worker_start_checks_registration(+s: JO.Stages) -> Bool:
-  String.eq(run(wire(s), [worker_start("1", "111"), worker_start("2", "112"), drain()]),
+  String.eq(run(worker_wire(s), [worker_start("1", "111"), worker_start("2", "112"), drain()]),
     line("1", "WORKER_ADMITTED", "0", "-") ++ line("2", "CONTAINED", "1", "-") ++ line("3", "DRAIN_STEP", "1", "S1"))
 
 def worker_start_checks_expiry(+s: JO.Stages) -> Bool:
-  String.eq(run(wire(s), [worker_start("1", "120"), drain()]),
+  String.eq(run(worker_wire(s), [worker_start("1", "120"), drain()]),
+    line("1", "CONTAINED", "1", "-") ++ line("2", "DRAIN_STEP", "1", "S1"))
+
+def worker_start_requires_pin(+s: JO.Stages) -> Bool:
+  String.eq(run(wire(s), [worker_start("1", "111"), drain()]),
+    line("1", "CONTAINED", "1", "-") ++ line("2", "DRAIN_STEP", "1", "S1"))
+
+def worker_start_matches_pin(+s: JO.Stages) -> Bool:
+  different : String = "0100000002000000030000000400000005000000060000000700000009000000"
+  String.eq(run(worker_wire(s), [frame("WORKER", "1", "0", "0", "111", different), drain()]),
     line("1", "CONTAINED", "1", "-") ++ line("2", "DRAIN_STEP", "1", "S1"))
 
 def worker_start_payload_denied(+s: JO.Stages) -> Bool:
@@ -216,6 +232,8 @@ def wire_checks(+s: JO.Stages) -> IO(Unit):
     Test.check(lost_session_is_private(s), "SupervisorWire session loss rejects bad framing and cannot come from a channel payload")
     Test.check(worker_start_checks_registration(s), "SupervisorWire admits only a matching running worker and preserves drain on mismatch")
     Test.check(worker_start_checks_expiry(s), "SupervisorWire refuses worker activation at the grant boundary")
+    Test.check(worker_start_requires_pin(s), "SupervisorWire contains a worker launch without a provisioned image pin")
+    Test.check(worker_start_matches_pin(s), "SupervisorWire contains when the measured worker image differs from the pin")
     Test.check(worker_start_is_private(s), "SupervisorWire worker activation rejects channel claims and extra fields")
     IO.print("SupervisorWire: 20 checks passed")
 

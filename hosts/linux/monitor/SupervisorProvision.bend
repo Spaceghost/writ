@@ -65,7 +65,8 @@ import ../../../lib/Ed25519.bend as Ed
 # The file is the record body followed by a 64-byte Ed25519 signature (RFC
 # 8032) over `signing_context()` followed by the body. The body is
 # little-endian U32 words, as the control codec (SupervisorOwner):
-#   version (4)
+#   version (4 for role programs alone, 5 for roles and a dedicated worker)
+#   version 5 only: the dedicated worker SHA-256, as eight big-endian words
 #   serial: nonzero, chosen by the operator, larger for each newer record
 #   live stamp: graph, policy, authority
 #   role count R, then R x (role index, principal)
@@ -320,25 +321,31 @@ def record_serial(zero: Bool, +serial: U32, +live: T.Stamp, +count: U32, +rest: 
     case True{}: RecordBad{RecordZero{}}
     case False{}: after_roles(serial, live, take_roles(rest, U32.is_eq(count, 0), count))
 
-def record_versioned(current: Bool, +serial: U32, +live: T.Stamp, +count: U32, +rest: +List<U32>) -> RecordRead:
-  match current:
-    case False{}: RecordBad{RecordVersion{}}
-    case True{}: record_serial(U32.is_eq(serial, 0), serial, live, count, rest)
+def record_header(+words: +List<U32>) -> RecordRead:
+  match words:
+    case +serial <> +graph <> +policy <> +authority <> +count <> +rest:
+      record_serial(U32.is_eq(serial, 0), serial,
+        T.Stamp{U32.to_nat(graph), U32.to_nat(policy), U32.to_nat(authority)}, count, rest)
+    case _: RecordBad{RecordLength{}}
 
-# A record too short for its header: a current version is a length fault.
-def short_record(current: Bool) -> RecordRead:
-  match current:
-    case True{}: RecordBad{RecordLength{}}
-    case False{}: RecordBad{RecordVersion{}}
+def with_worker_program(digest: SR.Digest, read: RecordRead) -> RecordRead:
+  match read:
+    case RecordRead{Record{serial, live, roles, directory, placements, programs}}:
+      RecordRead{Record{serial, live, roles, directory, placements, SR.WorkerProgram{digest, programs}}}
+    case RecordBad{reason}: RecordBad{reason}
+
+def record_worker(+words: +List<U32>) -> RecordRead:
+  match words:
+    case a <> b <> c <> d <> e <> f <> g <> h <> +rest:
+      with_worker_program(SR.Digest{a, b, c, d, e, f, g, h}, record_header(rest))
+    case _: RecordBad{RecordLength{}}
 
 def record_words(+words: +List<U32>) -> RecordRead:
   match words:
-    case +version <> +serial <> +graph <> +policy <> +authority <> +count <> +rest:
-      record_versioned(U32.is_eq(version, record_version()), serial,
-        T.Stamp{U32.to_nat(graph), U32.to_nat(policy), U32.to_nat(authority)}, count, rest)
-    case +version <> _:
-      short_record(U32.is_eq(version, record_version()))
-    case _: RecordBad{RecordLength{}}
+    case 4 <> +rest: record_header(rest)
+    case 5 <> +rest: record_worker(rest)
+    case _ <> _: RecordBad{RecordVersion{}}
+    case []: RecordBad{RecordLength{}}
 
 def record_packed(packed: LH.Packed) -> RecordRead:
   match packed:
@@ -398,6 +405,7 @@ def program_total(programs: SR.Programs) -> Nat:
   match programs:
     case SR.NoPrograms{}: 0n
     case SR.Program{_, _, rest}: (1n + program_total(rest) : Nat)
+    case SR.WorkerProgram{_, rest}: program_total(rest)
 
 def each_role_once(roles: C.RoleMap, +programs: SR.Programs) -> Bool:
   match roles:
@@ -632,6 +640,7 @@ def placement_count(placements: Iss.Placements) -> U32:
 def program_words(programs: SR.Programs) -> +List<U32>:
   match programs:
     case SR.NoPrograms{}: []
+    case SR.WorkerProgram{_, rest}: program_words(rest)
     case SR.Program{index, digest, rest}:
       nat_word(index) <> List.append(&2, U32, SR.digest_words(digest), program_words(rest))
 
@@ -639,12 +648,19 @@ def program_word_count(programs: SR.Programs) -> U32:
   match programs:
     case SR.NoPrograms{}: 0
     case SR.Program{_, _, rest}: (1 + program_word_count(rest) : U32)
+    case SR.WorkerProgram{_, rest}: program_word_count(rest)
+
+def record_prefix(pin: Maybe<&2, SR.Digest>) -> +List<U32>:
+  match pin:
+    case None{}: [record_version()]
+    case Some{digest}: 5 <> SR.digest_words(digest)
 
 # Exported test helper: the words a trusted writer produces for `record`.
 def record_words_of(record: Record) -> +List<U32>:
   match record:
     case Record{serial, T.Stamp{g, p, a}, +roles, +directory, +placements, +programs}:
-      List.append(&2, U32, [record_version(), serial, nat_word(g), nat_word(p), nat_word(a), role_count(roles)],
+      List.append(&2, U32, List.append(&2, U32, record_prefix(SR.worker_pin(programs)),
+        [serial, nat_word(g), nat_word(p), nat_word(a), role_count(roles)]),
         List.append(&2, U32, role_words(roles),
           List.append(&2, U32, [authority_count(directory)],
             List.append(&2, U32, authority_words(directory),

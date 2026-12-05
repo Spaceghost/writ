@@ -18,7 +18,8 @@ root="/sys/fs/cgroup$relative"
 owner=$1
 shift
 
-for control in protected cgroup.procs cgroup.threads invalid-program early-exit timeout policy-timeout expired unknown-worker malformed-admission \
+for control in protected cgroup.procs cgroup.threads missing-image-pin different-image-pin invalid-program early-exit timeout \
+               policy-timeout expired unknown-worker malformed-admission \
                clock-advances clock-crosses-expiry clock-unavailable worker-exit interpreter-exit role-exit; do
   parent="$root/writ-$control"
   worker="$parent/worker"
