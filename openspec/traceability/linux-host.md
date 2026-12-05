@@ -409,6 +409,15 @@ returns both retained stops. An issued lease with no running worker
 does not mask subsequent selected-grant expiry checks.
 See the [lease checks](../../verification/linux-supervisor-containment-launch/README.md#running-worker-lease-expiry).
 
+### Clock timer alignment
+
+The native timer is armed at the next whole CLOCK_BOOTTIME second and
+repeats at that phase. The native clock source sends whole seconds to
+Bend. Tests verify absolute arming at 101 seconds from a clock reading
+of 100.875 seconds, fail-stop on clock or timer setup error, and
+descriptor cleanup on timer setup failure.
+See the [clock boundary record](../../verification/linux-supervisor-containment-launch/README.md#native-clock-boundary-alignment).
+
 ### Worker exit deadline
 
 Each stop uses a five-second exit wait. Poll interruptions consume that

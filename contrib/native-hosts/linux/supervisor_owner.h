@@ -217,8 +217,8 @@ int writ_supervisor_serve_one(struct writ_supervisor *s, int fd, struct writ_own
 
 /* Waits up to timeout_ms (nonnegative) in the serialized control loop.
    Returns 1 after serving a record, 2 after a timer sample, 0 on timeout, or
-   -1. With provisioned workers it schedules a clock sample each second
-   on CLOCK_BOOTTIME until containment. Interpreter exit wins over other
+   -1. With provisioned workers it schedules a clock sample on each
+   whole CLOCK_BOOTTIME second until containment. Interpreter exit wins over other
    events and triggers fail-stop. A due timer wins over channel traffic.
    An interrupted wait returns EINTR without resetting the timer. */
 int writ_supervisor_wait_one(struct writ_supervisor *s, int fd, int timeout_ms,

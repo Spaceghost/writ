@@ -307,8 +307,9 @@ protected effect handoffs. Those host obligations remain open.
 Joint-mode `LINUXMON1` replies redact ordinary details and all session tables;
 FAILSTOP remains visible. The line does not carry stop identities, so a
 line-only consumer cannot operate this variant. When the serialized
-control loop uses `writ_supervisor_wait_one`, a one-second CLOCK_BOOTTIME
-timer supplies samples over the private pipe even without a datagram.
+control loop uses `writ_supervisor_wait_one`, a CLOCK_BOOTTIME timer
+supplies a sample on each whole boot-time second over the private pipe
+even without a datagram.
 Bend rechecks the selected provider, reader, and each running worker's
 retained input lease with the same checks used for control. Each lease
 must still resolve on its recorded session. The driver shuts down its

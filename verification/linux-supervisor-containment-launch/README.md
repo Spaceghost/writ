@@ -163,3 +163,21 @@ once per second and completes shutdown through pidfds.
 All 81 native supervisor checks and all 3,296 Bend core checks passed.
 A variant that inspected only the newest running worker failed the
 older-worker expiry test. See the [captured cases](running-worker-lease-expiry.txt).
+
+## Native clock boundary alignment
+
+The timer uses absolute CLOCK_BOOTTIME time and repeats every second.
+The test clock reads 100.875 seconds, so the first requested expiration
+is 101 seconds with an interval of one second. The native source's
+whole-second sample then matches that scheduling phase. Actual wakeup
+and exit latency still depend on the control loop and the kernel.
+A failed clock read or timer setup triggers fail-stop. The setup
+failure test also checks that the attempted timer descriptor closes.
+
+The alignment and error cases interpose the clock and timer setup
+functions. The existing idle lease test continues to exercise the
+real kernel timer.
+
+All 84 native supervisor checks passed. Restoring relative one-second
+arming failed exactly the alignment and clock-read-error checks.
+See the [captured cases](native-clock-boundary.txt).

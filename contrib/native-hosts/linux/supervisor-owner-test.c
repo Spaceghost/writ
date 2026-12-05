@@ -46,6 +46,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/timerfd.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -55,6 +56,13 @@
 
 static int failures;
 static const char *node, *bridge, *module, *fake;
+
+static struct {
+    int active, clock_error, settime_error;
+    unsigned int arms;
+    int flags;
+    struct itimerspec schedule;
+} timer_arm;
 
 static void check(int ok, const char *name, const char *detail)
 {
@@ -845,9 +853,13 @@ static void idle_interpreter_loss(void)
     struct writ_owner_reply r;
     uint32_t sequence = s.sup.sequence;
 
-    check(writ_supervisor_wait_one(&s.sup, s.channel, 0, &r) == 0 &&
-          s.sup.sequence == sequence && s.clock.next == 0 && alive(&s.w),
-          "idle_wait_times_out", "empty channel and live interpreter: no exchange or clock sample");
+    /* Keep the timer disarmed in this lifetime test so readiness does not
+       depend on which fraction of the real second starts the scenario. */
+    timer_arm.active = 1;
+    int idle = writ_supervisor_wait_one(&s.sup, s.channel, 0, &r);
+    timer_arm.active = 0;
+    check(idle == 0 && s.sup.sequence == sequence && s.clock.next == 0 && alive(&s.w),
+          "idle_wait_times_out", "empty channel and live interpreter with no due timer");
 
     command(&s.b, 'r', "B revoke");
     check(writ_supervisor_wait_one(&s.sup, s.channel, 5000, &r) == 1 &&
@@ -1371,9 +1383,15 @@ static struct {
     int timeouts[2];
 } exit_wait;
 
+
 int __real_clock_gettime(clockid_t clock, struct timespec *time);
 int __wrap_clock_gettime(clockid_t clock, struct timespec *time)
 {
+    if (timer_arm.active && clock == CLOCK_BOOTTIME) {
+        if (timer_arm.clock_error) { errno = EIO; return -1; }
+        *time = (struct timespec){ .tv_sec = 100, .tv_nsec = 875000000 };
+        return 0;
+    }
     if (!exit_wait.active || clock != CLOCK_MONOTONIC) return __real_clock_gettime(clock, time);
     const time_t seconds[] = { 20, 23, 25 };
     if (exit_wait.clocks >= sizeof seconds / sizeof seconds[0]) {
@@ -1382,6 +1400,53 @@ int __wrap_clock_gettime(clockid_t clock, struct timespec *time)
     }
     *time = (struct timespec){ .tv_sec = seconds[exit_wait.clocks++] };
     return 0;
+}
+
+int __real_timerfd_settime(int fd, int flags, const struct itimerspec *value, struct itimerspec *old);
+int __wrap_timerfd_settime(int fd, int flags, const struct itimerspec *value, struct itimerspec *old)
+{
+    if (!timer_arm.active) return __real_timerfd_settime(fd, flags, value, old);
+    ++timer_arm.arms;
+    timer_arm.flags = flags;
+    timer_arm.schedule = *value;
+    if (timer_arm.settime_error) { errno = EIO; return -1; }
+    return 0;
+}
+
+static void clock_timer_alignment(void)
+{
+    struct scenario s;
+    struct writ_owner_reply r;
+    begin(&s, NULL, 0);
+    memset(&timer_arm, 0, sizeof timer_arm);
+    timer_arm.active = 1;
+    int waited = writ_supervisor_wait_one(&s.sup, s.channel, 0, &r);
+    timer_arm.active = 0;
+    check(waited == 0 && timer_arm.arms == 1 && timer_arm.flags == TFD_TIMER_ABSTIME &&
+          timer_arm.schedule.it_value.tv_sec == 101 && timer_arm.schedule.it_value.tv_nsec == 0 &&
+          timer_arm.schedule.it_interval.tv_sec == 1 && timer_arm.schedule.it_interval.tv_nsec == 0 &&
+          s.clock.next == 0 && alive(&s.w),
+          "idle_timer_aligns_to_boottime", "armed at 100.875s for absolute 101s and each whole second after");
+    end(&s);
+}
+
+static void clock_timer_failure(int clock_error)
+{
+    struct scenario s;
+    struct writ_owner_reply r;
+    begin(&s, NULL, 0);
+    int before = count_own_fds();
+    memset(&timer_arm, 0, sizeof timer_arm);
+    timer_arm.active = 1;
+    timer_arm.clock_error = clock_error;
+    timer_arm.settime_error = !clock_error;
+    int failed = writ_supervisor_wait_one(&s.sup, s.channel, 0, &r) == -1 && errno == EIO;
+    timer_arm.active = 0;
+    check(failed && s.sup.failed && s.sup.clock_timer == -1 && !alive(&s.w) && count_own_fds() == before &&
+          timer_arm.arms == (clock_error ? 0u : 1u),
+          clock_error ? "idle_timer_clock_error_fails_closed" : "idle_timer_arm_error_closes_fd",
+          "timer setup failed, worker exited and no timer descriptor leaked");
+    end(&s);
 }
 
 int __real_poll(struct pollfd *fds, nfds_t count, int timeout);
@@ -1478,6 +1543,9 @@ int main(int argc, char **argv)
     require_live_interpreter();
     idle_interpreter_loss();
     idle_grant_expiry();
+    clock_timer_alignment();
+    clock_timer_failure(1);
+    clock_timer_failure(0);
     interpreter_exit_precedes_queued_control();
     malformed_peer();
 

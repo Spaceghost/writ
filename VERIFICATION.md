@@ -1324,6 +1324,11 @@ covers a worker lease expiring at 120 while the selected grant remains
 current until 125. The native timer stops the worker at the expired
 sample. All 81 native supervisor checks and 3,296 Bend core checks pass.
 
+The [native clock boundary record](verification/linux-supervisor-containment-launch/README.md#native-clock-boundary-alignment)
+covers phase-aligned timer arming and safe failure handling. All 84
+native supervisor checks pass. Restoring relative arming fails the
+alignment and clock-read-error checks.
+
 The [linear stored-approval lookup record](verification/issuance-linear-lookup/README.md)
 replaces a quadratic duplicate scan in `Issuance.find_stored` with one pass
 that returns the same answer for every list. Six direct lookup checks and two

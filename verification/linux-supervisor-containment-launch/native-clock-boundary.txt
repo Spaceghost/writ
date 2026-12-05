@@ -1,0 +1,7 @@
+PASS idle_timer_aligns_to_boottime: armed at 100.875s for absolute 101s and each whole second after
+PASS idle_timer_clock_error_fails_closed: timer setup failed, worker exited and no timer descriptor leaked
+PASS idle_timer_arm_error_closes_fd: timer setup failed, worker exited and no timer descriptor leaked
+RESULT PASS (0 failures)
+FAIL idle_timer_aligns_to_boottime: armed at 100.875s for absolute 101s and each whole second after
+FAIL idle_timer_clock_error_fails_closed: timer setup failed, worker exited and no timer descriptor leaked
+RESULT FAIL (2 failures)

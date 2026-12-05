@@ -663,10 +663,19 @@ int writ_supervisor_serve_one(struct writ_supervisor *s, int fd, struct writ_own
 
 static int arm_clock_timer(struct writ_supervisor *s)
 {
+    struct timespec now;
+    if (clock_gettime(CLOCK_BOOTTIME, &now)) return -1;
+    time_t first;
+    if (now.tv_sec < 0 || __builtin_add_overflow(now.tv_sec, 1, &first)) {
+        errno = EOVERFLOW;
+        return -1;
+    }
+    /* Bend's native clock samples use whole seconds. An absolute first
+       expiration avoids carrying this call's fractional offset forward. */
+    const struct itimerspec period = { .it_interval = { .tv_sec = 1 }, .it_value = { .tv_sec = first } };
     int fd = timerfd_create(CLOCK_BOOTTIME, TFD_NONBLOCK | TFD_CLOEXEC);
     if (fd < 0) return -1;
-    const struct itimerspec period = { .it_interval = { .tv_sec = 1 }, .it_value = { .tv_sec = 1 } };
-    if (timerfd_settime(fd, 0, &period, NULL)) {
+    if (timerfd_settime(fd, TFD_TIMER_ABSTIME, &period, NULL)) {
         int saved = errno;
         close(fd);
         errno = saved;
