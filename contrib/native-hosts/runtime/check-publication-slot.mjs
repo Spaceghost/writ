@@ -123,7 +123,11 @@ function checkLiveCommit() {
     assert.equal(commitPublication(live, liveSnapshot, { ...liveInput, expected_host: 0 }, beginning, artifact), null);
     const empty = spawnSync(slotHelper, ['snapshot'], { stdio: ['ignore', 'pipe', 'pipe', sender] });
     assert.equal(empty.status, 3);
-    const result = commitPublication(live, liveSnapshot, liveInput, beginning, artifact);
+    const reader = { $: 'ReaderCaller', session: model['HostPrimitivesTests:session_client'](),
+      ref: model['HostPrimitivesTests:root_ref']() };
+    const wrongCaller = { ...reader, session: model['HostPrimitivesTests:session_worker']() };
+    assert.equal(commitPublication(live, liveSnapshot, liveInput, beginning, artifact, wrongCaller), null);
+    const result = commitPublication(live, liveSnapshot, liveInput, beginning, artifact, reader);
     assert.equal(result.state.$, 'Acknowledged');
     assert.deepEqual(run(slotHelper, ['observe'], Buffer.alloc(0), recipient), Buffer.concat([sha, record]));
     assert.throws(() => commitPublication(live, liveSnapshot, liveInput, beginning, artifact), /requires reconciliation/);

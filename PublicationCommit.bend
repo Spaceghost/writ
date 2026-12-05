@@ -1,5 +1,6 @@
 import Base
 import ./DurablePublication.bend as D
+import ./HostPublication.bend as H
 import ./PublicationRecord.bend as R
 import ./PublicationRecordCodec.bend as C
 import ./PublicationReceiver.bend as Receiver
@@ -42,21 +43,25 @@ def anchored(before: Before, bytes: Maybe<&2, +List<U32>>, +witness: D.Witness) 
       previous_matches(acknowledged, W.authenticate_store(witness, record))
     case _ _ _: False{}
 
-def prepared(ok: Bool, current: D.Snapshot, input: D.Input, witness: D.Witness) -> Stage:
+def prepared(ok: Bool, current: D.Snapshot, input: D.Input, witness: D.Witness, caller: H.CommitCaller) -> Stage:
   match ok:
-    case True{}: staged(D.prepare(D.Idle{current}, witness, input))
+    case True{}: staged(D.prepare_for(D.Idle{current}, witness, input, caller))
     case False{}: Unreconciled{}
 
 def observed(receipt: W.Receipt, before: Before, bytes: Maybe<&2, +List<U32>>,
-    current: D.Snapshot, input: D.Input) -> Stage:
+    current: D.Snapshot, input: D.Input, caller: H.CommitCaller) -> Stage:
   match receipt:
-    case W.Receipt{_, +witness}: prepared(anchored(before, bytes, witness), current, input, witness)
+    case W.Receipt{_, +witness}: prepared(anchored(before, bytes, witness), current, input, witness, caller)
 
 # Existing durable state must match the previous acknowledgement before
 # preparing a successor. The native write compares the same snapshot cookie.
+def begin_for(current: D.Snapshot, input: D.Input, before: Before, bytes: Maybe<&2, +List<U32>>,
+    request: W.Request, response: +List<U32>, caller: H.CommitCaller) -> Stage:
+  observed(W.receive(request, response), before, bytes, current, input, caller)
+
 def begin(current: D.Snapshot, input: D.Input, before: Before, bytes: Maybe<&2, +List<U32>>,
     request: W.Request, response: +List<U32>) -> Stage:
-  observed(W.receive(request, response), before, bytes, current, input)
+  begin_for(current, input, before, bytes, request, response, H.WorkerOwner{})
 
 def confirmed(receipt: W.StoreReceipt, pending: D.State) -> Recovery.Recovery:
   match receipt:

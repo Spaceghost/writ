@@ -139,6 +139,18 @@ worker publication on Alpine still needs an integrated run.
 [Handoff ABI](../../contrib/native-hosts/linux/supervisor_owner.h) ·
 [Native identity harness](../../contrib/native-hosts/ci/check-supervisor-identity.sh)
 
+The private commit binding can accept an independently authenticated reader
+descriptor for output from a dispatched provider. Preparation still checks
+the worker's seal, lease and plan, then resolves the reader's descriptor
+under the current identity table. Both descriptors must name the same
+plan. The separate-provider model verifies a valid preparation, rejection
+when the provider presents the reader's descriptor or an execute-only
+descriptor, and refusal after either side is revoked. The large-artifact
+process probe exercises the explicit reader entry point. Live supervisor
+projection and deployment of the authenticated reader channel remain open.
+[Caller cases](../../PublicationCallerTests.bend) ·
+[Preparation](../../HostPublication.bend)
+
 Five ordinary laws cover the actual resolve/prepare/retry/restore entry points:
 `durable_unknown_emits_nothing`, `durable_unknown_preserves_current`,
 `durable_uncertain_blocks_preparation`, and

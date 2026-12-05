@@ -18,7 +18,7 @@ import ./Frontend.bend as F
 # authority mutation through the head, authenticate the complete stored
 # record, and obtain its witness outside the rollback domain of that store.
 #
-# Public entry points: prepare, resolve, retry, acknowledge, restore,
+# Public entry points: prepare, prepare_for, resolve, retry, acknowledge, restore,
 # reconcile_receiver, accessors.
 # prepare runs HostPublication.prepare once and records that same decision;
 # it neither exposes H.Publish nor promotes the prospective session/ledger.
@@ -206,16 +206,16 @@ def prepared(result: H.Preparation, current: State, input: Input) -> Step:
     case H.Prepared{_, B.Rejected{_, _}, _}:
       refused(current, HostRejected{P.CommitRejected{}})
 
-def prepare_input(+current: State, +input: Input) -> Step:
+def prepare_input(+current: State, +input: Input, caller: H.CommitCaller) -> Step:
   match input:
     case Input{eh, es, el, ef, worker, artifact, candidate, context, _, _}:
-      prepared(H.prepare(current_host(current), eh, worker, artifact, current_session(current),
-        es, el, current_ledger(current), candidate, context, ef), current, input)
+      prepared(H.prepare_for(current_host(current), eh, worker, artifact, current_session(current),
+        es, el, current_ledger(current), candidate, context, ef, caller), current, input)
 
-def prepare_supported(ok: Bool, current: State, input: Input) -> Step:
+def prepare_supported(ok: Bool, current: State, input: Input, caller: H.CommitCaller) -> Step:
   match ok:
     case True{}:
-      prepare_input(current, input)
+      prepare_input(current, input, caller)
     case False{}:
       refused(current, UnsupportedSink{})
 
@@ -224,28 +224,32 @@ def input_sink(input: Input) -> R.Sink:
     case Input{_, _, _, _, _, _, _, _, _, sink}:
       sink
 
-def prepare_bounded(ok: Bool, current: State, +input: Input) -> Step:
+def prepare_bounded(ok: Bool, current: State, +input: Input, caller: H.CommitCaller) -> Step:
   match ok:
     case True{}:
-      prepare_supported(R.Sink.supported(input_sink(input)), current, input)
+      prepare_supported(R.Sink.supported(input_sink(input)), current, input, caller)
     case False{}:
       refused(current, TerminalHead{})
 
-def prepare_current(ok: Bool, +current: State, input: Input) -> Step:
+def prepare_current(ok: Bool, +current: State, input: Input, caller: H.CommitCaller) -> Step:
   match ok:
     case True{}:
-      prepare_bounded(N.revision_has_successor(R.Head.revision(current_head(current))), current, input)
+      prepare_bounded(N.revision_has_successor(R.Head.revision(current_head(current))), current, input, caller)
     case False{}:
       refused(current, WitnessMismatch{})
 
 # Only an idle monitor may start a transaction. The snapshot remains current
 # throughout Waiting/Uncertain; even successful preparation spends nothing.
-def prepare(+state: State, witness: Witness, input: Input) -> Step:
+# ReaderCaller comes from the trusted serialized monitor's authenticated session.
+def prepare_for(+state: State, witness: Witness, input: Input, caller: H.CommitCaller) -> Step:
   match state:
     case Idle{_}:
-      prepare_current(witness_matches(witness, current_head(state)), state, input)
+      prepare_current(witness_matches(witness, current_head(state)), state, input, caller)
     case _:
       refused(state, Busy{})
+
+def prepare(state: State, witness: Witness, input: Input) -> Step:
+  prepare_for(state, witness, input, H.WorkerOwner{})
 
 def confirmed(ok: Bool, +current: Snapshot, +record: R.Record, host: P.State, +head: R.Head) -> Step:
   match ok:

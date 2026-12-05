@@ -26,6 +26,14 @@ between these steps requires reconciliation before another transaction.
 
 Immediately before that authorization point, obtain current state and rerun all backplane/facade checks. Revocation ordered before the commit blocks it; later revocation does not retroactively erase an already committed record.
 
+For a dispatched provider, preparation first resolves the worker input and
+checks the sealed output against that plan. A distinct reader supplies an
+independently authenticated session and descriptor through the monitor.
+Preparation resolves that descriptor at the same commit time, requires
+read, write and execute rights for the same plan, and checks the normal
+reader identity and capability in the DataOS gate. The provider's execution
+grant alone cannot authorize publication as the reader.
+
 ### Idempotent physical publication
 
 Key delivery and receiver deduplication by invocation and artifact identity. Recovering the outbox resumes the same intent rather than rerunning authorization against copied old state. Exactly-once external visibility is claimed only for a sink that supports the required idempotency protocol.

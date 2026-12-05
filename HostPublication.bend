@@ -224,11 +224,18 @@ type Preparation is Data:
   Prepared{proposed_state: P.State, commit: B.CommitResult, ref: F.Ref}
   Unprepared{state: P.State, session: N.Session, ledger: L.State, reason: P.Error}
 
+# A dispatched provider may execute without being the negotiated reader.
+# The monitor binds ReaderCaller to an independently authenticated session
+# and descriptor. That descriptor still has to resolve under current policy.
+type CommitCaller is Data:
+  WorkerOwner{}
+  ReaderCaller{session: Nat, ref: W.Ref}
+
 # Implementation helper: the commit inputs `publish` threads through its
 # steps, exactly as the monitor supplied them.
 type Attempt is Data:
   Attempt{session: N.Session, expected_session: Nat, expected_ledger: Nat, ledger: L.State,
-    candidate: C.Candidate, context: D.Context, expected_frontend: Nat}
+    candidate: C.Candidate, context: D.Context, expected_frontend: Nat, caller: CommitCaller}
 
 # --- Named constants and accessors (public) --------------------------------------------
 
@@ -419,19 +426,19 @@ def seal(+state: P.State, expected_revision: Nat, +fact: ArtifactFact, +now: Nat
 
 def attempt_session(attempt: Attempt) -> N.Session:
   match attempt:
-    case Attempt{session, _, _, _, _, _, _}:
+    case Attempt{session, _, _, _, _, _, _, _}:
       session
 
 def attempt_ledger(attempt: Attempt) -> L.State:
   match attempt:
-    case Attempt{_, _, _, ledger, _, _, _}:
+    case Attempt{_, _, _, ledger, _, _, _, _}:
       ledger
 
 # Implementation helper: the monitor time the DataOS context's negotiation
 # records, the clock `DataOS.commit_from_capability` itself reads.
 def attempt_now(attempt: Attempt) -> Nat:
   match attempt:
-    case Attempt{_, _, _, _, _, D.Context{backplane, _, _}, _}:
+    case Attempt{_, _, _, _, _, D.Context{backplane, _, _}, _, _}:
       N.Context.now(B.Context.negotiation(backplane))
 
 # Implementation helper: the invocation the negotiated plan names, the one
@@ -492,14 +499,42 @@ def p_committed(result: B.CommitResult, +state: P.State, +sealed: P.Sealed, +att
     case B.Committed{next, updated, +intent}:
       p_intent_plan(T.Plan.equal(intent_plan(intent), plan), state, sealed, attempt, next, updated, intent, ref)
 
-# Implementation helper, step 6: the one checked commit invocation. The Frontend
-# reference is the resolved owner and the entry's handle, from monitor state.
-def p_commit(+state: P.State, +sealed: P.Sealed, +attempt: Attempt, +entry: I.Entry, +caller: F.Caller) -> Preparation:
+# The one checked commit invocation. Use the resolved caller and descriptor
+# handle from the monitor. The full facade rechecks the negotiated reader.
+def p_commit_ref(+state: P.State, +sealed: P.Sealed, +attempt: Attempt, +entry: I.Entry, +caller: F.Caller) -> Preparation:
   match attempt:
-    case Attempt{session, expected_session, expected_ledger, ledger, candidate, context, expected_frontend}:
+    case Attempt{session, expected_session, expected_ledger, ledger, candidate, context, expected_frontend, _}:
       p_committed(D.commit_from_capability(session, expected_session, expected_ledger, ledger, candidate,
         F.Ref{caller, I.entry_handle(entry)}, expected_frontend, context), state, sealed, attempt,
         I.entry_plan(entry), F.Ref{caller, I.entry_handle(entry)})
+
+def p_reader_plan(ok: Bool, state: P.State, sealed: P.Sealed, attempt: Attempt, entry: I.Entry,
+    caller: F.Caller) -> Preparation:
+  match ok:
+    case True{}: p_commit_ref(state, sealed, attempt, entry, caller)
+    case False{}: refuse(state, attempt, P.PlanMismatch{})
+
+def p_reader_entry(found: P.UseResult, state: P.State, sealed: P.Sealed, attempt: Attempt,
+    worker_entry: I.Entry) -> Preparation:
+  match found:
+    case P.Granted{+reader, caller}:
+      p_reader_plan(T.Plan.equal(I.entry_plan(reader), I.entry_plan(worker_entry)),
+        state, sealed, attempt, reader, caller)
+    case P.Refused{reason}: refuse(state, attempt, reason)
+
+def attempt_caller(attempt: Attempt) -> CommitCaller:
+  match attempt:
+    case Attempt{_, _, _, _, _, _, _, caller}: caller
+
+def p_actor(caller: CommitCaller, +state: P.State, sealed: P.Sealed, +attempt: Attempt,
+    entry: I.Entry, original: F.Caller) -> Preparation:
+  match caller:
+    case WorkerOwner{}: p_commit_ref(state, sealed, attempt, entry, original)
+    case ReaderCaller{session, ref}:
+      rights = (P.right_read() .|. P.right_write() .|. P.right_execute() : U32)
+      p_reader_entry(P.use(state, P.revision(state), session,
+        W.Use{ref, W.operation_execute(), rights, W.ClaimedSubject{0}}, attempt_now(attempt)),
+        state, sealed, attempt, entry)
 
 # Implementation helper, step 5 (more than one record for an invocation is
 # unreachable from a valid state, and is a replay too).
@@ -507,7 +542,7 @@ def p_fresh(found: P.PublicationLookup, +state: P.State, +sealed: P.Sealed, +att
     caller: F.Caller) -> Preparation:
   match found:
     case P.NoPublication{}:
-      p_commit(state, sealed, attempt, entry, caller)
+      p_actor(attempt_caller(attempt), state, sealed, attempt, entry, caller)
     case _:
       refuse(state, attempt, P.Replay{})
 
@@ -587,17 +622,24 @@ def p_gate(ok: Bool, +state: P.State, +worker: Nat, +current: ArtifactFact, +att
     case False{}:
       refuse(state, attempt, P.StaleRevision{})
 
-# Public entry point, family 4: publish worker `worker`'s sealed artifact,
+# Public entry point, family 4: prepare publication of `worker`'s sealed artifact,
 # which the binding currently reports as `current`, through
 # `DataOS.commit_from_capability` with the monitor's Negotiation session,
 # ledger, candidate, context, and expected revisions, in the documented
 # order. Only after all seven steps does it record the publication and
 # return a staged result and resolved audit reference, with no effects.
-def prepare(+state: P.State, expected_revision: Nat, +worker: Nat, +current: ArtifactFact, session: N.Session,
+def prepare_for(+state: P.State, expected_revision: Nat, +worker: Nat, +current: ArtifactFact, session: N.Session,
+    expected_session: Nat, expected_ledger: Nat, ledger: L.State, candidate: C.Candidate, context: D.Context,
+    expected_frontend: Nat, caller: CommitCaller) -> Preparation:
+  p_gate(P.current(state, expected_revision), state, worker, current,
+    Attempt{session, expected_session, expected_ledger, ledger, candidate, context, expected_frontend, caller})
+
+# For a worker whose resolved input is already owned by the negotiated reader.
+def prepare(state: P.State, expected_revision: Nat, worker: Nat, current: ArtifactFact, session: N.Session,
     expected_session: Nat, expected_ledger: Nat, ledger: L.State, candidate: C.Candidate, context: D.Context,
     expected_frontend: Nat) -> Preparation:
-  p_gate(P.current(state, expected_revision), state, worker, current,
-    Attempt{session, expected_session, expected_ledger, ledger, candidate, context, expected_frontend})
+  prepare_for(state, expected_revision, worker, current, session, expected_session, expected_ledger,
+    ledger, candidate, context, expected_frontend, WorkerOwner{})
 
 # Compatibility adapter for the existing pure host model. This does not
 # provide durable authorization and MUST NOT be bound as a protected native

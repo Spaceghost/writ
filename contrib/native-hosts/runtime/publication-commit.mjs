@@ -21,12 +21,13 @@ function recordBytes(value) {
 // The caller retains the result as the previous acknowledged state for the
 // next transaction. Any storage or witness error requires reconciliation
 // before the monitor admits new work.
-export function commitPublication(binding, current, publicationInput, before, artifact) {
+export function commitPublication(binding, current, publicationInput, before, artifact, caller = { $: 'WorkerOwner' }) {
   const { commit, outbox, witness } = binding;
   const existing = readOutboxSnapshot(outbox);
   const stored = existing ? { $: 'Some', value: list(existing.record) } : { $: 'None' };
   const first = observePublication(witness, outbox.parseCode);
-  const pending = commit.begin(current, publicationInput, before, stored, first.request, list(first.response));
+  const pending = commit.begin_for(current, publicationInput, before, stored,
+    first.request, list(first.response), caller);
   if (pending.$ === 'Refused') return null;
   if (pending.$ !== 'Persist') throw Error('publication authority requires reconciliation');
 

@@ -261,7 +261,11 @@ against the admitted digest. Exit 0 reports success, 3 reports absence,
 private effects authorized by Bend.
 
 A trusted serialized monitor can call `commitPublication` with its live
-snapshot, admission inputs and sealed worker result. At bootstrap it provides
+snapshot, admission inputs and sealed worker result. If the provider and
+reader differ, it also passes the authenticated reader session and descriptor
+as `ReaderCaller`. Bend re-resolves that descriptor, checks its rights and
+requires the exact same plan before the final capability commit. At bootstrap
+the monitor provides
 the pinned genesis head and an empty outbox. For a successor it provides the
 previous acknowledged state. The helper's outbox-only `snapshot` operation
 prefixes the observed record frame with the 32-byte storage cookie.
