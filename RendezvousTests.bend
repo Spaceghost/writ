@@ -3251,11 +3251,11 @@ def sc_policies() -> T.Context:
   with_operation(two_context(),
     T.ApprovedOperation{TF.code(), T.Summarize{}, 2n, T.TCons{1, T.TCons{1, T.TEnd{}}}, 2})
 
-# One provider grant for the two-source plan, registered through the public
+# One grant for the two-source plan, registered through the public
 # entry points: 101 approves object 10, 104 approves object 11, 102 approves
-# the write (serial `serial` each, rights 7 until 200), and the provider
-# registers rights 5 until `until` with `token`.
-def sc_grant(+state: I.State, +provider: I.Principal, +serial: Nat, +until: Nat, token: T.CodeId) -> I.State:
+# the write (serial `serial` each, rights 7 until 200).
+def sc_grant_rights(+state: I.State, +provider: I.Principal, +serial: Nat, rights: U32,
+    +until: Nat, token: T.CodeId) -> I.State:
   +scope = provider_scope(provider, sc_plan())
   +s1 = I.Change.state(I.submit_source(state, I.revision(state), IT.source_authority(),
     I.SourceApproval{1n, serial, IT.source_authority(), TF.source_object(), IT.read5(), scope, 7, 200n}, IT.now()))
@@ -3264,8 +3264,11 @@ def sc_grant(+state: I.State, +provider: I.Principal, +serial: Nat, +until: Nat,
   +s3 = I.Change.state(I.submit_write(s2, I.revision(s2), IT.write_authority(),
     I.WriteApproval{1n, serial, IT.write_authority(), TF.destination_object(), IT.write6(), scope, 7, 200n}, IT.now()))
   I.Change.state(I.register(s3, I.revision(s3), provider,
-    I.Request{1n, scope, IT.two(I.next_id(state), 1n+I.next_id(state)), 2n+I.next_id(state), 5, until},
+    I.Request{1n, scope, IT.two(I.next_id(state), 1n+I.next_id(state)), 2n+I.next_id(state), rights, until},
     IT.now(), token))
+
+def sc_grant(state: I.State, provider: I.Principal, serial: Nat, until: Nat, token: T.CodeId) -> I.State:
+  sc_grant_rights(state, provider, serial, 5, until, token)
 
 def sc_a_until() -> Nat:
   125n

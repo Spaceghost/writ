@@ -146,10 +146,21 @@ under the current identity table. Both descriptors must name the same
 plan. The separate-provider model verifies a valid preparation, rejection
 when the provider presents the reader's descriptor or an execute-only
 descriptor, and refusal after either side is revoked. The large-artifact
-process probe exercises the explicit reader entry point. Live supervisor
-projection and deployment of the authenticated reader channel remain open.
+process probe exercises the explicit reader entry point.
 [Caller cases](../../PublicationCallerTests.bend) ·
 [Preparation](../../HostPublication.bend)
+
+The typed Linux owner entry point takes a fresh clock sample and checks the
+borrowed result against the active worker and retained seal. It projects
+current dispatch approvals, reader grants and the reader registry from the
+retained joint owner and uses them with the protected ledger and graph to
+stage the durable record. The owner fixture exercises a separately bound
+reader, a signed head, seal and session mismatches, reader revocation after
+sealing, and clock regression and expiry. Production integration still
+needs the native owner loop to call this entry point with an independently
+authenticated reader and retain the transaction through acknowledgement.
+[Owner entry point](../../hosts/linux/monitor/SupervisorPublication.bend) ·
+[Owner cases](../../hosts/linux/monitor/SupervisorPublicationTests.bend)
 
 Five ordinary laws cover the actual resolve/prepare/retry/restore entry points:
 `durable_unknown_emits_nothing`, `durable_unknown_preserves_current`,

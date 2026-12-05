@@ -141,13 +141,18 @@ def entry_grant_current(found: Maybe<&2, Iss.Grant>, +issuer: Iss.State, +identi
 
 # The Negotiation reader can differ from the selected provider. Its Transfer
 # grants must also be rebuilt for that reader and time, never copied cached.
-def joint_negotiation(+issuer: Iss.State, +rendezvous: R.State, +negotiation: N.Session,
-    context: N.Context, +snapshot: R.Snapshot, now: Nat) -> N.Context:
+def reader_principal(negotiation: N.Session) -> Iss.Principal:
+  Iss.Principal{N.Request.reader(N.Session.request(negotiation))}
+
+def reader_context(issuer: Iss.State, negotiation: N.Session, context: N.Context, now: Nat) -> N.Context:
   match context:
     case N.Context{transfer, approvals, challenges, samples, budgets}:
-      R.negotiation_context(rendezvous,
-        N.Context{projected_transfer(issuer, Iss.Principal{N.Request.reader(N.Session.request(negotiation))},
-          transfer, now), approvals, challenges, samples, budgets}, snapshot)
+      N.Context{projected_transfer(issuer, reader_principal(negotiation), transfer, now),
+        approvals, challenges, samples, budgets}
+
+def joint_negotiation(issuer: Iss.State, rendezvous: R.State, negotiation: N.Session,
+    context: N.Context, snapshot: R.Snapshot, now: Nat) -> N.Context:
+  R.negotiation_context(rendezvous, reader_context(issuer, negotiation, context, now), snapshot)
 
 # Recheck the retained trial's current Running session and the reader's
 # subject-scoped Transfer authority at the same issuer and sampled time.
