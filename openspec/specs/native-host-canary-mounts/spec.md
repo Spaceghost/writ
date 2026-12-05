@@ -26,7 +26,7 @@ The contribution SHALL keep authorization and mounted-view state in shared Bend 
 
 ### Requirement: NM002 Exact immutable public input
 
-The initial profile SHALL accept only explicitly designated public fixtures of at most 65536 bytes. The host SHALL freeze the exact bytes before initialization. Bend SHALL compute their SHA-256 and retain that identity for the view's lifetime. Public status remains an explicit operator precondition.
+The profile SHALL accept only explicitly designated public fixtures. The host SHALL freeze the exact bytes before initialization. Bend SHALL compute their SHA-256 and retain that identity for the view's lifetime. Public status remains an explicit operator precondition. The single-frame initialization SHALL keep its 65,536-byte bound. The Linux streaming initializer SHALL accept at most 64 MiB in consecutive chunks of at most 65,536 bytes, and finish only at the declared length.
 
 #### Scenario: Registered payload changes externally
 
@@ -42,9 +42,16 @@ The initial profile SHALL accept only explicitly designated public fixtures of a
 
 #### Scenario: Payload exceeds the limit
 
-- **GIVEN** more than 65536 decoded payload bytes
+- **GIVEN** more than 65,536 bytes in a single-frame initialization or more than 64 MiB in a Linux stream
 - **WHEN** initialization is requested
 - **THEN** it fails before admission or byte exposure
+
+#### Scenario: Read a Linux fixture beyond its first chunk
+
+- **GIVEN** an admitted reader for a fully initialized multi-chunk fixture
+- **WHEN** it reads the same handle across the first chunk boundary
+- **THEN** Linux returns the exact registered bytes at the requested offset
+- **AND** a read authorized after revocation returns no later bytes
 
 ### Requirement: NM003 Full commit before observation
 

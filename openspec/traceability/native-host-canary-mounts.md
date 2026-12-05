@@ -22,6 +22,21 @@ broader product gaps. Earlier failed native runs remain in the platform records.
 
 ## Evidence interpretation
 
+Linux freezes the source in bounded chunks and initializes the monitor by
+hashing the sealed descriptor. The streaming tests reject excessive sizes,
+offset changes, short completion and admission before the final digest.
+The Linux FUSE probe read every byte of an 8 MiB-plus-17-byte fixture and a
+64 MiB fixture, checked a range straddling the 64 KiB boundary, and refused a
+later read on the retained duplicate after revocation. The first 64 MiB
+run reached the correct digest after the worker's startup wait expired.
+The successful rerun used a 180-second initial wait for hashing and a
+4,096-entry bound for the volatile host event queue. The older one-shot path keeps its
+64 KiB bound and other hosts keep using it. The fixture is operator-designated
+public data. The test does not qualify production protected input or native
+writeback through the mount.
+[Model checks](../../writfs/MountStreamingTests.bend) ·
+[Linux binding](../../contrib/native-hosts/linux/writfs.c)
+
 The [Windows network evidence record](../../verification/windows-network-evidence-20261111/README.md)
 at `7fc0967` strengthens NM008 classification: initialization, nonblocking
 setup, readiness inspection and status-query failures cannot count as observed

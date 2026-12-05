@@ -1,6 +1,7 @@
 import Base
 import ../Backplane.bend as Backplane
 import ../lib/Sha256.bend as Sha256
+import ../lib/Sha256Stream.bend as Stream
 import ../contrib/rclone/bend/Wire.bend as Wire
 import ./MountAuthority.bend as Authority
 
@@ -8,6 +9,7 @@ import ./MountAuthority.bend as Authority
 # Actor slots describe its verified execution domains; they are not credentials.
 type Input is Data:
   Absent{}
+  Loading{size: U32, stream: Stream.State}
   Input{size: U32, artifact: Backplane.ArtifactId}
 
 type Handles is Data:
@@ -148,10 +150,10 @@ def remove_handle(handles: Handles, +wanted: U32) -> Handles:
 
 def input_size(input: Input) -> U32:
   match input:
-    case Absent{}:
-      0
     case Input{size, _}:
       size
+    case _:
+      0
 
 def initialize_result(state: State, size: Maybe<&2, U32>, digest: Maybe<&2, Backplane.ArtifactId>) -> Step:
   match state size digest:
@@ -171,6 +173,50 @@ def initialize_checked(state: State, +body: String, allowed: Bool) -> Step:
 def initialize(+state: State, body: String) -> Step:
   initialize_checked(state, body, U32.is_eq(phase(state), 0))
 
+def set_input(state: State, phase: U32, input: Input) -> State:
+  State{_, sequence, _, grant, handles, last, revision} = state
+  State{phase, sequence, input, grant, handles, last, revision}
+
+def ok_input(state: State, size: U32) -> Step:
+  ok(set_input(state, 5, Loading{size, Stream.initial()}), 0, "HASH")
+
+def begin_input(ok: Bool, state: State, size: U32) -> Step:
+  match ok:
+    case True{}: ok_input(state, size)
+    case False{}: deny(state, "INPUT_SCOPE")
+
+def loaded_chunk(+state: State, +size: U32, next: Maybe<&2, Stream.State>) -> Step:
+  match next:
+    case Some{+stream}:
+      Stream.State{+count, _, _} = stream
+      Bool.pick(Step, U32.is_le(count, size),
+        ok(set_input(state, 5, Loading{size, stream}), count, "CHUNK"), deny(state, "PAYLOAD"))
+    case None{}: deny(state, "PAYLOAD")
+
+def load_chunk(allowed: Bool, state: State, size: U32, stream: Stream.State, body: String) -> Step:
+  match allowed:
+    case True{}: loaded_chunk(state, size, Stream.append(stream, body))
+    case False{}: deny(state, "INPUT_OFFSET")
+
+def load(state: State, input: Input, offset: U32, +body: String) -> Step:
+  match input:
+    case Loading{size, +stream}:
+      Stream.State{count, _, _} = stream
+      load_chunk(U32.is_eq(offset, count) && Bool.not(String.is_empty(body)), state, size, stream, body)
+    case _: deny(state, "INPUT_SCOPE")
+
+def finish_load(allowed: Bool, state: State, size: U32, stream: Stream.State) -> Step:
+  match allowed:
+    case True{}: initialize_result(state, Some{size}, Stream.finish(stream))
+    case False{}: deny(state, "INPUT_LENGTH")
+
+def finish_input(state: State, input: Input) -> Step:
+  match input:
+    case Loading{+size, +stream}:
+      Stream.State{count, _, _} = stream
+      finish_load(U32.is_eq(count, size), state, size, stream)
+    case _: deny(state, "INPUT_SCOPE")
+
 def admit_result(state: State, granted: Authority.Grant, accepted: Bool) -> Step:
   match state accepted:
     case state False{}:
@@ -183,10 +229,9 @@ def admit_grant(state: State, +granted: Authority.Grant) -> Step:
 
 def admit_input(state: State, input: Input) -> Step:
   match input:
-    case Absent{}:
-      deny(state, "UNINITIALIZED")
     case Input{_, artifact}:
       admit_grant(state, Authority.authorize(artifact, False{}, False{}))
+    case _: deny(state, "UNINITIALIZED")
 
 def admit_checked(+state: State, accepted: Bool) -> Step:
   match accepted:
@@ -294,10 +339,19 @@ def revoke(state: State) -> Step:
   +next_revision = (revision + 1 : U32)
   ok(State{3, sequence, input, grant, handles, last, next_revision}, next_revision, "REVOKED")
 
+def loading_input(+state: State) -> Input:
+  Bool.pick(Input, U32.is_eq(phase(state), 5), state_input(state), Absent{})
+
 def command(+state: State, request: Request) -> Step:
   match request:
     case Request{"INIT", 0, 0, 0, 0, body}:
       initialize(state, body)
+    case Request{"INIT_BEGIN", 0, 0, 0, +size, "-"}:
+      begin_input(U32.is_eq(phase(state), 0) && U32.is_ge(size, 1) && U32.is_le(size, 67108864), state, size)
+    case Request{"INIT_CHUNK", 0, 0, offset, 0, body}:
+      load(state, loading_input(state), offset, body)
+    case Request{"INIT_END", 0, 0, 0, 0, "-"}:
+      finish_input(state, loading_input(state))
     case Request{"ADMIT", 1, 0, 0, 0, "public-canary"}:
       admit_checked(state, U32.is_eq(phase(state), 1))
     case Request{"STAT", +actor, 0, 0, 0, argument}:

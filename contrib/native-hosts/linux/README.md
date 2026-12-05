@@ -94,6 +94,12 @@ probe passed on Alpine/musl with Linux 6.18.54 alongside the glibc builds.
 That run exercised owned processes and control sockets. Privileged worker
 confinement is tested separately.
 
+The Linux canary accepts a public fixture up to 64 MiB. It freezes the
+file before streaming 64 KiB chunks from the sealed descriptor to Bend.
+Until Bend verifies the declared length and retains the SHA-256 digest,
+admission is closed. Native FUSE reads remain capped per request and every
+read still passes the existing handle and revocation checks.
+
 Use a disposable native Linux VM for the privileged launch tests. A container
 without `/dev/fuse`, the necessary privileges, namespaces, Landlock or seccomp
 must fail; there is no weaker fallback. Create a dedicated test user and an
@@ -298,7 +304,7 @@ authority in both cases. [Identity harness](../ci/check-supervisor-identity.sh)
 
 Host events record the observed kernel identity, actor match, operation, handle,
 status and fixed reason code. They contain no raw filename or payload. Their
-in-memory queue is bounded at 256 entries; exhaustion stops serving bytes.
+in-memory queue is bounded at 4,096 entries; exhaustion stops serving bytes.
 **The journal is not durable** and broker crash can lose events. A denial under
 a process context is evidence of that operation, not a finding of human intent.
 

@@ -25,7 +25,7 @@
 
 #define DATA_INODE 2u
 #define HANDLE_LIMIT 32u
-#define EVENT_LIMIT 256u
+#define EVENT_LIMIT 4096u
 #define REQUIRED_SEALS (F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE)
 
 struct native_handle { uint32_t id, actor; fuse_ino_t inode; };
@@ -491,58 +491,81 @@ static int retire_children_and_session(struct host *h, struct writ_child *other,
     return failure;
 }
 
-static int freeze(struct host *h, const char *path, unsigned char *bytes)
+static int write_snapshot(int fd, const unsigned char *bytes, size_t length)
+{
+    while (length) {
+        ssize_t n = write(fd, bytes, length);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) return -1;
+        bytes += n;
+        length -= (size_t)n;
+    }
+    return 0;
+}
+
+static int freeze(struct host *h, const char *path)
 {
     int input = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (input < 0) return -1;
     struct stat st;
     if (fstat(input, &st) || !S_ISREG(st.st_mode) || st.st_size < 1 ||
-        st.st_size > WRIT_CANARY_LIMIT) { close(input); return -1; }
-    size_t used = 0;
+        st.st_size > WRIT_CANARY_ARTIFACT_LIMIT) { close(input); return -1; }
+    h->sealed = memfd_create("writ-public-canary", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    if (h->sealed < 0) { close(input); return -1; }
+    unsigned char bytes[WRIT_CANARY_LIMIT];
+    uint32_t used = 0;
     for (;;) {
-        unsigned char extra;
-        void *destination = used < WRIT_CANARY_LIMIT ? bytes + used : &extra;
-        size_t capacity = used < WRIT_CANARY_LIMIT ? WRIT_CANARY_LIMIT - used : 1;
-        ssize_t n = read(input, destination, capacity);
+        ssize_t n = read(input, bytes, sizeof bytes);
         if (n < 0 && errno == EINTR) continue;
-        if (n < 0 || (n > 0 && used == WRIT_CANARY_LIMIT)) { close(input); return -1; }
+        if (n < 0 || (size_t)n > WRIT_CANARY_ARTIFACT_LIMIT - used ||
+            write_snapshot(h->sealed, bytes, (size_t)n)) { close(input); return -1; }
         if (!n) break;
-        used += (size_t)n;
+        used += (uint32_t)n;
     }
     close(input);
-    if (!used) return -1;
-    h->sealed = memfd_create("writ-public-canary", MFD_CLOEXEC | MFD_ALLOW_SEALING);
-    if (h->sealed < 0) return -1;
-    size_t written = 0;
-    while (written < used) {
-        ssize_t n = write(h->sealed, bytes + written, used - written);
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) return -1;
-        written += (size_t)n;
-    }
-    if (fcntl(h->sealed, F_ADD_SEALS, REQUIRED_SEALS)) return -1;
-    h->length = (uint32_t)used;
-    /* INIT hashes the sealed object itself, rather than a second path lookup. */
-    return pread(h->sealed, bytes, used, 0) == (ssize_t)used ? 0 : -1;
+    if (!used || fcntl(h->sealed, F_ADD_SEALS, REQUIRED_SEALS)) return -1;
+    h->length = used;
+    return 0;
 }
 
-static int start_policy(struct host *h, const char *node, const char *bridge,
-                         const char *module, const unsigned char *bytes)
+static int read_snapshot(int fd, unsigned char *bytes, uint32_t length, off_t offset)
+{
+    while (length) {
+        ssize_t n = pread(fd, bytes, length, offset);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) return -1;
+        bytes += n;
+        length -= (uint32_t)n;
+        offset += n;
+    }
+    return 0;
+}
+
+static int start_policy(struct host *h, const char *node, const char *bridge, const char *module)
 {
     if (writ_policy_start(&h->policy, node, bridge, module)) return -1;
-    char *hex = malloc((size_t)h->length * 2 + 1);
-    if (!hex) return -1;
-    const char alphabet[] = "0123456789abcdef";
-    for (uint32_t i = 0; i < h->length; ++i) {
-        hex[i * 2] = alphabet[bytes[i] >> 4];
-        hex[i * 2 + 1] = alphabet[bytes[i] & 15];
-    }
-    hex[h->length * 2] = 0;
     struct writ_reply reply;
-    int error = writ_policy_call(&h->policy, "INIT", 0, 0, 0, 0, hex, &reply);
-    free(hex);
-    if (error || reply.status != WRIT_OK || reply.value != h->length ||
-        strlen(reply.detail) != 64) return -1;
+    if (writ_policy_call(&h->policy, "INIT_BEGIN", 0, 0, 0, h->length, "-", &reply) ||
+        reply.status != WRIT_OK || strcmp(reply.detail, "HASH")) return -1;
+    unsigned char bytes[WRIT_CANARY_LIMIT];
+    char hex[2 * WRIT_CANARY_LIMIT + 1];
+    const char alphabet[] = "0123456789abcdef";
+    for (uint32_t offset = 0; offset < h->length;) {
+        uint32_t count = h->length - offset;
+        if (count > sizeof bytes) count = sizeof bytes;
+        if (read_snapshot(h->sealed, bytes, count, offset)) return -1;
+        for (uint32_t i = 0; i < count; ++i) {
+            hex[i * 2] = alphabet[bytes[i] >> 4];
+            hex[i * 2 + 1] = alphabet[bytes[i] & 15];
+        }
+        hex[count * 2] = 0;
+        if (writ_policy_call(&h->policy, "INIT_CHUNK", 0, 0, offset, 0, hex, &reply) ||
+            reply.status != WRIT_OK || reply.value != offset + count ||
+            strcmp(reply.detail, "CHUNK")) return -1;
+        offset += count;
+    }
+    if (writ_policy_call(&h->policy, "INIT_END", 0, 0, 0, 0, "-", &reply) ||
+        reply.status != WRIT_OK || reply.value != h->length || strlen(reply.detail) != 64) return -1;
     for (size_t i = 0; i < 64; ++i)
         if (!((reply.detail[i] >= '0' && reply.detail[i] <= '9') ||
               (reply.detail[i] >= 'a' && reply.detail[i] <= 'f'))) return -1;
@@ -662,17 +685,31 @@ static int outsider_round(struct host *h, struct writ_child *other, unsigned int
     return 0;
 }
 
-static int positive_probes(struct host *h, const unsigned char *sealed)
+static int positive_probes(struct host *h)
 {
     if (command(&h->reader, 'R')) return -1;
     for (enum writ_probe p = W_OPEN; p <= W_COPY_DENY; ++p) {
         uint32_t length;
         if (report(&h->reader, p, &length)) return -1;
         if (p == W_FULL_READ) {
-            unsigned char returned[WRIT_CANARY_LIMIT];
-            if (length != h->length || writ_private_read(h->reader.result, returned, length, 15000) ||
-                memcmp(returned, sealed, length)) return -1;
+            if (length != h->length) return -1;
+            unsigned char returned[WRIT_CANARY_LIMIT], sealed[WRIT_CANARY_LIMIT];
+            for (uint32_t offset = 0; offset < length;) {
+                uint32_t count = length - offset;
+                if (count > sizeof returned) count = sizeof returned;
+                if (writ_private_read(h->reader.result, returned, count, 15000) ||
+                    read_snapshot(h->sealed, sealed, count, offset) ||
+                    memcmp(returned, sealed, count)) return -1;
+                offset += count;
+            }
             puts("PASS mounted bytes equal sealed canary");
+        } else if (p == W_RANGE) {
+            uint32_t offset = h->length > WRIT_CANARY_LIMIT ? WRIT_CANARY_LIMIT - 1 : 1;
+            uint32_t count = h->length - offset;
+            if (count > 3) count = 3;
+            unsigned char returned[3], sealed[3];
+            if (length != count || writ_private_read(h->reader.result, returned, count, 15000) ||
+                read_snapshot(h->sealed, sealed, count, offset) || memcmp(returned, sealed, count)) return -1;
         }
     }
     return 0;
@@ -799,14 +836,13 @@ int main(int argc, char **argv)
         fputs("SETUP REFUSED before input loading or Bend admission\n", stderr); goto cleanup;
     }
     printf("PROFILE linux-x86_64-canary-v1 landlock_abi=%" PRIu32 " required=%" PRIu32 "\n", abi, required);
-    unsigned char bytes[WRIT_CANARY_LIMIT];
-    if (freeze(&h, fixture, bytes)) goto cleanup;
+    if (freeze(&h, fixture)) goto cleanup;
     errno = 0;
     if (pwrite(h.sealed, "x", 1, 0) != -1 || errno != EPERM) goto cleanup;
     errno = 0;
     if (ftruncate(h.sealed, (off_t)h.length + 1) != -1 || errno != EPERM) goto cleanup;
     puts("PASS native memfd write and resize seals");
-    if (start_policy(&h, node, bridge, module, bytes)) {
+    if (start_policy(&h, node, bridge, module)) {
         if (h.policy.pid > 0) policy_started = 1;
         goto cleanup;
     }
@@ -837,7 +873,7 @@ int main(int argc, char **argv)
     puts("PASS Bend capability-to-commit admission");
 
     if (outsider_round(&h, &other, 1)) goto cleanup;
-    if (positive_probes(&h, bytes)) goto cleanup;
+    if (positive_probes(&h)) goto cleanup;
     /* Repeat after the admitted reader has populated dentry/attribute paths. */
     if (outsider_round(&h, &other, 2)) goto cleanup;
     int retirement_error = writ_retire_child(&other);

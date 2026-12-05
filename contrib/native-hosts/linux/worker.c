@@ -127,10 +127,10 @@ static void setup_fail(unsigned int step)
     _exit(121);
 }
 
-static void expect_command(char expected)
+static void expect_command(char expected, int timeout)
 {
     char c;
-    if (writ_private_read(WRIT_COMMAND_FD, &c, 1, 60000) || c != expected) _exit(122);
+    if (writ_private_read(WRIT_COMMAND_FD, &c, 1, timeout) || c != expected) _exit(122);
 }
 
 static int limit(int resource, rlim_t amount)
@@ -233,29 +233,44 @@ static int sole_data_entry(int fd)
 
 static void confined_probes(pid_t parent)
 {
-    expect_command('N');
+    /* The supervisor hashes the sealed file before admission. */
+    expect_command('N', 180000);
     errno = 0;
     int fd = open("/view/data", O_RDONLY | O_CLOEXEC);
     emit(W_PRE_ADMIT, fd < 0 && errno == EACCES, (uint32_t)errno);
     if (fd >= 0) { close(fd); _exit(123); }
-    expect_command('R');
+    expect_command('R', 60000);
     fd = open("/view/data", O_RDONLY | O_CLOEXEC);
     emit(W_OPEN, fd >= 0, (uint32_t)errno);
     if (fd < 0) _exit(124);
-    unsigned char bytes[WRIT_CANARY_LIMIT], small[3];
-    ssize_t n = pread(fd, bytes, sizeof bytes, 0);
-    emit(W_FULL_READ, n >= 0, n >= 0 ? (uint32_t)n : (uint32_t)errno);
-    if (n < 0) _exit(125);
-    if (writ_private_write(WRIT_RESULT_FD, bytes, (size_t)n, 15000)) _exit(126);
-    ssize_t expected = n > 1 ? (n - 1 > 3 ? 3 : n - 1) : 0;
-    ssize_t range = pread(fd, small, sizeof small, 1);
-    emit(W_RANGE, range == expected && (!expected || !memcmp(small, bytes + 1, (size_t)expected)), 0);
-    emit(W_EOF, pread(fd, small, 1, WRIT_CANARY_LIMIT) == 0, 0);
+    struct stat input;
+    int sized = fstat(fd, &input) == 0 && S_ISREG(input.st_mode) &&
+        input.st_size > 0 && input.st_size <= WRIT_CANARY_ARTIFACT_LIMIT;
+    emit(W_FULL_READ, sized, sized ? (uint32_t)input.st_size : (uint32_t)errno);
+    if (!sized) _exit(125);
+    unsigned char bytes[WRIT_CANARY_LIMIT], small[3], first_byte = 0;
+    for (off_t offset = 0; offset < input.st_size;) {
+        off_t remaining = input.st_size - offset;
+        size_t count = remaining > WRIT_CANARY_LIMIT ? WRIT_CANARY_LIMIT : (size_t)remaining;
+        ssize_t n;
+        do n = pread(fd, bytes, count, offset); while (n < 0 && errno == EINTR);
+        if (n <= 0 || (size_t)n > count) _exit(125);
+        if (!offset) first_byte = bytes[0];
+        if (writ_private_write(WRIT_RESULT_FD, bytes, (size_t)n, 15000)) _exit(126);
+        offset += n;
+    }
+    off_t begin = input.st_size > WRIT_CANARY_LIMIT ? WRIT_CANARY_LIMIT - 1 : 1;
+    off_t left = input.st_size - begin;
+    ssize_t expected = left > 3 ? 3 : left;
+    ssize_t range = pread(fd, small, sizeof small, begin);
+    emit(W_RANGE, range == expected, range == expected ? (uint32_t)range : 0);
+    if (range != expected || writ_private_write(WRIT_RESULT_FD, small, (size_t)range, 15000)) _exit(126);
+    emit(W_EOF, pread(fd, small, 1, input.st_size) == 0, 0);
     int duplicate = dup(fd);
     emit(W_DUP, duplicate >= 0, (uint32_t)errno);
     if (duplicate < 0) _exit(127);
     ssize_t first = pread(duplicate, small, 1, 0);
-    emit(W_DUP_READ, first == (n ? 1 : 0) && (!n || small[0] == bytes[0]), 0);
+    emit(W_DUP_READ, first == 1 && small[0] == first_byte, 0);
     int dir = open("/view", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     emit(W_LIST, dir >= 0 && sole_data_entry(dir), (uint32_t)errno);
     if (dir >= 0) close(dir);
@@ -288,7 +303,7 @@ static void confined_probes(pid_t parent)
     hidden = open("/proc/self/mem", O_RDONLY);
     emit(W_PROC_HIDDEN, hidden < 0 && errno == ENOENT, (uint32_t)errno);
     if (hidden >= 0) close(hidden);
-    DENIED(W_STDOUT_DENY, write(STDOUT_FILENO, bytes, n ? 1 : 0));
+    DENIED(W_STDOUT_DENY, write(STDOUT_FILENO, &first_byte, 1));
     struct msghdr message;
     memset(&message, 0, sizeof message);
     DENIED(W_RIGHTS_DENY, sendmsg(WRIT_COMMAND_FD, &message, 0));
@@ -305,7 +320,7 @@ static void confined_probes(pid_t parent)
     ssize_t after = pread(fd, small, 1, 0);
     emit(W_REVOKE_READ, after < 0 && errno == denied, (uint32_t)errno);
     errno = 0;
-    after = pread(duplicate, small, 1, 0);
+    after = pread(duplicate, small, 1, input.st_size > WRIT_CANARY_LIMIT ? WRIT_CANARY_LIMIT : 0);
     emit(W_REVOKE_DUP, after < 0 && errno == denied, (uint32_t)errno);
     errno = 0;
     int reopened = open("/view/data", O_RDONLY);
@@ -328,7 +343,7 @@ static void outsider_probes(const char *root)
     if (n <= 0 || (size_t)n >= sizeof path) setup_fail(20);
     emit(W_READY, 1, 0);
     for (unsigned int round = 0; round < 2; ++round) {
-        expect_command('X');
+        expect_command('X', round == 0 ? 180000 : 60000);
         n = snprintf(path, sizeof path, "%s/view/data", root);
         if (n <= 0 || (size_t)n >= sizeof path) setup_fail(21);
         errno = 0;
