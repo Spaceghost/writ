@@ -2,9 +2,9 @@ import Base
 import ../Backplane.bend as B
 import ../Transfer.bend as T
 
-# Public API: digest_hex hashes decoded bytes and returns their full SHA-256
-# artifact identity. It accepts only lowercase, even-length hex, at most 64 KiB
-# decoded. artifact_hex prints that identity as 64 lowercase hex characters.
+# Public API: digest_bytes and digest_hex return the SHA-256 identity of up
+# to 64 KiB. The hex entry point accepts only lowercase, even-length hex.
+# artifact_hex prints the identity as 64 lowercase hex characters.
 # Helpers are exported by Bend but are not alternative parsing entry points.
 # Algorithm: FIPS 180-4, sections 4.1.2, 4.2.2, 5 and 6.2:
 # https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.180-4.pdf
@@ -226,6 +226,22 @@ def parsed_digest(parsed: Maybe<&2, Parsed>) -> Maybe<&2, B.ArtifactId>:
 
 def digest_hex(body: String) -> Maybe<&2, B.ArtifactId>:
   parsed_digest(parse_hex(body, Some{Parsed{0, Nil{}}}))
+
+def parse_bytes(bytes: +List<U32>, fuel: Nat, +count: U32, reversed: +List<U32>) -> Maybe<&2, Parsed>:
+  match bytes fuel:
+    case [] _:
+      Some{Parsed{count, reversed}}
+    case +byte <> rest 1n+fuel:
+      append = Bool.pick(Unit -> Maybe<&2, Parsed>, U32.is_le(byte, 255),
+        x => parse_bytes(rest, fuel, (count + 1 : U32), byte <> reversed),
+        x => None{})
+      append(Unit{})
+    case _ _:
+      None{}
+
+# Same byte bound as digest_hex, with no intermediate text encoding.
+def digest_bytes(bytes: +List<U32>) -> Maybe<&2, B.ArtifactId>:
+  parsed_digest(parse_bytes(bytes, 65536n, 0, []))
 
 def digit(value: U32, decimal: Bool) -> Char:
   match decimal:

@@ -59,6 +59,21 @@ record and artifact bytes. Authority still depends on connecting the codec to th
 authenticating the independent witness, serializing every authority
 mutation, and verifying the receiver contract. No task box is promoted by the file-layer evidence.
 
+The witness adapter verifies the Ed25519 signature over a fresh challenge,
+the pinned store and the exact current head. It consumes the pending
+challenge on acceptance or failure. Its stored-record path computes
+SHA-256 over the same bytes it decodes, then hands the record and witness
+to the existing confirmation or cold-restore checks. Tests refuse a
+different challenge, a different store, malformed frames and a substituted
+replay record. The native tests passed on Linux including Alpine on 6.18.54.
+A separate-process fixture read the large native outbox
+record, queried a fixture signer with a random challenge, confirmed and
+restored the record, and refused reuse of the response with a new
+challenge. The signer in that fixture uses a public test key and shares
+the test machine. Production still needs a witness service with independent
+key and head custody and verified commit serialization.
+[Witness adapter](../../PublicationWitness.bend) · [Tests](../../PublicationWitnessTests.bend)
+
 Five ordinary laws cover the actual resolve/prepare/retry/restore entry points:
 `durable_unknown_emits_nothing`, `durable_unknown_preserves_current`,
 `durable_uncertain_blocks_preparation`, and
