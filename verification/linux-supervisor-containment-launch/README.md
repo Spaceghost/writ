@@ -497,3 +497,19 @@ own pidfd-based containment and reaping still work. All 26 dedicated
 launch checks passed in Fedora. Removing the signal scope made both
 probes fail in separate runs.
 See [Landlock IPC scoping](https://docs.kernel.org/userspace-api/landlock.html#ipc-scoping).
+
+## Dedicated worker memory and swap limits
+
+The launcher checks that the worker can read and cannot write a finite
+positive `memory.max` and a finite `memory.swap.max` before Bend admission.
+The host chooses the limits. The fixture refuses a missing memory
+controller and independently tests unlimited and worker-writable values
+for both memory controls.
+
+A worker with a 16 MiB `memory.max` and zero swap touches pages in a bounded
+32 MiB anonymous allocation. The kernel records a local cgroup OOM kill.
+The supervisor observes the exited worker through its pidfd, contains the
+instance and obtains the exact worker stop from Bend's drain. A separate
+successful launch uses a finite nonzero swap limit. All 32 dedicated launch
+checks passed in Fedora.
+See the [Linux cgroup memory controller](https://docs.kernel.org/admin-guide/cgroup-v2.html#memory).

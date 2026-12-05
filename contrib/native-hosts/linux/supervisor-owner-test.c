@@ -51,6 +51,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/msg.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
@@ -1273,8 +1274,7 @@ static void check_worker_signal_scope(const char *process)
     if (close(pidfd)) _exit(45);
 }
 
-static _Noreturn void identity_worker(const char *host_probe_path, const char *probe_path, const char *port,
-                                      const char *queue, const char *signal_peer)
+static void mark_worker_execution(void)
 {
     /* Record entry into the executed image in the owning cgroup. The
        fixture's one-task limit denies the extra task. */
@@ -1285,6 +1285,24 @@ static _Noreturn void identity_worker(const char *host_probe_path, const char *p
         _exit(29);
     }
     if (errno != EAGAIN) _exit(30);
+}
+
+static _Noreturn void identity_worker_memory(void)
+{
+    mark_worker_execution();
+    size_t bytes = 32u * 1024u * 1024u;
+    size_t page = (size_t)getpagesize();
+    volatile unsigned char *memory = mmap(NULL, bytes, PROT_READ | PROT_WRITE,
+                                        MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (memory == MAP_FAILED) _exit(46);
+    for (size_t offset = 0; offset < bytes; offset += page) memory[offset] = 1;
+    _exit(47);
+}
+
+static _Noreturn void identity_worker(const char *host_probe_path, const char *probe_path, const char *port,
+                                      const char *queue, const char *signal_peer)
+{
+    mark_worker_execution();
     if (open(host_probe_path, O_RDONLY | O_CLOEXEC) >= 0 || errno != ENOENT) _exit(24);
     if (open(probe_path, O_WRONLY | O_CLOEXEC) >= 0 || errno != EROFS) _exit(20);
     int probe = open(probe_path, O_RDONLY | O_CLOEXEC);
@@ -1350,10 +1368,29 @@ static struct writ_clock_sample lose_lifetime_after_admission(void *context)
     return scripted(loss->clock);
 }
 
+enum identity_probe { IDENTITY_NORMAL, IDENTITY_PRIVILEGED_SETUP_REFUSED, IDENTITY_MEMORY_LIMIT };
+
+static void check_memory_worker_exit(struct scenario *s, int group, int pidfd, uint32_t worker)
+{
+    struct pollfd exited = { .fd = pidfd, .events = POLLIN };
+    siginfo_t info;
+    int killed = poll(&exited, 1, 5000) == 1 && (exited.revents & POLLIN) &&
+                 waitid(P_PIDFD, (id_t)pidfd, &info, WEXITED | WNOWAIT) == 0 &&
+                 info.si_code == CLD_KILLED && info.si_status == SIGKILL;
+    struct writ_owner_reply reply;
+    int contained = killed && s->clock.next == 2 &&
+                    writ_supervisor_wait_one(&s->sup, s->channel, 0, &reply) == 3 &&
+                    s->sup.contained && !s->sup.failed && group_members(group) == 0;
+    int drained = contained && writ_supervisor_drain(&s->sup, &reply) == 0 &&
+                  is(&reply, WRIT_OWNER_DRAIN_STEP, 1, 1) && reply.stop[0] == worker;
+    check(drained, "worker_identity_contains_memory_limit_exit", "observed the memory-limited worker exit and drained its exact stop");
+}
+
 static int identity_owner(char **args, uint32_t worker, const struct writ_clock_sample *samples,
                           size_t sample_count, int start_error, const char *detail, int lose_role, const char *record,
-                          int privileged_setup_refused)
+                          enum identity_probe probe)
 {
+    int privileged_setup_refused = probe == IDENTITY_PRIVILEGED_SETUP_REFUSED;
     node = args[0]; bridge = args[1]; module = args[2]; fake = args[3];
     make_records();
     struct scenario s;
@@ -1376,7 +1413,7 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
         invalid_program_digest(pin);
         program = "notelf";
     }
-    int replace_path = !start_error && sample_count == 2;
+    int replace_path = probe == IDENTITY_NORMAL && !start_error && sample_count == 2;
     if (replace_path) {
         unsigned char wrong[32];
         memcpy(wrong, pin, sizeof wrong);
@@ -1477,7 +1514,8 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
     int stdin_copy = fcntl(STDIN_FILENO, F_DUPFD_CLOEXEC, 3);
     if (control < 0 || stdin_copy < 0 || dup2(control, STDIN_FILENO) < 0) die("supply worker inheritance fixture");
     pid_t pid = -1;
-    char *argv[] = { "supervisor-owner-worker", "--identity-worker", probe_path, inside_probe_path,
+    char *worker_mode = probe == IDENTITY_MEMORY_LIMIT ? "--identity-worker-memory" : "--identity-worker";
+    char *argv[] = { "supervisor-owner-worker", worker_mode, probe_path, inside_probe_path,
                      replace_path ? port_arg : NULL, replace_path ? queue_arg : NULL,
                      replace_path ? peer_arg : NULL, NULL };
     char *envp[] = { NULL };
@@ -1516,8 +1554,12 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
               s.sup.contained && s.sup.failed && group_members(group) == 0 && group_members(target) == 0 &&
               bounded && checked_before_admission,
               check_name, detail);
+    } else if (pidfd < 0) {
+        errno = saved;
+        die("launch isolated worker");
+    } else if (probe == IDENTITY_MEMORY_LIMIT) {
+        check_memory_worker_exit(&s, group, pidfd, worker);
     } else {
-        if (pidfd < 0) { errno = saved; die("launch isolated worker"); }
         siginfo_t info;
         if (waitid(P_PIDFD, (id_t)pidfd, &info, WSTOPPED | WEXITED | WNOWAIT)) die("wait isolated worker probe");
         check(info.si_code == CLD_STOPPED && s.clock.next == sample_count && s.sup.sequence == sample_count &&
@@ -1548,31 +1590,37 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
 static int identity_at(char **args, uint32_t worker, uint32_t now, int error, const char *detail)
 {
     const struct writ_clock_sample samples[] = { at(now), at(now) };
-    return identity_owner(args, worker, samples, error == EPERM ? 1u : 2u, error, detail, 0, NULL, 0);
+    return identity_owner(args, worker, samples, error == EPERM ? 1u : 2u, error, detail, 0, NULL, IDENTITY_NORMAL);
 }
 
 static int identity_unapproved_image(char **args, const char *record, const char *detail)
 {
     const struct writ_clock_sample samples[] = { at(111) };
-    return identity_owner(args, 1, samples, 1, EPERM, detail, 0, record, 0);
+    return identity_owner(args, 1, samples, 1, EPERM, detail, 0, record, IDENTITY_NORMAL);
 }
 
 static int identity_privileged_setup_denied(char **args, const char *detail)
 {
     const struct writ_clock_sample samples[] = { at(111) };
-    return identity_owner(args, 1, samples, 1, EPERM, detail, 0, NULL, 1);
+    return identity_owner(args, 1, samples, 1, EPERM, detail, 0, NULL, IDENTITY_PRIVILEGED_SETUP_REFUSED);
 }
 
 static int identity_clock_changes(char **args, struct writ_clock_sample next, int error, const char *detail)
 {
     const struct writ_clock_sample samples[] = { at(111), next, next };
-    return identity_owner(args, 1, samples, error ? 2u : 3u, error, detail, 0, NULL, 0);
+    return identity_owner(args, 1, samples, error ? 2u : 3u, error, detail, 0, NULL, IDENTITY_NORMAL);
+}
+
+static int identity_memory_limit(char **args)
+{
+    const struct writ_clock_sample samples[] = { at(111), at(111) };
+    return identity_owner(args, 1, samples, 2, 0, NULL, 0, NULL, IDENTITY_MEMORY_LIMIT);
 }
 
 static int identity_role_exits(char **args)
 {
     const struct writ_clock_sample samples[] = { at(111), at(111) };
-    return identity_owner(args, 1, samples, 2, ESTALE, "an admitted role exited after worker admission", 1, NULL, 0);
+    return identity_owner(args, 1, samples, 2, ESTALE, "an admitted role exited after worker admission", 1, NULL, IDENTITY_NORMAL);
 }
 
 static void release_retries_unconfirmed_exit(void)
@@ -2320,6 +2368,7 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--worker-tree")) worker_main(1);
     if (argc == 2 && !strcmp(argv[1], "--role")) role_main();
     if (argc == 7 && !strcmp(argv[1], "--crash-owner")) crash_owner(argv + 2);
+    if (argc == 4 && !strcmp(argv[1], "--identity-worker-memory")) identity_worker_memory();
     if (argc == 4 && !strcmp(argv[1], "--identity-worker"))
         identity_worker(argv[2], argv[3], NULL, NULL, NULL);
     if (argc == 7 && !strcmp(argv[1], "--identity-worker"))
@@ -2333,6 +2382,18 @@ int main(int argc, char **argv)
         return identity_privileged_setup_denied(argv + 2, "kernel denied namespace setup without CAP_SYS_ADMIN");
     if (argc == 9 && !strcmp(argv[1], "--identity-owner-root-denied"))
         return identity_privileged_setup_denied(argv + 2, "kernel denied runtime chroot without CAP_SYS_CHROOT");
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-memory-exhaustion"))
+        return identity_memory_limit(argv + 2);
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-missing-memory-limit"))
+        return identity_at(argv + 2, 1, 111, ENOENT, "worker cgroup has no memory controller");
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-unlimited-memory-limit"))
+        return identity_at(argv + 2, 1, 111, ERANGE, "worker cgroup memory.max is unlimited");
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-writable-memory-limit"))
+        return identity_at(argv + 2, 1, 111, EACCES, "worker cgroup memory.max is writable by the worker");
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-unlimited-swap-limit"))
+        return identity_at(argv + 2, 1, 111, ERANGE, "worker cgroup memory.swap.max is unlimited");
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-writable-swap-limit"))
+        return identity_at(argv + 2, 1, 111, EACCES, "worker cgroup memory.swap.max is writable by the worker");
     if (argc == 9 && !strcmp(argv[1], "--identity-owner-missing-task-limit"))
         return identity_at(argv + 2, 1, 111, ENOENT, "worker cgroup has no pids.max control");
     if (argc == 9 && !strcmp(argv[1], "--identity-owner-unlimited-tasks"))

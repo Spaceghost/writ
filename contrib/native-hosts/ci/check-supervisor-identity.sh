@@ -8,6 +8,7 @@ if (( $# != 5 || EUID != 0 )); then
 fi
 
 exec systemd-run --wait --pipe --collect --property=Delegate=yes --property=DelegateSubgroup=launcher --property=KillMode=control-group --property=TasksMax=30 \
+  --property=MemoryAccounting=yes --property=OOMPolicy=continue \
   --property=RuntimeMaxSec=60s --property=LimitNOFILE=1024 --property=PrivateMounts=yes --setenv="TMPDIR=${TMPDIR:?Set TMPDIR to the test build directory}" \
   bash -se -- "$@" <<'BASH'
 set -euo pipefail
@@ -15,7 +16,7 @@ export TMP="$TMPDIR" TEMP="$TMPDIR"
 IFS=: read -r hierarchy controllers relative </proc/self/cgroup
 [[ $hierarchy == 0 && -z $controllers && $relative == /*/launcher ]]
 root="/sys/fs/cgroup${relative%/launcher}"
-printf '+pids\n' > "$root/cgroup.subtree_control"
+printf '+pids +memory\n' > "$root/cgroup.subtree_control"
 owner=$1
 shift
 
@@ -41,6 +42,7 @@ while IFS= read -r lib; do
 done < <(awk '$2 == "=>" && $3 ~ /^\// { print $3 } $1 ~ /^\// { print $1 }' <<<"$libs")
 
 for control in protected cgroup.procs cgroup.threads missing-task-limit unlimited-tasks writable-task-limit \
+               missing-memory-limit unlimited-memory-limit writable-memory-limit unlimited-swap-limit writable-swap-limit memory-exhaustion \
                namespace-denied root-denied landlock-unavailable missing-image-pin different-image-pin invalid-program early-exit timeout \
                policy-timeout expired unknown-worker malformed-admission \
                clock-advances clock-crosses-expiry clock-unavailable worker-exit interpreter-exit role-exit; do
@@ -54,7 +56,26 @@ for control in protected cgroup.procs cgroup.threads missing-task-limit unlimite
   if [[ $control != missing-task-limit ]]; then
     printf '+pids\n' > "$parent/cgroup.subtree_control"
   fi
+  if [[ $control != missing-memory-limit ]]; then
+    printf '+memory\n' > "$parent/cgroup.subtree_control"
+  fi
   mkdir "$worker" "$target"
+  if [[ $control != missing-memory-limit ]]; then
+    case $control in
+      memory-exhaustion) printf '16777216\n' > "$worker/memory.max" ;;
+      unlimited-memory-limit) ;;
+      *) printf '67108864\n' > "$worker/memory.max" ;;
+    esac
+    case $control in
+      clock-advances) printf '1048576\n' > "$worker/memory.swap.max" ;;
+      unlimited-swap-limit) ;;
+      *) printf '0\n' > "$worker/memory.swap.max" ;;
+    esac
+    case $control in
+      writable-memory-limit) chown 1001:1001 "$worker/memory.max" ;;
+      writable-swap-limit) chown 1001:1001 "$worker/memory.swap.max" ;;
+    esac
+  fi
   if [[ $control != missing-task-limit && $control != unlimited-tasks ]]; then
     printf '1\n' > "$worker/pids.max"
   fi
@@ -79,13 +100,16 @@ for control in protected cgroup.procs cgroup.threads missing-task-limit unlimite
     *) "$owner" "--identity-owner-$control" "$@" "$worker" "$target" "$runtime" ;;
   esac
   case $control in
-    protected|clock-advances) expected_events=1 ;;
+    protected|clock-advances|memory-exhaustion) expected_events=1 ;;
     *) expected_events=0 ;;
   esac
   if ! grep -qx "max $expected_events" "$parent/pids.events"; then
     echo "unexpected worker execution count in $control" >&2
     cat "$parent/pids.events" >&2
     exit 1
+  fi
+  if [[ $control == memory-exhaustion ]]; then
+    grep -qx 'oom_kill 1' "$worker/memory.events.local"
   fi
   rmdir "$worker" "$target" "$parent"
 done

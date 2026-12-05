@@ -281,20 +281,21 @@ static int worker_migration_controls_protected(int group)
 
 /* The trusted host configures the limit. Check the kernel value and the
    worker's access before the child can report readiness. */
-static int worker_task_limit_protected(int group)
+static int worker_limit_protected(int group, const char *name, int allow_zero)
 {
-    if (syscall(SYS_faccessat2, group, "pids.max", W_OK, AT_EACCESS) == 0) {
+    if (syscall(SYS_faccessat2, group, name, W_OK, AT_EACCESS) == 0) {
         errno = EACCES;
         return -1;
     }
     if (errno != EACCES) return -1;
-    int fd = openat(group, "pids.max", O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    int fd = openat(group, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) return -1;
     char limit[24];
     ssize_t size = read(fd, limit, sizeof limit);
     int saved = errno;
     close(fd);
     if (size < 0) { errno = saved; return -1; }
+    if (allow_zero && size == 2 && limit[0] == '0' && limit[1] == '\n') return 0;
     if (size >= 2 && limit[0] >= '1' && limit[0] <= '9') {
         ssize_t digit = 1;
         while (digit < size && limit[digit] >= '0' && limit[digit] <= '9') ++digit;
@@ -386,7 +387,10 @@ static _Noreturn void exec_child(pid_t parent, const char *path, char *const arg
         /* Closing descriptors leaves the inherited controlling tty. */
         if (setsid() < 0) child_failed(status);
         if (!worker_migration_controls_protected(worker->group)) { errno = EACCES; child_failed(status); }
-        if (worker_task_limit_protected(worker->group) || restrict_worker_ipc()) child_failed(status);
+        if (worker_limit_protected(worker->group, "pids.max", 0) ||
+            worker_limit_protected(worker->group, "memory.max", 0) ||
+            worker_limit_protected(worker->group, "memory.swap.max", 1) ||
+            restrict_worker_ipc()) child_failed(status);
     }
     sigset_t none;
     sigemptyset(&none);

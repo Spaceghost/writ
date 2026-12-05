@@ -344,9 +344,11 @@ thread's pidfd. It starts a new session and closes inherited descriptors
 on exec. Before execution it checks `cgroup.procs` and `cgroup.threads`
 on the supplied group and each ancestor in the same mount under the final
 worker credentials, and exits if write denial cannot be confirmed.
-The host sets a finite positive `pids.max` in the worker cgroup. The
-prelude verifies that limit using the worker's final credentials and
-requires read access and write denial before reporting readiness. It also
+The host sets finite `pids.max`, `memory.max` and `memory.swap.max` in
+the worker cgroup. The task and memory limits must be positive. A zero
+swap limit disables worker swap. The prelude verifies these controls using
+the worker's final credentials and requires read access and write denial
+before reporting readiness. It also
 requires Landlock ABI 9 with the pathname Unix socket right and signal
 scope enabled. Each launch gets its own domain. Pathname sockets created
 outside the domain are inaccessible, and the worker can send signals only
@@ -373,7 +375,7 @@ a mismatched worker number requires containment with no effects. The driver
 reaps the tentative child and preserves the interpreter for drain on a
 valid containment reply. A refused prelude, failed exec, unconfirmed startup
 or inconsistent policy reply instead enters fail-stop.
-The host must reserve the UID, preserve the task limit and control
+The host must reserve the UID, preserve the resource limits and control
 permissions after launch, and account for any other mounted view of the
 hierarchy.
 The host supplies and protects the runtime backing files. The read-only
