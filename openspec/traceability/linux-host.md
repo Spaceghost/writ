@@ -363,6 +363,11 @@ first pidfd and verifies that a later valid worker still exits and the call
 fails. Inconsistent containment flags fail without applying a worker stop.
 See the [native evidence](../../verification/linux-supervisor-containment-launch/README.md#registered-worker-quiescence-on-control).
 
+`drain_first_quiesces_pidfds` verifies that a first drain reporting
+incomplete cleanup still shuts down both registered workers in pidfd-only
+mode. The cgroup case also confirms descendant exit. The malformed peer
+cases reject effects on `DRAIN_COMPLETE` and `DRAIN_INCOMPLETE`.
+
 ### Registered worker shutdown on driver failure
 
 A failed interpreter exchange or an invalid reply triggers one local

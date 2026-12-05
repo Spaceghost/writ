@@ -302,10 +302,11 @@ exit takes priority over a queued datagram and enters the same fail-stop
 path without consuming the datagram or sampling the policy clock.
 A trusted drain can then retire recorded roots using
 `HostPublication.revoke`, returning only each call's actual new `StopEffects`
-and retaining the history. Failed or incomplete drain does not reopen the
-instance. An opt-in cgroup v2 mode places workers into a dedicated subtree
-at clone time. During containment the native driver signals that subtree,
-checks that it is empty, and retains the worker pidfds for drain. The
+and retaining the history. Every drain reply requires whole-instance worker
+containment, including a first drain that reports incomplete cleanup. Only
+`DRAIN_STEP` can carry new stops. An opt-in cgroup v2 mode places workers
+into a dedicated subtree at clone time. During containment the native driver
+signals that subtree, checks that it is empty, and retains the worker pidfds for drain. The
 interpreter and administrative roles run outside it. The host must
 establish exclusive membership and block migration out. It must also
 correlate lifetimes with sessions and order protected effect handoffs.

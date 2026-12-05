@@ -886,8 +886,11 @@ int writ_supervisor_drain(struct writ_supervisor *s, struct writ_owner_reply *re
 {
     static const char frame[] = "LINUXSUP1\tDRAIN\t0\t0\t0\t0\t-\n";
     if (call(s, frame, sizeof frame - 1, reply, drain_outcome)) return -1;
-    if (!reply->contain) { errno = EPROTO; return fail_stop(s); }
-    if (s->worker_group >= 0 && !s->worker_shutdown_started && contain_workers(s))
+    if (!reply->contain || (reply->stops && reply->outcome != WRIT_OWNER_DRAIN_STEP)) {
+        errno = EPROTO;
+        return fail_stop(s);
+    }
+    if (!s->worker_shutdown_started && contain_workers(s))
         return fail_stop(s);
     for (size_t i = 0; i < reply->stops; ++i)
         if (stop_worker(s, reply->stop[i])) return fail_stop(s);

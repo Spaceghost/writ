@@ -238,11 +238,11 @@ int writ_supervisor_serve_one(struct writ_supervisor *s, int fd, struct writ_own
 int writ_supervisor_wait_one(struct writ_supervisor *s, int fd, int timeout_ms,
                              struct writ_owner_reply *reply);
 
-/* Sends one DRAIN and executes the returned StopEffects in order: SIGKILL
-   through the worker's pidfd, then a wait of at most five seconds for that
-   pidfd to report exit. 0 when the reply was a drain outcome and every
-   stopped worker exited, -1 on fail-stop. Only one thread may use a
-   supervisor at a time. */
+/* Sends one DRAIN. A valid drain reply requires whole-instance worker
+   containment, as for CONTROL. DRAIN_STEP may also report StopEffects,
+   which are processed in list order via the registered worker pidfds.
+   Returns 0 after the required exit checks, -1 on fail-stop. Only one
+   thread may use a supervisor at a time. */
 int writ_supervisor_drain(struct writ_supervisor *s, struct writ_owner_reply *reply);
 
 #ifdef WRIT_OWNER_TESTING

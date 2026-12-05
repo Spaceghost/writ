@@ -237,3 +237,18 @@ worker pidfd, verifies that release fails and keeps the handles, then
 restores the pidfd and verifies real worker exit on retry. All 95 checks
 passed in the delegated service. Omitting cgroup cleanup on release
 failed the orphan cleanup case.
+
+## First drain containment
+
+A first drain can return `DRAIN_INCOMPLETE` with no new stop effects while
+requiring whole-instance worker containment. The owned-process test sends
+this drain before any revoke. Both registered workers exit via their
+pidfds and further worker launch is refused. The administrative roles
+and the unrelated child remain alive. The existing grouped case also
+requires the worker's descendant to exit.
+
+`DRAIN_COMPLETE` and `DRAIN_INCOMPLETE` carry no effects in Bend's wire
+contract. A test peer sending `S1` with either outcome causes a protocol
+failure and shuts down the registered worker via the native fail-stop path.
+All 98 native cases passed in the delegated service. Compiling the same
+tests against the previous driver reproduced exactly the three regressions.

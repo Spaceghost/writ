@@ -5,7 +5,9 @@
 //   role 2: REVOKE_REFUSED carrying S1 (a control reply with an effect)
 //   role 3: ERROR (the interpreter's own failure)
 //   roles 4 and 5: CONTROL outcomes with inconsistent containment flags
-// to DRAIN: REVOKE_APPLIED (not a drain outcome); to PROVISION: PROVISIONED,
+//   role 6: clean CHANNEL_DENIED, to advance the sequence before a DRAIN
+// to DRAIN: REVOKE_APPLIED, or a finish/incomplete reply carrying S1 after
+// one/two clean control replies; to PROVISION: PROVISIONED,
 // whatever the record; and to ROLE: SERVED for index 7, ROLE_ADMITTED carrying
 // S1 for index 8, ROLE_ADMITTED requiring containment for index 9, otherwise
 // ROLE_ADMITTED, so the test's role processes start and the malformed replies
@@ -16,14 +18,16 @@ const replies = {
   '3': 'ERROR\t1\t-',
   '4': 'REVOKE_REFUSED\t1\t-',
   '5': 'REVOKE_APPLIED\t0\t-',
+  '6': 'CHANNEL_DENIED\t0\t-',
 };
+const drains = { 4: 'DRAIN_COMPLETE\t1\tS1', 5: 'DRAIN_INCOMPLETE\t1\tS1' };
 const roles = { '7': 'SERVED\t0\t-', '8': 'ROLE_ADMITTED\t0\tS1', '9': 'ROLE_ADMITTED\t1\t-' };
 export default {
   initial: () => 0,
   dispatch: (sequence, frame) => {
     const field = frame.split('\t');
     const body = field[1] === 'PROVISION' ? 'PROVISIONED\t0\t-'
-      : field[1] === 'DRAIN' ? 'REVOKE_APPLIED\t1\t-'
+      : field[1] === 'DRAIN' ? (drains[sequence] ?? 'REVOKE_APPLIED\t1\t-')
       : field[1] === 'ROLE' ? (roles[field[2]] ?? 'ROLE_ADMITTED\t0\t-')
       : (replies[field[3]] ?? 'ERROR\t1\t-');
     return [sequence + 1, `LINUXSUP1\t${sequence + 1}\t${body}\n`];

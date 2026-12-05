@@ -980,6 +980,21 @@ static void cgroup_drain_first(const char *path)
     close(group);
 }
 
+static void drain_first_quiesces(void)
+{
+    struct scenario s;
+    begin(&s, NULL, 0);
+    int extra_clean = 0;
+    struct child extra = launch(&s.sup, 7, &extra_clean);
+    struct writ_owner_reply r;
+    int incomplete = writ_supervisor_drain(&s.sup, &r) == 0 && is(&r, WRIT_OWNER_DRAIN_INCOMPLETE, 1, 0);
+    check(incomplete && s.worker_clean && extra_clean && !alive(&s.w) && !alive(&extra) &&
+          alive(&s.a) && alive(&s.b) && alive(&s.c) && contained_worker_launch_refused(&s),
+          "drain_first_quiesces_pidfds", "incomplete drain closes intake and both registered workers exit without a cgroup");
+    retire(&extra);
+    end(&s);
+}
+
 static void cgroup_release(const char *path)
 {
     int group = open(path, O_PATH | O_DIRECTORY | O_CLOEXEC);
@@ -1487,6 +1502,25 @@ static void role_unregular_admitted(void)
     end(&s);
 }
 
+static void peer_drain_rejects_effect(unsigned int controls, enum writ_owner_outcome outcome,
+                                     const char *name)
+{
+    const struct writ_clock_sample samples[] = { at(111), at(112) };
+    struct scenario s;
+    begin_with(&s, samples, 2, 1);
+    s.sup.roles.role[1].index = 6;
+    struct writ_owner_reply r;
+    for (unsigned int i = 0; i < controls; ++i) {
+        command(&s.b, 'r', "advance fake peer to malformed drain");
+        if (serve(&s, &r) || !is(&r, WRIT_OWNER_CHANNEL_DENIED, 0, 0)) die("prepare malformed drain");
+    }
+    int failed = writ_supervisor_drain(&s.sup, &r) == -1 && errno == EPROTO;
+    check(failed && is(&r, outcome, 1, 1) && s.sup.failed && !alive(&s.w) &&
+          interpreter_killed(&s) && alive(&s.a) && alive(&s.b) && alive(&s.c),
+          name, "an effect outside DRAIN_STEP causes fail-stop and no successful drain acknowledgment");
+    end(&s);
+}
+
 static void malformed_peer(void)
 {
     role_unregular_admitted();
@@ -1500,6 +1534,8 @@ static void malformed_peer(void)
     peer_fails_stop('b', 4, 0, "peer_control_false_containment", "REVOKE_REFUSED with containment: fail-stop, shutdown of registered workers");
     peer_fails_stop('b', 5, 0, "peer_control_missing_containment", "REVOKE_APPLIED without containment: fail-stop, shutdown of registered workers");
     peer_fails_stop('a', 0, 1, "peer_drain_wrong_outcome", "REVOKE_APPLIED for DRAIN: fail-stop, shutdown of registered workers");
+    peer_drain_rejects_effect(1, WRIT_OWNER_DRAIN_COMPLETE, "peer_drain_complete_with_effect");
+    peer_drain_rejects_effect(2, WRIT_OWNER_DRAIN_INCOMPLETE, "peer_drain_incomplete_with_effect");
 }
 
 static void reply_decoding(void)
@@ -1736,6 +1772,7 @@ int main(int argc, char **argv)
     interpreter_exit_precedes_queued_control();
     malformed_peer();
     reject_non_cgroup();
+    drain_first_quiesces();
     release_retries_unconfirmed_exit();
     if (argc >= 6) cgroup_descendant(argv[5]);
     if (argc >= 7) cgroup_drain_first(argv[6]);
