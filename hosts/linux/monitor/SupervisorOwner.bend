@@ -240,11 +240,15 @@ def Owner.roles(owner: Owner) -> C.RoleMap:
 # One serialized input. `MonitorFrame` is a broker-channel frame for the
 # existing `LH.serve`; `ControlMessage` is one supervisor channel datagram;
 # `SessionLost` and `Drain` are trusted supervisor inputs, never channel input.
+type WorkerAccess is Data:
+  ExecOnly{}
+  InputService{principal: Nat}
+
 type OwnerInput is Data:
   ControlMessage{fact: C.ChannelFact, bytes: +List<U32>}
   MonitorFrame{bytes: +List<U32>}
   ClockTick{}
-  WorkerStart{id: Nat, image_current: Bool}
+  WorkerStart{id: Nat, image_current: Bool, access: WorkerAccess}
   SessionLost{}
   Drain{}
 
@@ -285,7 +289,7 @@ type OwnerResult is Data:
   Control{handled: Handled}
   Monitor{served: LH.Served}
   CheckedClock{check: ClockCheck}
-  CheckedWorker{state: LH.State, admitted: Maybe<&2, P.Worker>}
+  CheckedWorker{state: LH.State, admitted: Maybe<&2, P.Worker>, access: WorkerAccess}
   Cleanup{drain: LH.JointDrain}
 
 def drain_state(drain: LH.JointDrain) -> LH.State:
@@ -315,7 +319,7 @@ def OwnerResult.state(result: OwnerResult) -> LH.State:
     case Control{handled}: Handled.state(handled)
     case Monitor{served}: LH.next(served)
     case CheckedClock{check}: ClockCheck.state(check)
-    case CheckedWorker{state, _}: state
+    case CheckedWorker{state, _, _}: state
     case Cleanup{drain}: drain_state(drain)
 
 # Public entry point: the only effects the host may execute for one step. A
@@ -325,7 +329,7 @@ def effects(result: OwnerResult) -> +List<P.Effect>:
   match result:
     case Control{_}: []
     case CheckedClock{_}: []
-    case CheckedWorker{_, _}: []
+    case CheckedWorker{_, _, _}: []
     case Monitor{served}: LH.served_effects(served)
     case Cleanup{drain}: drain_effects(drain)
 
@@ -335,7 +339,7 @@ def requires_containment(result: OwnerResult) -> Bool:
     case Control{RevokeApplied{_}}: True{}
     case Control{Contained{_}}: True{}
     case CheckedClock{ClockContained{_}}: True{}
-    case CheckedWorker{_, None{}}: True{}
+    case CheckedWorker{_, None{}, _}: True{}
     case Monitor{LH.Served{LH.ContainmentRequired{_}}}: True{}
     case Cleanup{_}: True{}
     case _: False{}
@@ -410,21 +414,37 @@ def checked_clock(state: LH.State, sample: LH.ClockSample) -> ClockCheck:
     case _ _:
       ClockContained{LH.Outcome.state(LH.clock_fault(state))}
 
-def bound_worker(+state: LH.State, ready: Bool, found: P.WorkerLookup) -> OwnerResult:
+def session_subject(found: I.SessionLookup, principal: Nat) -> Bool:
+  match found:
+    case I.OneSession{session}: Nat.is_eq(I.caller_subject(I.session_caller(session)), principal)
+    case _: False{}
+
+def worker_service_matches(access: WorkerAccess, state: LH.State, session: Nat) -> Bool:
+  match access:
+    case ExecOnly{}: True{}
+    case InputService{principal}:
+      session_subject(I.session_at(I.sessions(P.identity(LH.portable(state))), session), principal)
+
+def refused_worker(state: LH.State) -> OwnerResult:
+  CheckedWorker{LH.contain_state(state), None{}, ExecOnly{}}
+
+def bound_worker(+state: LH.State, ready: Bool, found: P.WorkerLookup, +access: WorkerAccess) -> OwnerResult:
   match ready found:
-    case True{} P.OneWorker{P.Worker{id, session, input, profile, P.Running{}, limit, used}}:
-      CheckedWorker{state, Some{P.Worker{id, session, input, profile, P.Running{}, limit, used}}}
-    case _ _: CheckedWorker{LH.contain_state(state), None{}}
+    case True{} P.OneWorker{P.Worker{id, +session, input, profile, P.Running{}, limit, used}}:
+      Bool.pick(OwnerResult, worker_service_matches(access, state, session),
+        CheckedWorker{state, Some{P.Worker{id, session, input, profile, P.Running{}, limit, used}}, access},
+        refused_worker(state))
+    case _ _: refused_worker(state)
 
 # The prepared host child is waiting before exec. Its number must name
 # one existing running worker in a current joint instance, and Bend must
 # have matched the sealed image to the signed worker pin.
-def worker_start(check: ClockCheck, id: Nat, image_current: Bool) -> OwnerResult:
+def worker_start(check: ClockCheck, id: Nat, image_current: Bool, access: WorkerAccess) -> OwnerResult:
   match check:
     case Current{+state, _}:
       bound_worker(state, image_current && Bool.not(LH.standalone(state)),
-        P.worker_at(P.workers(LH.portable(state)), id))
-    case ClockContained{state}: CheckedWorker{state, None{}}
+        P.worker_at(P.workers(LH.portable(state)), id), access)
+    case ClockContained{state}: refused_worker(state)
 
 def delivery_sources(resolved: I.Resolution, allowed: Bool, request: W.Message,
     authority: P.AdmissionAuthority, now: Nat) -> Maybe<&2, T.Objects>:
@@ -474,7 +494,7 @@ def result_of(+roles: C.RoleMap, state: LH.State, event: OwnerInput, sample: LH.
     case ControlMessage{fact, bytes}: Control{handle(roles, state, fact, bytes, sample)}
     case MonitorFrame{bytes}: Monitor{LH.serve(state, bytes, sample, authority)}
     case ClockTick{}: CheckedClock{checked_clock(state, sample)}
-    case WorkerStart{id, image_current}: worker_start(checked_clock(state, sample), id, image_current)
+    case WorkerStart{id, image_current, access}: worker_start(checked_clock(state, sample), id, image_current, access)
     case SessionLost{}: Monitor{LH.Served{LH.session_lost(state)}}
     case Drain{}: Cleanup{LH.joint_drain(state)}
 

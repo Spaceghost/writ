@@ -251,7 +251,9 @@ int writ_supervisor_launch_worker(struct writ_supervisor *s, uint32_t worker, co
                                   char *const argv[], char *const envp[], pid_t *pid);
 
 /* Dedicated launch with a receive-only input endpoint on fd 0. It starts
-   empty. The supervisor retains the only writer until handoff or shutdown. */
+   empty. Bend checks the pidfd-observed UID and GID and the session subject
+   against the version 7 signed service binding. The supervisor retains the
+   only writer until handoff or shutdown. */
 int writ_supervisor_launch_input_worker(struct writ_supervisor *s, uint32_t worker,
                                        char *const argv[], char *const envp[], pid_t *pid);
 

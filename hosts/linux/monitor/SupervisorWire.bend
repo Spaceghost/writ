@@ -44,6 +44,7 @@ import ../../../contrib/rclone/bend/Wire.bend as Wire
 #   FRAME   0 0 <clock> <now> <payload hex>                one monitor frame
 #   TICK    0 0 <clock> <now> -                          trusted timer sample
 #   WORKER  <id> 0 <clock> <now> <digest hex>           prepared worker request
+#   INPUT_WORKER <id> 0 <clock> <now> <facts hex>        prepared input worker
 #   DELIVER <id> 0 <clock> <now> <binding hex>          input handoff request
 #   SESSION_LOST 0 0 0 0 -                              trusted lifetime loss
 #   DRAIN   0 0 0 0 -                                      supervisor cleanup
@@ -55,8 +56,10 @@ import ../../../contrib/rclone/bend/Wire.bend as Wire
 # It returns WORKER_ADMITTED for a current running worker whose image matches
 # the signed worker pin, or CONTAINED. Only the trusted supervisor sends this
 # request. WORKER_ADMITTED carries the worker binding described below.
-# FRAME retains the delivery effect from an admitted Barrier. Matching image
-# admission makes it eligible for a separate DELIVER request after native
+# INPUT_WORKER adds two little-endian words (observed UID and GID) before
+# the digest. Bend checks the signed service binding and the worker's retained
+# session subject. FRAME retains the delivery effect from an admitted
+# Barrier. Only INPUT_WORKER makes it eligible for DELIVER after native
 # startup confirmation. The request carries the session and the reference's
 # host, incarnation, slot and generation in five little-endian words.
 # INPUT_DELIVERY returns the retained effect with eight SHA-256 words
@@ -330,12 +333,12 @@ def outcome_name(result: O.OwnerResult) -> String:
     case O.Cleanup{drain}: drain_name(drain)
     case O.CheckedClock{O.Current{_, _}}: "CLOCK_CURRENT"
     case O.CheckedClock{O.ClockContained{_}}: "CONTAINED"
-    case O.CheckedWorker{_, Some{_}}: "WORKER_ADMITTED"
-    case O.CheckedWorker{_, None{}}: "CONTAINED"
+    case O.CheckedWorker{_, Some{_}, _}: "WORKER_ADMITTED"
+    case O.CheckedWorker{_, None{}, _}: "CONTAINED"
 
 def reply_detail(+result: O.OwnerResult) -> String:
   match result:
-    case O.CheckedWorker{_, Some{P.Worker{id, session, HW.Ref{host, incarnation, slot, generation}, _, _, _, _}}}:
+    case O.CheckedWorker{_, Some{P.Worker{id, session, HW.Ref{host, incarnation, slot, generation}, _, _, _, _}}, _}:
       String.join(["A" ++ Nat.show(id), Nat.show(session), U32.show(host), U32.show(incarnation),
         U32.show(slot), U32.show(generation)], ":")
     case _: render_effects(O.effects(result))
@@ -349,7 +352,7 @@ def with_delivery(state: State, delivery: Delivery) -> State:
 
 def arming(+delivery: Delivery, result: O.OwnerResult) -> Delivery:
   match delivery result:
-    case WaitingDelivery{+worker, +input} O.CheckedWorker{_, Some{P.Worker{id, session, ref, _, _, _, _}}}:
+    case WaitingDelivery{+worker, +input} O.CheckedWorker{_, Some{P.Worker{id, session, ref, _, _, _, _}}, O.InputService{_}}:
       Bool.pick(Delivery, Nat.is_eq(worker, id) && HW.Ref.equal(input, ref),
         ArmedDelivery{worker, session, input}, delivery)
     case _ _: delivery
@@ -484,7 +487,7 @@ def tick(+state: State, read: Maybe<&2, LH.ClockSample>) -> Step:
 def worker_digest(+state: State, id: U32, read: Maybe<&2, LH.ClockSample>, digest: Maybe<&2, SR.Digest>) -> Step:
   match read digest:
     case Some{reading} Some{measured}:
-      apply(state, O.WorkerStart{U32.to_nat(id), SR.worker_matches(launches_of(state), measured)}, reading)
+      apply(state, O.WorkerStart{U32.to_nat(id), SR.worker_matches(launches_of(state), measured), O.ExecOnly{}}, reading)
     case _ _: failed(state, "ERROR")
 
 def worker_packed(+state: State, id: U32, read: Maybe<&2, LH.ClockSample>, packed: LH.Packed) -> Step:
@@ -518,6 +521,29 @@ def input_pin(state: State) -> Maybe<&2, SP.InputPin>:
   match state:
     case State{_, _, _, _, _, _, _, _, pin}: pin
 
+def input_worker_measurement(+state: State, +worker: U32, +uid: U32, +gid: U32, +sample: LH.ClockSample,
+    digest: Maybe<&2, SR.Digest>, pin: Maybe<&2, SP.InputPin>) -> Step:
+  match digest pin:
+    case Some{measured} Some{SP.InputPin{_, _, Some{SP.WorkerService{subject, expected_uid, expected_gid}}}}:
+      apply(state, O.WorkerStart{U32.to_nat(worker),
+        U32.is_eq(uid, expected_uid) && U32.is_eq(gid, expected_gid) && SR.worker_matches(launches_of(state), measured),
+        O.InputService{U32.to_nat(subject)}}, sample)
+    case Some{_} _:
+      apply(state, O.WorkerStart{U32.to_nat(worker), False{}, O.ExecOnly{}}, sample)
+    case None{} _:
+      failed(state, "ERROR")
+
+def input_worker_packed(+state: State, worker: U32, clock: Maybe<&2, LH.ClockSample>, packed: LH.Packed) -> Step:
+  match clock packed:
+    case Some{sample} LH.Packed{uid <> gid <> words}:
+      input_worker_measurement(state, worker, uid, gid, sample, SR.digest_of_words(words), input_pin(state))
+    case _ _: failed(state, "ERROR")
+
+def input_worker(+state: State, worker: U32, clock: Maybe<&2, LH.ClockSample>, bytes: Maybe<&2, +List<U32>>) -> Step:
+  match bytes:
+    case Some{found}: input_worker_packed(state, worker, clock, LH.pack(found))
+    case None{}: failed(state, "ERROR")
+
 def digest_text(digest: SR.Digest) -> String:
   match digest:
     case SR.Digest{a, b, c, d, e, f, g, h}:
@@ -527,7 +553,7 @@ def delivery_pinned(+state: State, +current: LH.State, worker: Nat, input: HW.Re
     sources: Maybe<&2, T.Objects>, pin: Maybe<&2, SP.InputPin>) -> Step:
   match sources pin:
     case None{} _: delivery_contained(state, LH.contain_state(current))
-    case Some{actual} Some{SP.InputPin{signed, digest}}:
+    case Some{actual} Some{SP.InputPin{signed, digest, Some{_}}}:
       Bool.pick(Step, T.Objects.equal(actual, signed),
         Step{with_delivery(with_owner_state(state, current), NoDelivery{}), "INPUT_DELIVERY", False{},
           effect_token(P.DeliverInputs{worker, input}) ++ ":" ++ digest_text(digest)},
@@ -569,6 +595,8 @@ def command(+state: State, request: Request) -> Step:
       tick(state, sample(clock, now))
     case Request{"WORKER", id, 0, clock, now, argument}:
       worker(state, id, sample(clock, now), payload(argument))
+    case Request{"INPUT_WORKER", id, 0, clock, now, argument}:
+      input_worker(state, id, sample(clock, now), bounded_payload(argument, 40))
     case Request{"DELIVER", id, 0, clock, now, argument}:
       deliver(state, id, sample(clock, now), bounded_payload(argument, 20))
     case Request{"SESSION_LOST", 0, 0, 0, 0, "-"}:

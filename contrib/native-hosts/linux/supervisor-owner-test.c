@@ -136,7 +136,7 @@ static unsigned char submit_source[4 * APPROVAL_WORDS], submit_write[4 * APPROVA
    native SHA-256 instead. */
 #define CANARY_WORDS 62
 #define WORKER_CANARY_WORDS (CANARY_WORDS + 8)
-#define INPUT_CANARY_WORDS (WORKER_CANARY_WORDS + 13)
+#define INPUT_CANARY_WORDS (WORKER_CANARY_WORDS + 16)
 #define SERIAL_WORD 1
 #define PIN_ROLE1 45
 #define PIN_ROLE2 54
@@ -207,6 +207,7 @@ static const char *const record_names[] = {
     "canary", "writable", "linked", "linked-too", "fifo", "mismatch", "symlink", "oversized", "via",
     "unsigned", "rewritten", "other-key", "stale",
     "worker-canary", "invalid-worker-canary", "rewritten-worker-canary", "input-canary", "rewritten-input-canary",
+    "rewritten-service-canary", "wrong-service-uid", "wrong-service-subject",
     "role-program", "shared-program", "linked-program", "linked-program-too", "notelf", "program-symlink"
 };
 
@@ -230,11 +231,13 @@ static void write_worker_record(const char *name, const uint32_t roles[CANARY_WO
     write_record(name, bytes, sizeof bytes, 0600);
 }
 
-static void write_input_record(const uint32_t roles[CANARY_WORDS])
+static void write_input_record(const char *name, const uint32_t roles[CANARY_WORDS], uint32_t subject, uint32_t uid,
+                               int mutation_cases)
 {
-    uint32_t words[INPUT_CANARY_WORDS] = { 6 };
+    uint32_t words[INPUT_CANARY_WORDS] = { 7, subject, uid, 1001 };
     const uint32_t sources[] = { 2, 10, 4, 11, 4 };
-    const size_t input_digest_at = 1 + 8;
+    const size_t worker_digest_at = 4;
+    const size_t input_digest_at = worker_digest_at + 8;
     const size_t sources_at = input_digest_at + 8;
     const size_t roles_at = sources_at + sizeof sources / sizeof sources[0];
     struct writ_sha256 h;
@@ -242,16 +245,21 @@ static void write_input_record(const uint32_t roles[CANARY_WORDS])
     writ_sha256_init(&h);
     writ_sha256_update(&h, input_fixture, sizeof input_fixture);
     writ_sha256_final(&h, digest);
-    digest_words(program_digest, words + 1);
+    digest_words(program_digest, words + worker_digest_at);
     digest_words(digest, words + input_digest_at);
     memcpy(words + sources_at, sources, sizeof sources);
     memcpy(words + roles_at, roles + 1, (CANARY_WORDS - 1) * sizeof *roles);
     unsigned char body[sizeof words], bytes[sizeof words + SIGNATURE_BYTES];
     record_bytes(words, INPUT_CANARY_WORDS, body);
     sign_record(operator_secret, body, sizeof body, bytes);
-    write_record("input-canary", bytes, sizeof bytes, 0600);
-    bytes[4 * input_digest_at] ^= 1;
-    write_record("rewritten-input-canary", bytes, sizeof bytes, 0600);
+    write_record(name, bytes, sizeof bytes, 0600);
+    if (mutation_cases) {
+        bytes[4 * input_digest_at] ^= 1;
+        write_record("rewritten-input-canary", bytes, sizeof bytes, 0600);
+        bytes[4 * input_digest_at] ^= 1;
+        bytes[4 * 2] ^= 1;
+        write_record("rewritten-service-canary", bytes, sizeof bytes, 0600);
+    }
 }
 
 /* Copies this test's own binary to `name` beneath the record directory with
@@ -325,7 +333,9 @@ static void make_records(void)
     sign_record(operator_secret, body, sizeof body, bytes);
     write_record("canary", bytes, sizeof bytes, 0600);
     write_worker_record("worker-canary", words, program_digest, 0);
-    write_input_record(words);
+    write_input_record("input-canary", words, 201, 1001, 1);
+    write_input_record("wrong-service-uid", words, 201, 1002, 0);
+    write_input_record("wrong-service-subject", words, 202, 1001, 0);
     write_worker_record("rewritten-worker-canary", words, program_digest, 1);
     unsigned char invalid_digest[32];
     invalid_program_digest(invalid_digest);
@@ -1821,6 +1831,12 @@ static int identity_input(char **args, enum identity_probe probe)
     if (probe == IDENTITY_INPUT_CLOCK) samples[3] = at(113);
     return identity_owner(args, 1, samples, sizeof samples / sizeof samples[0], 0, NULL, 0, "input-canary", probe);
 }
+
+static int identity_unapproved_service(char **args, const char *record, const char *detail)
+{
+    const struct writ_clock_sample samples[] = { at(111) };
+    return identity_owner(args, 1, samples, 1, EPERM, detail, 0, record, IDENTITY_INPUT);
+}
 static int identity_unapproved_image(char **args, const char *record, const char *detail)
 {
     const struct writ_clock_sample samples[] = { at(111) };
@@ -2044,6 +2060,8 @@ static void provisioning(void)
                     "changing the worker pin after signing invalidates the provisioning record");
     provision_fails("rewritten-input-canary", 1, WRIT_OWNER_PROVISION_REFUSED, 0, "rewritten_input_pin_refused",
                     "changing the input digest after signing invalidates the provisioning record");
+    provision_fails("rewritten-service-canary", 1, WRIT_OWNER_PROVISION_REFUSED, 0, "rewritten_service_refused",
+                    "changing the service UID after signing invalidates the provisioning record");
     provision_fails("other-key", 1, WRIT_OWNER_PROVISION_REFUSED, 0, "other_key_record_refused",
                     "record signed by the RFC 8032 TEST 2 key: PROVISION_REFUSED, fail-stop");
     provision_fails("stale", 1, WRIT_OWNER_PROVISION_REFUSED, 0, "stale_record_refused",
@@ -2721,6 +2739,10 @@ int main(int argc, char **argv)
         return identity_input(argv + 2, IDENTITY_INPUT_SUBSTITUTED);
     if (argc == 9 && !strcmp(argv[1], "--identity-owner-input-migrated"))
         return identity_input(argv + 2, IDENTITY_INPUT_MIGRATED);
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-input-wrong-uid"))
+        return identity_unapproved_service(argv + 2, "wrong-service-uid", "observed worker UID differs from the signed service UID");
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-input-wrong-subject"))
+        return identity_unapproved_service(argv + 2, "wrong-service-subject", "signed service principal differs from the retained session subject");
     if (argc == 9 && !strcmp(argv[1], "--identity-owner-clock-crosses-expiry"))
         return identity_clock_changes(argv + 2, at(120), EPERM, "the lease expired after the first admission");
     if (argc == 9 && !strcmp(argv[1], "--identity-owner-clock-unavailable"))

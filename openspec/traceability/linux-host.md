@@ -565,8 +565,14 @@ preserves drain. A clock change after the effect is consumed stops the
 instance before sending bytes. The fixture uses synthetic authority and
 object binding.
 
-The version 6 provisioning fixture verifies that a changed digest
-invalidates the signature. The wire refuses a missing pin or a signed
+The provisioning fixture verifies that changing the input digest or
+the service UID invalidates the signature. Version 7 binds the observed
+UID and GID to the retained session's subject before input activation.
+The wire checks the absence of a service binding, mismatched IDs or
+subject, and that exec-only admission leaves input delivery unavailable.
+The privileged fixture uses the real pidfd readings with two signed
+records, one with a different UID and one with a different principal.
+Both contain and preserve drain before exec. The wire also refuses a signed
 manifest in a different order from the current plan. The Fedora
 `input-substituted` case presents different sealed bytes for the exact
 worker and reference. The supervisor detects the SHA-256 mismatch and

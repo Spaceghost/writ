@@ -257,7 +257,7 @@ file's `fstat` facts and bytes, and Bend accepts only a regular, singly linked
 file owned by the supervisor's user and writable by no one else, holding a
 consistent record whose issuer root equals the retained issuer's. That root
 match is a consistency check, not authority: the canary root is public. Record
-versions 4, 5 and 6 are signed. The provisioning module pins the operator's
+versions 4 through 7 are signed. The provisioning module pins the operator's
 Ed25519 public key, and Bend verifies the trailing signature over a fixed
 context and the body before parsing it (`lib/Ed25519.bend`), so a process
 of the supervisor's user cannot install a record the operator key did not
@@ -323,12 +323,16 @@ correlate lifetimes with sessions and order protected effect handoffs.
 Those host obligations remain open.
 
 On the private supervisor pipe, a Barrier for worker 1 can retain an input
-delivery for host 60, incarnation 1, slot 1 and generation 1. A matching
-worker admission binds its session. The trusted supervisor then submits
+delivery for host 60, incarnation 1, slot 1 and generation 1. For example,
+version 7 can bind service principal 201 to UID and GID 1001. The
+supervisor sends the IDs it observed through the pidfd and the sealed
+image digest in `INPUT_WORKER`. Bend checks the signed IDs and the
+principal of the worker's retained session before arming delivery.
+`WORKER` admits an exec without arming delivery. The supervisor submits
 `DELIVER` with the worker, session and full input reference after startup
 confirmation. Bend rechecks the current clock, worker lease, selected grant,
-issue lineage, Frontend descriptor and transfer. A version 6 provisioning
-record signs the input bundle's SHA-256 alongside its ordered list of
+issue lineage, Frontend descriptor and transfer. The provisioning record
+signs the input bundle's SHA-256 alongside its ordered list of
 source object versions. Bend compares that list with the currently
 authorized plan, preserving order and repetitions, and includes the signed
 digest in the delivery reply. On success it consumes the retained delivery
@@ -363,8 +367,8 @@ with
 configuration. The driver seals a bounded copy before comparing the hash.
 The child executes that copy with `execveat`. A source file change after
 pinning leaves the executable image intact. Dedicated activation requires a
-version 5 or 6 record, which signs the worker image SHA-256. Version 4
-provisions the administrative roles, and input handoff requires version 6.
+version 5 or later record, which signs the worker image SHA-256. Version 4
+provisions the administrative roles, and input handoff requires version 7.
 The host owns the ELF interpreter and
 libraries in that directory and the argument and environment policy. The
 worker enters the cgroup at clone time. The trusted prelude creates private
@@ -431,8 +435,9 @@ saved and filesystem IDs with the configured worker IDs, and the cgroup ID
 with the inode of the retained cgroup directory. The input handoff repeats
 the credential and cgroup checks, including after Bend returns delivery
 approval. Incomplete kernel observations and mismatches stop the instance.
-These observations supply native process facts. Binding them to the
-production Barrier and authenticated service principal is still required.
+The service binding names UID and GID in the supervisor's user namespace.
+The production broker still needs to open the service's session and
+feed authenticated launch and confinement facts to the Barrier.
 [Linux pidfd UAPI](https://github.com/torvalds/linux/blob/v7.1/include/uapi/linux/pidfd.h).
 
 The host must reserve the UID, preserve the resource limits and control

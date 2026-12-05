@@ -215,8 +215,14 @@ def pinned_wire_for(state: LH.State, input: Maybe<&2, SP.InputPin>) -> SW.State:
     SR.provisioned(SR.WorkerProgram{SR.Digest{1, 2, 3, 4, 5, 6, 7, 8}, SR.NoPrograms{}}),
     SP.no_anchor(), SW.NoDelivery{}, input}
 
+def fixture_input_pin(service: Maybe<&2, SP.WorkerService>) -> Maybe<&2, SP.InputPin>:
+  Some{SP.InputPin{T.Plan.sources(IT.plan_two()), SR.Digest{11, 12, 13, 14, 15, 16, 17, 18}, service}}
+
+def fixture_service() -> SP.WorkerService:
+  SP.WorkerService{201, 1001, 1001}
+
 def pinned_wire(state: LH.State) -> SW.State:
-  pinned_wire_for(state, Some{SP.InputPin{T.Plan.sources(IT.plan_two()), SR.Digest{11, 12, 13, 14, 15, 16, 17, 18}}})
+  pinned_wire_for(state, fixture_input_pin(Some{fixture_service()}))
 
 def worker_wire(s: JO.Stages) -> SW.State:
   pinned_wire(JO.stage_running(s))
@@ -233,10 +239,16 @@ def handoff(now: String, binding: String) -> String:
 def handoff_ref() -> String:
   "010000003c000000010000000100000001000000"
 
+def fixture_ids() -> String:
+  "e9030000e9030000"
+
+def input_worker_start(ids: String) -> String:
+  frame("INPUT_WORKER", "1", "0", "0", "111", ids ++ worker_digest())
+
 def delivery_preserves_exact_ref(s: JO.Stages) -> Bool:
   +barrier = delivery_frame(delivery_ref())
   +deliver = handoff("111", handoff_ref())
-  String.eq(run(pinned_wire(JO.stage_issued(s)), [barrier, barrier, worker_start("1", "111"), deliver, deliver]),
+  String.eq(run(pinned_wire(JO.stage_issued(s)), [barrier, barrier, input_worker_start(fixture_ids()), deliver, deliver]),
     line("1", "SERVED", "0", "-") ++ line("2", "SERVED", "0", "-") ++
     line("3", "WORKER_ADMITTED", "0", "A1:1:60:1:1:1") ++ line("4", "INPUT_DELIVERY", "0", "D1:60:1:1:1:11:12:13:14:15:16:17:18") ++
     line("5", "DELIVERY_REFUSED", "0", "-"))
@@ -246,11 +258,33 @@ def delivery_waits_for_worker(s: JO.Stages) -> Bool:
     line("1", "SERVED", "0", "-") ++ line("2", "DELIVERY_REFUSED", "0", "-"))
 
 def delivery_needs_barrier(s: JO.Stages) -> Bool:
-  String.eq(run(worker_wire(s), [worker_start("1", "111"), handoff("111", handoff_ref())]),
+  String.eq(run(worker_wire(s), [input_worker_start(fixture_ids()), handoff("111", handoff_ref())]),
     line("1", "WORKER_ADMITTED", "0", "A1:1:60:1:1:1") ++ line("2", "DELIVERY_REFUSED", "0", "-"))
 
+def exec_only_does_not_arm(s: JO.Stages) -> Bool:
+  String.eq(run(pinned_wire(JO.stage_issued(s)), [delivery_frame(delivery_ref()),
+    worker_start("1", "111"), handoff("111", handoff_ref())]),
+    line("1", "SERVED", "0", "-") ++ line("2", "WORKER_ADMITTED", "0", "A1:1:60:1:1:1") ++
+    line("3", "DELIVERY_REFUSED", "0", "-"))
+
+def input_service_refused(s: JO.Stages, pin: Maybe<&2, SP.InputPin>, ids: String) -> Bool:
+  String.eq(run(pinned_wire_for(JO.stage_issued(s), pin),
+    [delivery_frame(delivery_ref()), input_worker_start(ids), drain()]),
+    line("1", "SERVED", "0", "-") ++ line("2", "CONTAINED", "1", "-") ++ line("3", "DRAIN_STEP", "1", "S1"))
+
+def input_service_needs_pin(+s: JO.Stages) -> Bool:
+  input_service_refused(s, None{}, fixture_ids()) &&
+  input_service_refused(s, fixture_input_pin(None{}), fixture_ids())
+
+def input_service_checks_ids(+s: JO.Stages) -> Bool:
+  input_service_refused(s, fixture_input_pin(Some{fixture_service()}), "ea030000e9030000") &&
+  input_service_refused(s, fixture_input_pin(Some{fixture_service()}), "e9030000ea030000")
+
+def input_service_checks_subject(s: JO.Stages) -> Bool:
+  input_service_refused(s, fixture_input_pin(Some{SP.WorkerService{202, 1001, 1001}}), fixture_ids())
+
 def delivery_refuses_wrong_binding(s: JO.Stages) -> Bool:
-  String.eq(run(pinned_wire(JO.stage_issued(s)), [delivery_frame(delivery_ref()), worker_start("1", "111"),
+  String.eq(run(pinned_wire(JO.stage_issued(s)), [delivery_frame(delivery_ref()), input_worker_start(fixture_ids()),
       handoff("111", "010000003c000000010000000100000002000000"),
       handoff("111", "020000003c000000010000000100000001000000"), handoff("111", handoff_ref())]),
     line("1", "SERVED", "0", "-") ++ line("2", "WORKER_ADMITTED", "0", "A1:1:60:1:1:1") ++
@@ -259,28 +293,28 @@ def delivery_refuses_wrong_binding(s: JO.Stages) -> Bool:
 
 def delivery_refuses_pin(s: JO.Stages, pin: Maybe<&2, SP.InputPin>) -> Bool:
   String.eq(run(pinned_wire_for(JO.stage_issued(s), pin),
-    [delivery_frame(delivery_ref()), worker_start("1", "111"), handoff("111", handoff_ref())]),
+    [delivery_frame(delivery_ref()), input_worker_start(fixture_ids()), handoff("111", handoff_ref())]),
     line("1", "SERVED", "0", "-") ++ line("2", "WORKER_ADMITTED", "0", "A1:1:60:1:1:1") ++
     line("3", "DELIVERY_REFUSED", "0", "-"))
 
 def delivery_refuses_swapped_manifest(s: JO.Stages) -> Bool:
   delivery_refuses_pin(s, Some{SP.InputPin{
     T.OCons{T.ObjectVersion{11n, 4n}, T.OCons{T.ObjectVersion{10n, 4n}, T.OEnd{}}},
-    SR.Digest{11, 12, 13, 14, 15, 16, 17, 18}}})
+    SR.Digest{11, 12, 13, 14, 15, 16, 17, 18}, Some{fixture_service()}}})
 
 def delivery_refuses_other_generation(s: JO.Stages) -> Bool:
-  String.eq(run(pinned_wire(JO.stage_issued(s)), [delivery_frame(HW.Ref{60, 1, 1, 2}), worker_start("1", "111")]),
+  String.eq(run(pinned_wire(JO.stage_issued(s)), [delivery_frame(HW.Ref{60, 1, 1, 2}), input_worker_start(fixture_ids())]),
     line("1", "SERVED", "0", "-") ++ line("2", "CONTAINED", "1", "-"))
 
 def delivery_expires(s: JO.Stages) -> Bool:
   String.eq(run(pinned_wire(JO.stage_issued(s)),
-    [delivery_frame(delivery_ref()), worker_start("1", "111"), handoff("120", handoff_ref()), drain()]),
+    [delivery_frame(delivery_ref()), input_worker_start(fixture_ids()), handoff("120", handoff_ref()), drain()]),
     line("1", "SERVED", "0", "-") ++ line("2", "WORKER_ADMITTED", "0", "A1:1:60:1:1:1") ++
     line("3", "CONTAINED", "1", "-") ++ line("4", "DRAIN_STEP", "1", "S1"))
 
 def delivery_revoked(s: JO.Stages) -> Bool:
   String.eq(run(pinned_wire(JO.stage_issued(s)),
-    [delivery_frame(delivery_ref()), worker_start("1", "111"), from_role("1", "112", revoke5()), handoff("112", handoff_ref())]),
+    [delivery_frame(delivery_ref()), input_worker_start(fixture_ids()), from_role("1", "112", revoke5()), handoff("112", handoff_ref())]),
     line("1", "SERVED", "0", "-") ++ line("2", "WORKER_ADMITTED", "0", "A1:1:60:1:1:1") ++
     line("3", "REVOKE_APPLIED", "1", "-") ++ line("4", "CONTAINED", "1", "-"))
 
@@ -329,7 +363,10 @@ def wire_checks(+s: JO.Stages) -> IO(Unit):
     Test.check(delivery_waits_for_worker(s), "SupervisorWire refuses delivery before worker admission")
     Test.check(delivery_needs_barrier(s), "SupervisorWire worker admission cannot create a delivery effect")
     Test.check(delivery_refuses_wrong_binding(s), "SupervisorWire refuses a handoff for another session or input generation")
-    Test.check(delivery_refuses_pin(s, None{}), "SupervisorWire requires the signed input pin")
+    Test.check(input_service_needs_pin(s), "SupervisorWire requires the signed input worker binding")
+    Test.check(input_service_checks_ids(s), "SupervisorWire checks the observed UID and GID against the signed binding")
+    Test.check(input_service_checks_subject(s), "SupervisorWire checks the signed service against the retained session subject")
+    Test.check(exec_only_does_not_arm(s), "SupervisorWire exec-only admission cannot arm a pending input delivery")
     Test.check(delivery_refuses_swapped_manifest(s), "SupervisorWire requires the signed manifest in authorized source order")
     Test.check(delivery_expires(s), "SupervisorWire rechecks expiry at handoff and preserves drain")
     Test.check(delivery_revoked(s), "SupervisorWire revocation discards delivery before handoff")
@@ -347,7 +384,7 @@ def wire_checks(+s: JO.Stages) -> IO(Unit):
     Test.check(worker_start_requires_pin(s), "SupervisorWire contains a worker launch without a provisioned image pin")
     Test.check(worker_start_matches_pin(s), "SupervisorWire contains when the measured worker image differs from the pin")
     Test.check(worker_start_is_private(s), "SupervisorWire worker activation rejects channel claims and extra fields")
-    IO.print("SupervisorWire: 30 checks passed")
+    IO.print("SupervisorWire: 33 checks passed")
 
 def main() -> IO(Unit):
   wire_checks(JO.owner_stages())

@@ -193,7 +193,7 @@ static void register_worker(struct writ_supervisor *s, uint32_t worker, int pidf
 
 static int contain_workers(struct writ_supervisor *s);
 static int fail_stop(struct writ_supervisor *s);
-static int worker_startup(struct writ_supervisor *s, uint32_t worker, pid_t child, int pidfd, int fd,
+static int worker_startup(struct writ_supervisor *s, uint32_t worker, pid_t child, int pidfd, int fd, int input_worker,
                           int *policy_contained, struct writ_worker_activation *activation);
 
 int writ_supervisor_release(struct writ_supervisor *s)
@@ -696,7 +696,7 @@ static int launch_worker(struct writ_supervisor *s, uint32_t worker, const char 
         int policy_contained = 0;
         struct writ_worker_activation activation = {0};
         int error = child < 0 ? saved :
-            worker_startup(s, worker, (pid_t)child, pidfd, status[0], &policy_contained, &activation);
+            worker_startup(s, worker, (pid_t)child, pidfd, status[0], input >= 0, &policy_contained, &activation);
         close(status[0]);
         if (child < 0) { errno = error; return -1; }
         if (error) return reject_worker_start(s, pidfd, (pid_t)child, pid, error, policy_contained);
@@ -1463,18 +1463,33 @@ static int worker_admission_outcome(enum writ_owner_outcome outcome)
     return outcome == WRIT_OWNER_WORKER_ADMITTED || outcome == WRIT_OWNER_CONTAINED;
 }
 
+struct worker_ids { uint32_t uid, gid; };
+
+static void little_endian_word(unsigned char bytes[4], uint32_t word)
+{
+    for (size_t b = 0; b < 4; ++b) bytes[b] = (unsigned char)(word >> (8 * b));
+}
+
 static int check_worker_sample(struct writ_supervisor *s, uint32_t worker, struct writ_clock_sample sample,
+                               const struct worker_ids *input_ids,
                                int64_t deadline, int *policy_contained, struct writ_worker_activation *activation)
 {
     if ((unsigned int)sample.kind > WRIT_CLOCK_OVERFLOW) return EPROTO;
     uint32_t now = sample.kind == WRIT_CLOCK_READING ? sample.now : 0;
-    unsigned char digest[32];
-    digest_wire_bytes(s->worker_program_digest, digest);
-    char frame[128];
-    int prefix = snprintf(frame, sizeof frame, "LINUXSUP1\tWORKER\t%" PRIu32 "\t0\t%u\t%" PRIu32 "\t",
-                          worker, (unsigned int)sample.kind, now);
-    if (prefix < 0 || (size_t)prefix + 2 * sizeof digest + 1 > sizeof frame) return EPROTO;
-    size_t length = append_hex(frame, (size_t)prefix, digest, sizeof digest);
+    unsigned char facts[40];
+    size_t digest_at = 0;
+    if (input_ids) {
+        little_endian_word(facts, input_ids->uid);
+        little_endian_word(facts + 4, input_ids->gid);
+        digest_at = 8;
+    }
+    digest_wire_bytes(s->worker_program_digest, facts + digest_at);
+    size_t facts_size = digest_at + sizeof s->worker_program_digest;
+    char frame[144];
+    int prefix = snprintf(frame, sizeof frame, "LINUXSUP1\t%s\t%" PRIu32 "\t0\t%u\t%" PRIu32 "\t",
+                          input_ids ? "INPUT_WORKER" : "WORKER", worker, (unsigned int)sample.kind, now);
+    if (prefix < 0 || (size_t)prefix + 2 * facts_size + 1 > sizeof frame) return EPROTO;
+    size_t length = append_hex(frame, (size_t)prefix, facts, facts_size);
     struct writ_owner_reply reply;
     if (call_until(s, frame, length, &reply, worker_admission_outcome, deadline)) return errno;
     if (reply.stops || reply.contain != (reply.outcome == WRIT_OWNER_CONTAINED)) return EPROTO;
@@ -1520,7 +1535,8 @@ _Static_assert(sizeof(ino_t) == sizeof(uint64_t), "cgroup comparison needs the f
 /* PIDFD_INFO_PID, PIDFD_INFO_CREDS and PIDFD_INFO_CGROUPID. */
 #define WRIT_PIDFD_WORKER_FIELDS UINT64_C(7)
 
-static int check_worker_identity(const struct writ_supervisor *s, int pidfd, uint32_t expected_pid)
+static int check_worker_identity(const struct writ_supervisor *s, int pidfd, uint32_t expected_pid,
+                                 struct worker_ids *observed)
 {
     struct stat group;
     if (fstat(s->worker_group, &group)) return errno;
@@ -1533,6 +1549,7 @@ static int check_worker_identity(const struct writ_supervisor *s, int pidfd, uin
         info.suid != s->worker_uid || info.fsuid != s->worker_uid ||
         info.rgid != s->worker_gid || info.egid != s->worker_gid ||
         info.sgid != s->worker_gid || info.fsgid != s->worker_gid) return EACCES;
+    if (observed) *observed = (struct worker_ids){ info.euid, info.egid };
     return 0;
 }
 
@@ -1559,7 +1576,7 @@ static int delivery_lifetimes(struct writ_supervisor *s)
 
 static int delivery_worker_identity(struct writ_supervisor *s, size_t index)
 {
-    int error = check_worker_identity(s, s->worker[index].pidfd, 0);
+    int error = check_worker_identity(s, s->worker[index].pidfd, 0, NULL);
     if (!error) return 0;
     errno = error;
     return fail_stop(s);
@@ -1639,8 +1656,7 @@ static int deliver_file(struct writ_supervisor *s, size_t index, int source, siz
     const uint32_t words[] = { binding.session, input.host, input.incarnation, input.slot, input.generation };
     unsigned char wire[sizeof words];
     for (size_t i = 0; i < sizeof words / sizeof words[0]; ++i)
-        for (size_t b = 0; b < 4; ++b)
-            wire[4 * i + b] = (unsigned char)(words[i] >> (8 * b));
+        little_endian_word(wire + 4 * i, words[i]);
     char frame[96];
     int prefix = snprintf(frame, sizeof frame, "LINUXSUP1\tDELIVER\t%" PRIu32 "\t0\t%u\t%" PRIu32 "\t",
                           binding.worker, (unsigned int)sample.kind, now);
@@ -1710,14 +1726,16 @@ int writ_supervisor_deliver_input(struct writ_supervisor *s, uint32_t worker, ui
 }
 
 static int release_worker_exec(struct writ_supervisor *s, uint32_t worker, int listener, int pidfd,
-                               const struct seccomp_notif *request, int64_t started, int *policy_contained,
+                               const struct seccomp_notif *request, int input_worker, int64_t started, int *policy_contained,
                                struct writ_worker_activation *activation)
 {
     struct writ_clock_sample sample = s->clock(s->clock_context);
     while (stop_wait_remaining(started)) {
-        int error = check_worker_identity(s, pidfd, request->pid);
+        struct worker_ids observed;
+        struct worker_ids *input_ids = input_worker ? &observed : NULL;
+        int error = check_worker_identity(s, pidfd, request->pid, input_ids);
         if (error) return error;
-        error = check_worker_sample(s, worker, sample, started + STOP_WAIT_MILLISECONDS, policy_contained, activation);
+        error = check_worker_sample(s, worker, sample, input_ids, started + STOP_WAIT_MILLISECONDS, policy_contained, activation);
         if (error) return error;
         struct writ_clock_sample current = s->clock(s->clock_context);
         if (current.kind == WRIT_CLOCK_READING && current.now == sample.now) {
@@ -1725,7 +1743,7 @@ static int release_worker_exec(struct writ_supervisor *s, uint32_t worker, int l
                Authorize exactly that syscall against the current sample. */
             error = check_activation_lifetimes(s, policy_contained);
             if (error) return error;
-            error = check_worker_identity(s, pidfd, request->pid);
+            error = check_worker_identity(s, pidfd, request->pid, NULL);
             if (error) return error;
             if (!stop_wait_remaining(started)) return ETIMEDOUT;
             struct seccomp_notif_resp response = { .id = request->id, .flags = SECCOMP_USER_NOTIF_FLAG_CONTINUE };
@@ -1736,7 +1754,7 @@ static int release_worker_exec(struct writ_supervisor *s, uint32_t worker, int l
     return ETIMEDOUT;
 }
 
-static int worker_startup(struct writ_supervisor *s, uint32_t worker, pid_t child, int pidfd, int fd,
+static int worker_startup(struct writ_supervisor *s, uint32_t worker, pid_t child, int pidfd, int fd, int input_worker,
                           int *policy_contained, struct writ_worker_activation *activation)
 {
     int64_t started = stop_clock_ms();
@@ -1750,7 +1768,8 @@ static int worker_startup(struct writ_supervisor *s, uint32_t worker, pid_t chil
                    request.data.nr != SYS_execveat || request.data.args[0] != (uint64_t)s->worker_program ||
                    request.data.args[1] != (uintptr_t)worker_exec_path || request.data.args[4] != AT_EMPTY_PATH))
         error = EPROTO;
-    if (!error) error = release_worker_exec(s, worker, listener, pidfd, &request, started, policy_contained, activation);
+    if (!error) error = release_worker_exec(s, worker, listener, pidfd, &request, input_worker,
+                                            started, policy_contained, activation);
     if (listener >= 0) close(listener);
     return error ? error : worker_exec_status(fd, started, 1, NULL);
 }

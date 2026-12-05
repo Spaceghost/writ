@@ -107,6 +107,7 @@ def error_index(e: SP.ProvisionError) -> U32:
     case SP.ProgramsInvalid{}: 18
     case SP.SignatureInvalid{}: 19
     case SP.RecordStale{}: 20
+    case SP.RecordService{}: 21
 
 def error_equal(a: SP.ProvisionError, b: SP.ProvisionError) -> Bool:
   U32.is_eq(error_index(a), error_index(b))
@@ -232,7 +233,8 @@ def byte_faults() -> Bool:
   bytes_refused(SP.words_bytes([3, 1, 2, 3, 0, 0, 0, 0]), SP.RecordVersion{}) &&
   bytes_refused(SP.words_bytes([5, 2, 1, 2, 3, 0, 0, 0]), SP.RecordLength{}) &&
   bytes_refused([6, 0, 0, 0], SP.RecordLength{}) &&
-  bytes_refused([7, 0, 0, 0], SP.RecordVersion{}) &&
+  bytes_refused([7, 0, 0, 0], SP.RecordLength{}) &&
+  bytes_refused([8, 0, 0, 0], SP.RecordVersion{}) &&
   bytes_refused([4, 0, 0, 0], SP.RecordLength{}) &&
   bytes_refused([], SP.RecordLength{})
 
@@ -270,22 +272,34 @@ def with_roles(roles: C.RoleMap) -> SP.Record:
 def with_programs(given: SR.Programs) -> SP.Record:
   SP.Record{2, TF.stamp(), OT.roles(), IT.directory(), IT.placements(), given, None{}}
 
-def source_record(sources: T.Objects) -> SP.Record:
+def source_record(sources: T.Objects, service: Maybe<&2, SP.WorkerService>) -> SP.Record:
   SP.Record{2, TF.stamp(), OT.roles(), IT.directory(), IT.placements(),
-    SR.WorkerProgram{abc_digest(), programs()}, Some{SP.InputPin{sources, empty_digest()}}}
+    SR.WorkerProgram{abc_digest(), programs()}, Some{SP.InputPin{sources, empty_digest(), service}}}
 
-def source_installed(installed: SP.Installed) -> Bool:
+def input_service_installed(service: Maybe<&2, SP.WorkerService>, version_seven: Bool) -> Bool:
+  match service version_seven:
+    case Some{SP.WorkerService{subject, uid, gid}} True{}:
+      U32.is_eq(subject, 201) && U32.is_eq(uid, 1001) && U32.is_eq(gid, 1002)
+    case None{} False{}: True{}
+    case _ _: False{}
+
+def source_installed(installed: SP.Installed, version_seven: Bool) -> Bool:
   match installed:
-    case SP.Installed{_, programs, _, Some{SP.InputPin{sources, digest}}}:
+    case SP.Installed{_, programs, _, Some{SP.InputPin{sources, digest, service}}}:
       T.Objects.equal(sources, T.Plan.sources(IT.plan_two())) && SR.digest_equal(digest, empty_digest())
-        && pinned_is(SR.worker_pin(programs), abc_digest())
+        && pinned_is(SR.worker_pin(programs), abc_digest()) && input_service_installed(service, version_seven)
     case _: False{}
 
 def source_records() -> Bool:
-  source_installed(SP.install_body(floor(), SP.encode(source_record(T.Plan.sources(IT.plan_two()))))) &&
-  record_refused(source_record(T.OEnd{}), SP.RecordLength{}) &&
+  +sources = T.Plan.sources(IT.plan_two())
+  source_installed(SP.install_body(floor(), SP.encode(source_record(sources, None{}))), False{}) &&
+  source_installed(SP.install_body(floor(), SP.encode(source_record(sources,
+    Some{SP.WorkerService{201, 1001, 1002}}))), True{}) &&
+  record_refused(source_record(T.OEnd{}, None{}), SP.RecordLength{}) &&
   record_refused(SP.Record{2, TF.stamp(), OT.roles(), IT.directory(), IT.placements(), programs(),
-    Some{SP.InputPin{T.Plan.sources(IT.plan_two()), empty_digest()}}}, SP.RecordVersion{}) &&
+    Some{SP.InputPin{sources, empty_digest(), None{}}}}, SP.RecordVersion{}) &&
+  bytes_refused(SP.words_bytes([7, 201, 0, 1001]), SP.RecordService{}) &&
+  bytes_refused(SP.words_bytes([7, 201, 1001, 4294967295]), SP.RecordService{}) &&
   bytes_refused(SP.words_bytes([6, 1, 2, 3, 4, 5, 6, 7, 8, 1, 2, 3, 4, 5, 6, 7, 8, 2, 10, 4]), SP.RecordLength{})
 
 def one(+index: Nat, rest: SR.Programs) -> SR.Programs:
@@ -462,7 +476,7 @@ def provision_checks(+s: JO.Stages) -> IO(Unit):
     Test.check(signature_faults(), "SupervisorProvision refuses records not signed by the pinned operator key over the signing context")
     Test.check(freshness_faults(), "SupervisorProvision refuses records whose serial is below the pinned floor before any consistency fault")
     Test.check(byte_faults(), "SupervisorProvision refuses oversized, out-of-range, misaligned and short records")
-    Test.check(source_records(), "SupervisorProvision version 6 retains the full signed input manifest and digest and rejects incomplete manifests")
+    Test.check(source_records(), "SupervisorProvision decodes the input manifest and version 7 service binding and rejects invalid records")
     Test.check(word_faults(), "SupervisorProvision refuses unknown kinds, zero serials or principals and short sections")
     Test.check(consistency(), "SupervisorProvision refuses invalid, empty or unbacked role maps, ambiguous placements and unpinned role programs")
     Test.check(adoption(s), "SupervisorProvision adopts only a record whose root is the retained issuer's root")

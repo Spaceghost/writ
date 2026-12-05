@@ -65,9 +65,11 @@ import ../../../lib/Ed25519.bend as Ed
 # The file is the record body followed by a 64-byte Ed25519 signature (RFC
 # 8032) over `signing_context()` followed by the body. The body is
 # little-endian U32 words, as the control codec (SupervisorOwner):
-#   version (4 for roles, 5 adds a worker, 6 adds a sealed input)
-#   versions 5 and 6: the worker SHA-256, as eight big-endian words
-#   version 6: eight input SHA-256 words, source count, then ordered
+#   version (4 for roles, 5 adds a worker, 6 adds a sealed input,
+#       7 adds an input worker's service binding)
+#   version 7: service principal, UID and GID
+#   versions 5 through 7: the worker SHA-256, as eight big-endian words
+#   versions 6 and 7: eight input SHA-256 words, source count, then ordered
 #       (object, version) pairs. The digest covers the full input bundle.
 #   serial: nonzero, chosen by the operator, larger for each newer record
 #   live stamp: graph, policy, authority
@@ -88,6 +90,8 @@ import ../../../lib/Ed25519.bend as Ed
 # shorter than its count, or trailing words -> RecordLength; an unknown kind ->
 # RecordKind; a zero serial or principal -> RecordZero. Then, in the decoded
 # record: a serial below the anchor's floor -> RecordStale.
+# A zero service principal, zero UID or GID, or an unmapped UID/GID
+# sentinel in the version 7 header yields RecordService.
 
 # What the native driver observed about the opened configuration file. `mode`
 # is `st_mode`, `links` `st_nlink` (saturated at 2^32 - 1), `owner` `st_uid`
@@ -116,6 +120,7 @@ type ProvisionError is Data:
   IssuerMismatch{}
   SignatureInvalid{}
   RecordStale{}
+  RecordService{}
 
 # The operator's Ed25519 public key (32 bytes) and the lowest record serial
 # still accepted (`floor`), both pinned by the provisioning module the
@@ -123,8 +128,11 @@ type ProvisionError is Data:
 type Anchor is Data:
   Anchor{key: +List<U32>, floor: U32}
 
+type WorkerService is Data:
+  WorkerService{principal: U32, uid: U32, gid: U32}
+
 type InputPin is Data:
-  InputPin{sources: T.Objects, digest: SR.Digest}
+  InputPin{sources: T.Objects, digest: SR.Digest, service: Maybe<&2, WorkerService>}
 
 type Record is Data:
   Record{serial: U32, live: T.Stamp, roles: C.RoleMap, directory: Iss.Authorities, placements: Iss.Placements,
@@ -362,24 +370,36 @@ def take_sources(+words: +List<U32>, done: Bool, +count: U32) -> SourcesTaken:
       with_source(object, version, take_sources(rest, U32.is_eq(count, 1), (count - 1 : U32)))
     case _ False{}: SourcesShort{}
 
-def input_header(worker: SR.Digest, digest: SR.Digest, taken: SourcesTaken) -> RecordRead:
+def input_header(worker: SR.Digest, digest: SR.Digest, service: Maybe<&2, WorkerService>, taken: SourcesTaken) -> RecordRead:
   match taken:
     case SourcesTaken{T.OCons{head, tail}, rest}:
-      with_worker_program(worker, Some{InputPin{T.OCons{head, tail}, digest}}, record_header(rest))
+      with_worker_program(worker, Some{InputPin{T.OCons{head, tail}, digest, service}}, record_header(rest))
     case _: RecordBad{RecordLength{}}
 
-def record_input(+words: +List<U32>) -> RecordRead:
+def record_input(+words: +List<U32>, service: Maybe<&2, WorkerService>) -> RecordRead:
   match words:
     case a <> b <> c <> d <> e <> f <> g <> h <> i <> j <> k <> l <> m <> n <> o <> p <> +count <> rest:
-      input_header(SR.Digest{a, b, c, d, e, f, g, h}, SR.Digest{i, j, k, l, m, n, o, p},
+      input_header(SR.Digest{a, b, c, d, e, f, g, h}, SR.Digest{i, j, k, l, m, n, o, p}, service,
         take_sources(rest, U32.is_eq(count, 0), count))
+    case _: RecordBad{RecordLength{}}
+
+def record_service(words: +List<U32>) -> RecordRead:
+  match words:
+    case +subject <> +uid <> +gid <> +rest:
+      run = Bool.pick(Unit -> RecordRead,
+        U32.is_eq(subject, 0) || U32.is_eq(uid, 0) || U32.is_eq(gid, 0)
+          || U32.is_eq(uid, 4294967295) || U32.is_eq(gid, 4294967295),
+        x => RecordBad{RecordService{}},
+        x => record_input(rest, Some{WorkerService{subject, uid, gid}}))
+      run(Unit{})
     case _: RecordBad{RecordLength{}}
 
 def record_words(+words: +List<U32>) -> RecordRead:
   match words:
     case 4 <> +rest: record_header(rest)
     case 5 <> +rest: record_worker(rest)
-    case 6 <> +rest: record_input(rest)
+    case 6 <> +rest: record_input(rest, None{})
+    case 7 <> +rest: record_service(rest)
     case _ <> _: RecordBad{RecordVersion{}}
     case []: RecordBad{RecordLength{}}
 
@@ -696,11 +716,16 @@ def source_words(sources: T.Objects) -> +List<U32>:
     case T.OEnd{}: []
     case T.OCons{T.ObjectVersion{object, version}, rest}: nat_word(object) <> nat_word(version) <> source_words(rest)
 
+def input_prefix(service: Maybe<&2, WorkerService>) -> +List<U32>:
+  match service:
+    case None{}: [6]
+    case Some{WorkerService{principal, uid, gid}}: [7, principal, uid, gid]
+
 def record_prefix(pin: Maybe<&2, SR.Digest>, input: Maybe<&2, InputPin>) -> +List<U32>:
   match pin input:
-    case Some{program} Some{InputPin{+sources, digest}}:
-      6 <> List.append(&2, U32, SR.digest_words(program),
-        List.append(&2, U32, SR.digest_words(digest), source_count(sources) <> source_words(sources)))
+    case Some{program} Some{InputPin{+sources, digest, service}}:
+      List.append(&2, U32, input_prefix(service), List.append(&2, U32, SR.digest_words(program),
+        List.append(&2, U32, SR.digest_words(digest), source_count(sources) <> source_words(sources))))
     case Some{digest} None{}: 5 <> SR.digest_words(digest)
     case None{} None{}: [record_version()]
     case None{} Some{_}: [0]
