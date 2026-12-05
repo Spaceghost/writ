@@ -115,9 +115,10 @@ struct writ_supervisor {
     size_t role_pidfds;
     int role_pidfd[WRIT_CHANNEL_ROLES];
     int provisioned;                   /* PROVISIONED was received */
-    int contained;                     /* sticky: some reply required containment */
+    int contained;                     /* sticky: worker launch is closed */
     int failed;                        /* sticky: fail-stop, nothing more is sent */
     int worker_shutdown_started;       /* native containment was attempted */
+    int worker_shutdown_confirmed;     /* every worker and the optional group are quiet */
 };
 
 /* Prepares `s` over a started, unreaped interpreter. Returns 0 with its pidfd
@@ -204,16 +205,18 @@ int writ_supervisor_launch_role(struct writ_supervisor *s, uint32_t index, int c
                                 int dirfd, const char *name, char *const argv[], char *const envp[],
                                 pid_t *pid, struct writ_owner_reply *reply);
 
-/* Closes the retained interpreter pidfd and every pidfd the supervisor owns
-   for launched workers and role processes and the optional worker cgroup
-   descriptors. Kills and reaps nothing. End of life
-   only: the interpreter still counts the released role indices as bound. */
-void writ_supervisor_release(struct writ_supervisor *s);
+/* Terminal local shutdown. Closes intake and confirms worker exit, including
+   an empty optional cgroup, before closing the supervisor's descriptors.
+   On failure returns -1 with EIO and retains descriptors for a retry.
+   On success returns 0. The caller still owns child reaping (by PID or by
+   a retained pidfd duplicate), role shutdown and the interpreter transport.
+   Release does not report any Bend effect. */
+int writ_supervisor_release(struct writ_supervisor *s);
 
 /* Forwards one classified record with a fresh clock sample. 0 when a
    well-formed reply was received (whatever its outcome), -1 on fail-stop.
    CONTROL containment sends SIGKILL to each registered worker and waits for
-   exit, with a five-second wait budget per worker. This keeps the role
+   exit, with one shared five-second wait budget. This keeps the role
    processes and registrations available for cleanup. An incomplete stop,
    effect list or inconsistent containment flag is fail-stop. */
 int writ_supervisor_control(struct writ_supervisor *s, const struct writ_channel_record *record,

@@ -310,6 +310,11 @@ interpreter and administrative roles run outside it. The host must
 establish exclusive membership and block migration out. It must also
 correlate lifetimes with sessions and order protected effect handoffs.
 Those host obligations remain open.
+Terminal supervisor release also closes intake and confirms worker exit
+and optional cgroup emptiness before disposing of the retained handles.
+If confirmation fails, release returns an error and keeps the handles so
+the caller can retry. The caller still handles role shutdown, child reaping
+and interpreter transport disposal. Local release reports no policy effect.
 Joint-mode `LINUXMON1` replies redact ordinary details and all session tables;
 FAILSTOP remains visible. The line does not carry stop identities, so a
 line-only consumer cannot operate this variant. When the serialized

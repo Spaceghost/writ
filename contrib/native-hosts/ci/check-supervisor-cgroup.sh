@@ -25,7 +25,7 @@ cleanup() {
   return "$failed"
 }
 trap 'status=$?; cleanup || status=1; exit "$status"' EXIT
-for name in writ-revoke writ-drain; do
+for name in writ-revoke writ-drain writ-release; do
   group="$root/$name"
   mkdir "$group"
   groups+=("$group")

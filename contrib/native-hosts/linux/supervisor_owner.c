@@ -145,10 +145,16 @@ static void register_worker(struct writ_supervisor *s, uint32_t worker, int pidf
     ++s->workers;
 }
 
-/* End of life only: the interpreter still counts released role indices as
-   bound, so serving after release would see those processes as unknown. */
-void writ_supervisor_release(struct writ_supervisor *s)
+static int contain_workers(struct writ_supervisor *s);
+
+int writ_supervisor_release(struct writ_supervisor *s)
 {
+    s->failed = 1;
+    s->contained = 1;
+    if ((s->workers || s->worker_group >= 0) && !s->worker_shutdown_confirmed && contain_workers(s)) {
+        errno = EIO;
+        return -1;
+    }
     if (s->worker_group_events >= 0) close(s->worker_group_events);
     if (s->worker_group_kill >= 0) close(s->worker_group_kill);
     if (s->worker_group >= 0) close(s->worker_group);
@@ -163,6 +169,7 @@ void writ_supervisor_release(struct writ_supervisor *s)
     for (size_t i = 0; i < s->role_pidfds; ++i) close(s->role_pidfd[i]);
     s->role_pidfds = 0;
     memset(&s->roles, 0, sizeof s->roles);
+    return 0;
 }
 
 #ifdef WRIT_OWNER_TESTING
@@ -332,8 +339,6 @@ int writ_owner_decode(char *line, uint32_t sequence, struct writ_owner_reply *re
     else return -1;
     return decode_effects(field[4], reply);
 }
-
-static int contain_workers(struct writ_supervisor *s);
 
 /* Once the owner is lost, close the interpreter and make one bounded native
    shutdown attempt. No reply from the failed exchange authorizes an effect. */
@@ -858,6 +863,7 @@ static int contain_workers(struct writ_supervisor *s)
     if (s->worker_group_events >= 0 && wait_group_empty(s->worker_group_events, started)) failed = 1;
     for (size_t i = 0; i < s->workers; ++i)
         if (wait_worker_exit(s->worker[i].pidfd, started)) failed = 1;
+    s->worker_shutdown_confirmed = !failed;
     return failed ? -1 : 0;
 }
 

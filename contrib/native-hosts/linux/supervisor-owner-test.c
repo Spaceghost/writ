@@ -627,7 +627,7 @@ static void begin(struct scenario *s, const struct writ_clock_sample *samples, s
 static void end(struct scenario *s)
 {
     retire(&s->a); retire(&s->b); retire(&s->c); retire(&s->w);
-    writ_supervisor_release(&s->sup);
+    if (writ_supervisor_release(&s->sup)) die("release supervisor");
     close(s->channel);
     writ_policy_stop(&s->policy);
 }
@@ -851,7 +851,7 @@ static void require_live_interpreter(void)
     check(writ_supervisor_init(&s, NULL, scripted, NULL) == -1 && errno == EINVAL &&
           s.failed && s.contained && s.policy_pidfd == -1,
           "init_requires_live_interpreter", "missing interpreter leaves the supervisor disabled");
-    writ_supervisor_release(&s);
+    if (writ_supervisor_release(&s)) die("release failed-init supervisor");
 }
 
 static int interpreter_killed(struct scenario *s);
@@ -935,7 +935,7 @@ static void cgroup_descendant(const char *path)
     if (writ_supervisor_init(&probe, &s.policy, scripted, &s.clock)) die("init occupied group probe");
     check(writ_supervisor_set_worker_cgroup(&probe, group) == -1 && errno == EBUSY && probe.worker_group == -1,
           "worker_cgroup_busy_refused", "populated group cannot be adopted by a fresh supervisor");
-    writ_supervisor_release(&probe);
+    if (writ_supervisor_release(&probe)) die("release occupied group probe");
 
     int killed = syscall(SYS_pidfd_send_signal, s.w.pidfd, SIGKILL, NULL, 0) == 0 && reaped_by_kill(&s.w);
     if (!killed) die("retire test worker leader");
@@ -978,6 +978,58 @@ static void cgroup_drain_first(const char *path)
         printf("INFO drain-first members %d to %d, result %d, outcome %d\n", before, after, drained, r.outcome);
     end(&s);
     close(group);
+}
+
+static void cgroup_release(const char *path)
+{
+    int group = open(path, O_PATH | O_DIRECTORY | O_CLOEXEC);
+    if (group < 0) die("open dedicated cgroup for release");
+    struct scenario s;
+    test_worker_cgroup = group;
+    begin(&s, NULL, 0);
+    test_worker_cgroup = -1;
+    int before = group_members(group);
+    int killed = syscall(SYS_pidfd_send_signal, s.w.pidfd, SIGKILL, NULL, 0) == 0 && reaped_by_kill(&s.w);
+    if (!killed) die("retire release test worker leader");
+    settle(&s.w, killed);
+    retire(&s.a);
+    retire(&s.b);
+    int orphan = group_members(group);
+    uint32_t sequence = s.sup.sequence;
+    int released = writ_supervisor_release(&s.sup);
+    check(s.worker_clean && before == 2 && orphan == 1 && released == 0 && group_members(group) == 0 &&
+          s.sup.worker_group == -1 && s.sup.workers == 0 && s.sup.sequence == sequence &&
+          s.policy.live && alive(&s.c),
+          "worker_cgroup_empties_on_release", "terminal release confirms orphan exit before discarding the cgroup handles");
+    end(&s);
+    close(group);
+}
+
+static void release_retries_unconfirmed_exit(void)
+{
+    struct scenario s;
+    begin(&s, NULL, 0);
+    int original = s.w.pidfd;
+    int retained = dup(original);
+    if (retained < 0) die("keep worker pidfd for reaping after release");
+    s.sup.worker[0].pidfd = -1;
+    int failed = writ_supervisor_release(&s.sup) == -1 && errno == EIO;
+    s.sup.worker[0].pidfd = original;
+    check(failed && s.sup.contained && s.sup.failed && s.sup.workers == 1 &&
+          fcntl(original, F_GETFD) >= 0 && fcntl(s.sup.policy_pidfd, F_GETFD) >= 0 && alive(&s.w),
+          "failed_release_retains_supervisor_handles", "failed exit confirmation closes intake and retains shutdown handles");
+    retire(&s.a);
+    retire(&s.b);
+    int released = writ_supervisor_release(&s.sup);
+    if (released) die("retry supervisor release");
+    s.w.pidfd = retained;
+    s.w.borrowed = 0;
+    int killed = reaped_by_kill(&s.w);
+    check(killed && s.sup.workers == 0 && s.sup.policy_pidfd == -1 &&
+          fcntl(original, F_GETFD) == -1 && errno == EBADF,
+          "release_retry_quiesces_before_closing", "retry kills the live worker, confirms exit and closes the original handles");
+    settle(&s.w, killed);
+    end(&s);
 }
 
 static void idle_grant_expiry(void)
@@ -1630,10 +1682,10 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--role")) role_main();
     setvbuf(stdout, NULL, _IOLBF, 0);
     alarm(TIMEOUT_SECONDS);
-    if (argc < 5 || argc > 7 || argv[1][0] != '/' || argv[2][0] != '/' ||
+    if (argc < 5 || argc > 8 || argv[1][0] != '/' || argv[2][0] != '/' ||
         argv[3][0] != '/' || argv[4][0] != '/' || (argc >= 6 && argv[5][0] != '/') ||
-        (argc == 7 && argv[6][0] != '/')) {
-        fprintf(stderr, "usage: %s NODE BRIDGE MODULE FAKE [REVOKE_GROUP [DRAIN_GROUP]] (absolute)\n", argv[0]);
+        (argc >= 7 && argv[6][0] != '/') || (argc == 8 && argv[7][0] != '/')) {
+        fprintf(stderr, "usage: %s NODE BRIDGE MODULE FAKE [REVOKE_GROUP [DRAIN_GROUP [RELEASE_GROUP]]] (absolute)\n", argv[0]);
         return 1;
     }
     node = argv[1]; bridge = argv[2]; module = argv[3]; fake = argv[4];
@@ -1684,8 +1736,10 @@ int main(int argc, char **argv)
     interpreter_exit_precedes_queued_control();
     malformed_peer();
     reject_non_cgroup();
+    release_retries_unconfirmed_exit();
     if (argc >= 6) cgroup_descendant(argv[5]);
-    if (argc == 7) cgroup_drain_first(argv[6]);
+    if (argc >= 7) cgroup_drain_first(argv[6]);
+    if (argc == 8) cgroup_release(argv[7]);
 
     check(count_own_fds() == baseline, "descriptor_cleanup", "descriptor count unchanged");
     close(inheritable);

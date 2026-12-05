@@ -228,3 +228,12 @@ user service. The runner creates fresh cgroups for both scenarios and
 retains the output in `supervisor-owner.log`. A disposable Fedora 44 guest
 verified all 92 checks as UID 1000, including the orphan cleanup and the
 drain-first case. The guest used its own systemd 259.10 user manager.
+
+Terminal release is also tested with a third fresh group. The test reaps
+the registered worker, checks that its descendant remains and then calls
+release without a policy message. Release confirms the subtree is empty
+before closing its handles. A separate case supplies an invalid local
+worker pidfd, verifies that release fails and keeps the handles, then
+restores the pidfd and verifies real worker exit on retry. All 95 checks
+passed in the delegated service. Omitting cgroup cleanup on release
+failed the orphan cleanup case.

@@ -429,6 +429,13 @@ administrative roles and the unregistered child outside the group.
 Exclusive membership and migration controls remain host admission
 requirements. See the [cgroup evidence](../../verification/linux-supervisor-containment-launch/README.md#worker-cgroup-containment).
 
+`worker_cgroup_empties_on_release` verifies that terminal release confirms
+the exit of an orphan whose registered parent was already reaped.
+`failed_release_retains_supervisor_handles` and
+`release_retry_quiesces_before_closing` exercise a failed local stop and
+retry against a live worker. Release keeps the handles until exit is
+confirmed and makes no policy exchange.
+
 ### Worker exit deadline
 
 An individual drain stop uses a five-second exit wait. Poll interruptions
