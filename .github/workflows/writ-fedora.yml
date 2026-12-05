@@ -55,6 +55,27 @@ jobs:
             printf 'CPU only; ordinary proofs; no Lean verdict or native mount qualification.\n'
           } | tee "$RUNNER_TEMP/writ-fedora-logs/environment.log"
 
+      - name: Check native supervisor channels and worker lifecycle
+        run: |
+          set -euo pipefail
+          build="$RUNNER_TEMP/writ-fedora-build"
+          logs="$RUNNER_TEMP/writ-fedora-logs"
+          export TMPDIR="$build" TMP="$build" TEMP="$build"
+          {
+            test "$(id -u)" -ne 0
+            pkg-config --modversion libcrypto
+            bend hosts/linux/monitor/SupervisorDriverModule.bend -o "$build/supervisor-driver.mjs"
+            make -C contrib/native-hosts/linux OUT="$build" \
+              "$build/channel-identity-test" "$build/supervisor-channel-test" "$build/supervisor-owner-test"
+          } 2>&1 | tee "$logs/supervisor-build.log"
+          "$build/channel-identity-test" 2>&1 | tee "$logs/channel-identity.log"
+          "$build/supervisor-channel-test" 2>&1 | tee "$logs/supervisor-channel.log"
+          "$build/supervisor-owner-test" "$(command -v node)" \
+            "$GITHUB_WORKSPACE/contrib/native-hosts/runtime/supervisor-policy.mjs" \
+            "$build/supervisor-driver.mjs" \
+            "$GITHUB_WORKSPACE/contrib/native-hosts/linux/supervisor-owner-fake.mjs" \
+            2>&1 | tee "$logs/supervisor-owner.log"
+
       - name: Run Bend tests and native CPU backend
         run: |
           set -euo pipefail

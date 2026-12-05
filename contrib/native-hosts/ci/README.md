@@ -1,7 +1,8 @@
 # Disposable Fedora CI runner
 
 A push to `master` runs `Tests.bend`, its native CPU build, mount-model tests,
-the native pipe transport probe, ordinary `PROOF.bend`, and strict OpenSpec
+the native pipe transport probe, the owned-process supervisor tests,
+ordinary `PROOF.bend`, and strict OpenSpec
 validation on Fedora 44. Previously the repository had no Fedora CI lane.
 The lane does not replace the real Linux FUSE, Windows, or Genode lanes.
 
@@ -90,7 +91,12 @@ and matching GitHub runner first. If the guest has no live runner and you need
 to keep its files, set `WRIT_RUNNER_INSTANCE=writ-runner-job-<name>` in a
 user service drop-in and restart the supervisor. Both names use the same
 controller lock. The supervisor manages the selected guest and leaves the
-previous guest available for inspection.
+previous guest available for inspection. A rebuilt, stopped base can
+likewise be selected with `WRIT_RUNNER_BASE=writ-runner-base-<name>`.
+The base includes OpenSSL development headers for the supervisor test's
+synthetic signing fixture. The suite runs as the unprivileged runner
+user and requires pidfs, `SO_PASSPIDFD`, and `SO_PASSRIGHTS`. A missing
+kernel capability fails the check and leaves its diagnostic log.
 
 The native CPU check generates C and compiles it at `-O0`, matching the
 [Fedora parity run](../../../verification/linux-supervisor-containment-launch/fedora-cpu.txt).

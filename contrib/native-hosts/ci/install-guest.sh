@@ -10,7 +10,7 @@ export TMP=$TMPDIR TEMP=$TMPDIR
 export npm_config_cache=/var/cache/writ-npm
 mkdir -p "$TMPDIR" "$npm_config_cache"
 dnf -y install git curl tar gzip xz nodejs nodejs-npm gcc clang make \
-  pkgconf-pkg-config fuse3-devel libicu openssl-libs zlib libstdc++ \
+  pkgconf-pkg-config fuse3-devel libicu openssl-devel zlib libstdc++ \
   libunwind shadow-utils findutils diffutils which
 useradd --uid 1000 --create-home --shell /bin/bash runner
 mkdir -p /opt/actions-runner /opt/bend /etc/systemd/journald.conf.d
