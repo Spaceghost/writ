@@ -392,4 +392,10 @@ drain returns the exact worker stop. An unprivileged case changes the
 worker pin after signing and verifies that provisioning fails.
 The executable's loader, libraries and launch parameters remain under
 trusted host configuration.
-All 19 dedicated launch checks passed in a disposable Fedora guest.
+The launcher enters its private record directory and attaches a
+pseudoterminal before the positive launch. The worker verifies that it runs
+from `/`, has its own session and process group, and receives `ENXIO`
+from `/dev/tty`. All 19 dedicated launch checks passed in a disposable
+Fedora guest.
+Removing the working-directory reset or the session creation separately
+made the worker probe fail at the corresponding assertion.

@@ -44,6 +44,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -1169,6 +1170,10 @@ static _Noreturn void identity_worker(const char *target, const char *receipt)
     for (size_t i = 0; i < _LINUX_CAPABILITY_U32S_3; ++i)
         if (caps[i].effective || caps[i].permitted || caps[i].inheritable) _exit(22);
     if (count_own_fds() != 0 || !runs_sealed_copy("/memfd:writ-worker")) _exit(23);
+    char cwd[2];
+    if (!getcwd(cwd, sizeof cwd) || strcmp(cwd, "/")) _exit(27);
+    if (getsid(0) != getpid() || getpgrp() != getpid() ||
+        open("/dev/tty", O_RDWR | O_CLOEXEC) >= 0 || errno != ENXIO) _exit(28);
     int group = open(target, O_PATH | O_DIRECTORY | O_CLOEXEC);
     if (group < 0) _exit(24);
     if (openat(group, "cgroup.procs", O_WRONLY | O_CLOEXEC) >= 0 || errno != EACCES ||
@@ -1176,6 +1181,21 @@ static _Noreturn void identity_worker(const char *target, const char *receipt)
     if (close(group)) _exit(26);
     raise(SIGSTOP);
     for (;;) pause();
+}
+
+/* Give the launcher a real controlling tty that the worker could open
+   if it kept the launcher's session. The master stays open through exec. */
+static int attach_fixture_tty(void)
+{
+    if (getsid(0) != getpid() && setsid() < 0) die("create launcher session");
+    int master = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
+    if (master < 0 || grantpt(master) || unlockpt(master)) die("create launcher pty");
+    int slave = ioctl(master, TIOCGPTPEER, O_RDWR | O_NOCTTY | O_CLOEXEC);
+    if (slave < 0 || fchown(slave, TEST_WORKER_ID, TEST_WORKER_ID) ||
+        ioctl(slave, TIOCSCTTY, 0) || close(slave)) die("attach launcher tty");
+    int tty = open("/dev/tty", O_RDWR | O_CLOEXEC);
+    if (tty < 0 || close(tty)) die("verify launcher tty");
+    return master;
 }
 
 struct activation_exit { struct script *clock; int pidfd; };
@@ -1268,6 +1288,13 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
     int receipt_fd = mkostemp(receipt, O_CLOEXEC);
     if (receipt_fd < 0 || fchown(receipt_fd, TEST_WORKER_ID, TEST_WORKER_ID)) die("create worker execution receipt");
 
+    int cwd = -1, tty = -1;
+    if (replace_path) {
+        cwd = open(".", O_PATH | O_DIRECTORY | O_CLOEXEC);
+        if (cwd < 0 || fchdir(records)) die("supply launcher working directory");
+        tty = attach_fixture_tty();
+    }
+
     /* Even a preopened writable migration control must not reach the worker. */
     int control = openat(target, "cgroup.procs", O_WRONLY | O_CLOEXEC);
     int stdin_copy = fcntl(STDIN_FILENO, F_DUPFD_CLOEXEC, 3);
@@ -1283,6 +1310,7 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
     injected_start_error = 0;
     watch_start_policy_wait = 0;
     if (dup2(stdin_copy, STDIN_FILENO) < 0 || close(stdin_copy) || close(control)) die("restore supervisor stdin");
+    if (cwd >= 0 && (fchdir(cwd) || close(cwd))) die("restore supervisor working directory");
     if (pidfd >= 0) s.w = (struct child){ pidfd, -1, 1 };
     struct stat ran;
     if (start_error == EPERM || start_error == ESTALE) {
@@ -1311,11 +1339,15 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
         check(info.si_code == CLD_STOPPED && s.clock.next == sample_count && s.sup.sequence == sample_count &&
               group_members(group) == 1 && group_members(target) == 0 && !fstat(receipt_fd, &ran) && ran.st_size == 1,
               sample_count == 2 ? "worker_identity_denies_cgroup_controls" : "worker_activation_rechecks_current_clock",
-              detail ? detail : "worker executes the sealed program after its source changes and inherits no handles");
+              detail ? detail : "worker executes the sealed image with no inherited handles, working directory, or tty");
         if (info.si_code != CLD_STOPPED) fprintf(stderr, "isolated worker probe exit %d\n", info.si_status);
     }
     end(&s);
     retire(&existing);
+    /* Closing the pty master can send SIGHUP to the launcher. */
+    if (tty >= 0) {
+        if (signal(SIGHUP, SIG_IGN) == SIG_ERR || close(tty)) die("close launcher tty");
+    }
     if (close(receipt_fd) || unlink(receipt)) die("remove worker execution receipt");
     close(group);
     close(target);

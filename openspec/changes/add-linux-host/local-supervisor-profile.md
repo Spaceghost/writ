@@ -334,8 +334,8 @@ provisions the administrative roles. The host owns the ELF interpreter and
 libraries and the argument and environment policy. The worker enters the cgroup at clone time,
 clears supplementary groups and capabilities, enables `no_new_privs`,
 re-arms the parent-death signal and checks the launch thread's pidfd. It
-closes inherited descriptors before executing its
-program. Before execution it checks `cgroup.procs` and `cgroup.threads`
+starts in its filesystem root and a new session without a controlling
+terminal. It closes inherited descriptors on exec. Before execution it checks `cgroup.procs` and `cgroup.threads`
 on the supplied group and each ancestor in the same mount under the final
 worker credentials, and exits if write denial cannot be confirmed.
 The dedicated launch waits on a close-on-exec socket. After the trusted

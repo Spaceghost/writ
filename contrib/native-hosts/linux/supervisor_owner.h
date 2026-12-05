@@ -182,7 +182,9 @@ int writ_supervisor_set_worker_program(struct writ_supervisor *s, int dirfd, con
    clone3, so no handler of the caller runs in the child; the child then gets
    default dispositions, PR_SET_PDEATHSIG SIGKILL (it dies with this thread),
    an empty signal mask and only descriptors 0 to 2, or no inherited
-   descriptors in dedicated-identity mode. On success returns the
+   descriptors in dedicated-identity mode. A dedicated worker starts in
+   its filesystem root in its own session, with no inherited controlling
+   terminal. On success returns the
    pidfd, which the supervisor owns: the caller may poll and waitid on it but
    must not close it; writ_supervisor_release closes it. Sets `*pid`; the
    caller reaps the child. -1 with EPERM (not provisioned, or contained,

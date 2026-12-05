@@ -287,6 +287,9 @@ static _Noreturn void exec_child(pid_t parent, const char *path, char *const arg
         int ready = poll(&launcher, 1, 0);
         if (ready > 0) errno = ESRCH;
         if (ready != 0) child_failed(status);
+        /* A working directory and a controlling tty are inherited even
+           when every descriptor is marked close-on-exec. */
+        if (chdir("/") || setsid() < 0) child_failed(status);
         if (!worker_migration_controls_protected(worker->group)) { errno = EACCES; child_failed(status); }
     }
     sigset_t none;
