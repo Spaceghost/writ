@@ -62,6 +62,14 @@ exactly the two new cases failed. Outside those cases the wrappers call
 the real system functions, including during the existing pidfd drain
 tests. The Bend inputs for the recorded Fedora CPU run match this change.
 
+Containment now uses the same five-second wait budget for the optional
+cgroup and every worker pidfd. An individual drain stop keeps its own
+budget. In a real revoke of an instance with two workers, the test clock
+advances three seconds at the first pidfd poll. The second poll receives
+two seconds, and both polls observe real exits. A variant that restores a
+fresh wait for each worker failed this check. All 92 native checks passed
+in the delegated cgroup service, including both subtree cleanup scenarios.
+
 ## Registered worker quiescence on CONTROL
 
 A valid containment reply from the synthetic Bend owner now makes the

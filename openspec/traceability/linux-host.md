@@ -431,11 +431,14 @@ requirements. See the [cgroup evidence](../../verification/linux-supervisor-cont
 
 ### Worker exit deadline
 
-Each stop uses a five-second exit wait. Poll interruptions consume that
-worker's original wait budget. `worker_exit_interrupts_keep_deadline`
+An individual drain stop uses a five-second exit wait. Poll interruptions
+consume the original budget. `worker_exit_interrupts_keep_deadline`
 scripts two interruptions and checks expiry without a third poll.
 `worker_exit_after_interrupt` scripts an exit within the remaining time.
-The existing driver cases observe real exits through pidfds. See the
+`containment_shares_wait_budget` advances monotonic time by three seconds
+after the first worker poll and checks that two seconds remain for the
+second. Both pidfds report real exits. The optional cgroup consumes the
+same budget during containment. See the
 [native worker exit checks](../../verification/linux-supervisor-containment-launch/README.md#worker-exit-deadline).
 
 ## Synthetic Rendezvous owner (LH-012, LH-013, LH-015 and LH-016)

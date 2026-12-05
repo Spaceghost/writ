@@ -1334,6 +1334,11 @@ covers native containment of an orphaned descendant in a dedicated
 cgroup. All 91 native checks pass in the delegated test service.
 Removing the group signal fails three checks.
 
+The [worker exit deadline record](verification/linux-supervisor-containment-launch/README.md#worker-exit-deadline)
+covers the shared containment wait budget for the optional cgroup and all
+worker pidfds. All 92 native checks pass in the delegated test service.
+Restoring a fresh wait per worker fails the two-worker timing check.
+
 The [linear stored-approval lookup record](verification/issuance-linear-lookup/README.md)
 replaces a quadratic duplicate scan in `Issuance.find_stored` with one pass
 that returns the same answer for every list. Six direct lookup checks and two

@@ -795,24 +795,33 @@ static int64_t stop_clock_ms(void)
     return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
 }
 
+static int stop_wait_remaining(int64_t started)
+{
+    if (started < 0) return 0;
+    int64_t now = stop_clock_ms();
+    if (now < started || now - started >= STOP_WAIT_MILLISECONDS) return 0;
+    return STOP_WAIT_MILLISECONDS - (int)(now - started);
+}
+
+static int wait_worker_exit(int pidfd, int64_t started)
+{
+    if (pidfd < 0) return -1;
+    struct pollfd p = { .fd = pidfd, .events = POLLIN };
+    int remaining;
+    while ((remaining = stop_wait_remaining(started)) > 0) {
+        int ready = poll(&p, 1, remaining);
+        if (ready >= 0 || errno != EINTR)
+            return ready == 1 && (p.revents & POLLIN) ? 0 : -1;
+    }
+    return -1;
+}
+
 #ifndef WRIT_OWNER_TESTING
 static
 #endif
 int writ_owner_wait_worker_exit(int pidfd)
 {
-    int64_t started = stop_clock_ms();
-    if (started < 0) return -1;
-    int64_t remaining = STOP_WAIT_MILLISECONDS;
-    struct pollfd p = { .fd = pidfd, .events = POLLIN };
-    while (remaining > 0) {
-        int ready = poll(&p, 1, (int)remaining);
-        if (ready >= 0 || errno != EINTR)
-            return ready == 1 && (p.revents & POLLIN) ? 0 : -1;
-        int64_t now = stop_clock_ms();
-        if (now < started) return -1;
-        remaining = STOP_WAIT_MILLISECONDS - (now - started);
-    }
-    return -1;
+    return wait_worker_exit(pidfd, stop_clock_ms());
 }
 
 static int signal_worker_exit(int pidfd)
@@ -822,24 +831,22 @@ static int signal_worker_exit(int pidfd)
     return 0;
 }
 
-static int wait_group_empty(int fd)
+static int wait_group_empty(int fd, int64_t started)
 {
-    int64_t started = stop_clock_ms();
-    if (started < 0) return -1;
     struct pollfd events = { .fd = fd, .events = POLLPRI | POLLERR };
     for (;;) {
         int populated = group_populated(fd);
         if (populated <= 0) return populated;
-        int64_t now = stop_clock_ms();
-        if (now < started || now - started >= STOP_WAIT_MILLISECONDS) return -1;
-        int ready = poll(&events, 1, (int)(STOP_WAIT_MILLISECONDS - (now - started)));
+        int remaining = stop_wait_remaining(started);
+        if (!remaining) return -1;
+        int ready = poll(&events, 1, remaining);
         if (ready < 0 && errno != EINTR) return -1;
         if (ready == 0 || (events.revents & POLLNVAL)) return -1;
     }
 }
 
-/* Send every signal before waiting. Keep the pidfds and their policy
-   identities for any later drain and for the caller to reap. */
+/* Send every signal before waiting. All exit checks share one wait budget.
+   Keep the pidfds and identities for later drain and reaping. */
 static int contain_workers(struct writ_supervisor *s)
 {
     s->worker_shutdown_started = 1;
@@ -847,9 +854,10 @@ static int contain_workers(struct writ_supervisor *s)
     if (s->worker_group_kill >= 0 && write(s->worker_group_kill, "1", 1) != 1) failed = 1;
     for (size_t i = 0; i < s->workers; ++i)
         if (signal_worker_exit(s->worker[i].pidfd)) failed = 1;
-    if (s->worker_group_events >= 0 && wait_group_empty(s->worker_group_events)) failed = 1;
+    int64_t started = stop_clock_ms();
+    if (s->worker_group_events >= 0 && wait_group_empty(s->worker_group_events, started)) failed = 1;
     for (size_t i = 0; i < s->workers; ++i)
-        if (writ_owner_wait_worker_exit(s->worker[i].pidfd)) failed = 1;
+        if (wait_worker_exit(s->worker[i].pidfd, started)) failed = 1;
     return failed ? -1 : 0;
 }
 

@@ -1480,6 +1480,11 @@ static struct {
     int timeouts[2];
 } exit_wait;
 
+static struct {
+    int active;
+    int first, second;
+    int first_timeout, second_timeout;
+} containment_wait;
 
 int __real_clock_gettime(clockid_t clock, struct timespec *time);
 int __wrap_clock_gettime(clockid_t clock, struct timespec *time)
@@ -1489,8 +1494,12 @@ int __wrap_clock_gettime(clockid_t clock, struct timespec *time)
         *time = (struct timespec){ .tv_sec = 100, .tv_nsec = 875000000 };
         return 0;
     }
+    if (containment_wait.active && clock == CLOCK_MONOTONIC) {
+        *time = (struct timespec){ .tv_sec = containment_wait.first_timeout ? 23 : 20 };
+        return 0;
+    }
     if (!exit_wait.active || clock != CLOCK_MONOTONIC) return __real_clock_gettime(clock, time);
-    const time_t seconds[] = { 20, 23, 25 };
+    const time_t seconds[] = { 20, 20, 23, 25 };
     if (exit_wait.clocks >= sizeof seconds / sizeof seconds[0]) {
         errno = EIO;
         return -1;
@@ -1549,6 +1558,10 @@ static void clock_timer_failure(int clock_error)
 int __real_poll(struct pollfd *fds, nfds_t count, int timeout);
 int __wrap_poll(struct pollfd *fds, nfds_t count, int timeout)
 {
+    if (containment_wait.active && count == 1 && fds[0].events == POLLIN) {
+        if (fds[0].fd == containment_wait.first) containment_wait.first_timeout = timeout;
+        if (fds[0].fd == containment_wait.second) containment_wait.second_timeout = timeout;
+    }
     if (!exit_wait.active) return __real_poll(fds, count, timeout);
     if (count != 1 || fds[0].fd != 42 || fds[0].events != POLLIN || exit_wait.polls >= 2) {
         errno = EINVAL;
@@ -1568,7 +1581,7 @@ static void interrupted_exit_wait(void)
     exit_wait.active = 1;
     int result = writ_owner_wait_worker_exit(42);
     exit_wait.active = 0;
-    check(result == -1 && exit_wait.clocks == 3 && exit_wait.polls == 2 &&
+    check(result == -1 && exit_wait.clocks == 4 && exit_wait.polls == 2 &&
           exit_wait.timeouts[0] == 5000 && exit_wait.timeouts[1] == 2000,
           "worker_exit_interrupts_keep_deadline", "interrupts at 3s and 5s leave 2s then no wait");
 
@@ -1577,9 +1590,30 @@ static void interrupted_exit_wait(void)
     exit_wait.ready_on_retry = 1;
     result = writ_owner_wait_worker_exit(42);
     exit_wait.active = 0;
-    check(result == 0 && exit_wait.clocks == 2 && exit_wait.polls == 2 &&
+    check(result == 0 && exit_wait.clocks == 3 && exit_wait.polls == 2 &&
           exit_wait.timeouts[0] == 5000 && exit_wait.timeouts[1] == 2000,
           "worker_exit_after_interrupt", "a readable pidfd within the remaining 2s succeeds");
+}
+
+static void containment_shares_wait_budget(void)
+{
+    const struct writ_clock_sample sample = at(111);
+    struct scenario s;
+    begin(&s, &sample, 1);
+    int extra_clean = 0;
+    struct child extra = launch(&s.sup, 7, &extra_clean);
+    command(&s.a, 'r', "A revoke with two workers");
+    struct writ_owner_reply r;
+    containment_wait.first = s.w.pidfd;
+    containment_wait.second = extra.pidfd;
+    containment_wait.active = 1;
+    int applied = serve(&s, &r) == 0 && is(&r, WRIT_OWNER_REVOKE_APPLIED, 1, 0);
+    containment_wait.active = 0;
+    check(applied && extra_clean && !alive(&s.w) && !alive(&extra) &&
+          containment_wait.first_timeout == 5000 && containment_wait.second_timeout == 2000,
+          "containment_shares_wait_budget", "three seconds on the first exit leaves two seconds for the second");
+    retire(&extra);
+    end(&s);
 }
 
 static void boottime(void)
@@ -1633,6 +1667,7 @@ int main(int argc, char **argv)
     provisioning();
     boottime();
     interrupted_exit_wait();
+    containment_shares_wait_budget();
     ordered_revocation();
     approval_submission();
     regressing_clock();
