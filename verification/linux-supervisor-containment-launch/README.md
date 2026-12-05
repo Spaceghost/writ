@@ -81,3 +81,23 @@ remain outside this coverage.
 All 72 native supervisor checks passed. A variant that visited only the
 first registration failed exactly the multi-worker and incomplete-stop
 checks. See [the captured cases](registered-worker-quiescence.txt).
+
+## Registered worker shutdown on fail-stop
+
+After an interpreter loss or a malformed reply, the driver independently
+stops its registered workers as local cleanup. It attempts shutdown once,
+bounds each exit wait, retains the registrations, and returns the
+original failure. A second request cannot replay the failed exchange.
+The interpreter-loss test runs two registered workers. Both exit before
+the failed call returns. The two role processes and an unregistered
+child survive.
+
+The malformed peer checks cover the same native cleanup. They still
+reject protocol effects and verify that only registered workers are
+affected. This path covers failures observed by the driver. Detection
+during silence, recovery of the issuer, and containment of worker
+descendants remain open.
+
+All 73 native supervisor checks passed. Disabling the emergency worker
+shutdown failed seven checks, including interpreter loss and malformed
+replies. See the [captured cases](fail-stop-workers.txt).

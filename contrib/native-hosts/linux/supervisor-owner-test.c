@@ -801,6 +801,8 @@ static void interpreter_loss(void)
     struct scenario s;
     begin(&s, samples, 1);
     struct writ_owner_reply r;
+    int extra_clean = 0;
+    struct child extra = launch(&s.sup, 7, &extra_clean);
     if (kill(s.policy.pid, SIGKILL)) die("kill own interpreter");
     command(&s.a, 'r', "A revoke");
     int lost = serve(&s, &r) == -1 && s.sup.failed && s.sup.contained;
@@ -810,13 +812,16 @@ static void interpreter_loss(void)
     pid_t pid;
     errno = 0;
     int no_launch = writ_supervisor_launch_worker(&s.sup, 2, "/proc/self/exe", argv, envp, &pid) == -1 &&
-                    errno == EPERM && s.sup.workers == 1;
+                    errno == EPERM && s.sup.workers == 2;
     int started = 1;
     errno = 0;
     struct child role = launch_role(&s.sup, 3, s.channel, &r, &started);
     no_launch = no_launch && role.pidfd < 0 && errno == EPERM && !started && s.sup.roles.count == 2;
-    check(lost && writ_supervisor_drain(&s.sup, &r) == -1 && s.sup.sequence == sequence && alive(&s.w) && no_launch,
-          "interpreter_loss_fail_stop", "killed interpreter: fail-stop, later DRAIN not sent, no replay, no further worker or role launch (EPERM)");
+    check(lost && writ_supervisor_drain(&s.sup, &r) == -1 && s.sup.sequence == sequence && no_launch,
+          "interpreter_loss_fail_stop", "killed interpreter: fail-stop, no DRAIN, no further worker or role launch");
+    check(extra_clean && !alive(&s.w) && !alive(&extra) && alive(&s.a) && alive(&s.b) && alive(&s.c),
+          "interpreter_loss_quiesces_workers", "both registered workers exited, administrative roles and unregistered child survived");
+    retire(&extra);
     end(&s);
 }
 
@@ -1159,8 +1164,8 @@ static void provision_formatting(void)
           "frame_provision_exact", "mode, links, owner and euid by number; links saturate; 4097 bytes refused");
 }
 
-/* Against the malformed peer: each reply the owner never sends is fail-stop,
-   kills the interpreter and signals no worker. */
+/* A malformed reply triggers local fail-stop. Only registered workers
+   get shut down, regardless of any effects printed by the peer. */
 static int peer_fails_stop(char sender, uint32_t role_seen, int drain, const char *name, const char *detail)
 {
     const struct writ_clock_sample samples[] = { at(111) };
@@ -1177,7 +1182,8 @@ static int peer_fails_stop(char sender, uint32_t role_seen, int drain, const cha
         failed = serve(&s, &r) == -1;
     }
     int dead = interpreter_killed(&s);
-    int ok = failed && s.sup.failed && s.sup.contained && dead && alive(&s.w);
+    int ok = failed && s.sup.failed && s.sup.contained && dead &&
+             !alive(&s.w) && alive(&s.a) && alive(&s.b) && alive(&s.c);
     check(ok, name, detail);
     end(&s);
     return ok;
@@ -1242,11 +1248,11 @@ static void malformed_peer(void)
     peer_role_fails_stop(9, "peer_role_contains", "ROLE_ADMITTED requiring containment: fail-stop, nothing started");
     role_exec_failure();
     peer_fails_stop('a', 1, 0, "peer_wrong_operation_outcome", "SERVED for CONTROL: fail-stop, interpreter killed");
-    peer_fails_stop('b', 2, 0, "peer_control_effect", "control reply with S1: fail-stop, no worker signalled");
+    peer_fails_stop('b', 2, 0, "peer_control_effect", "control reply with S1: fail-stop, shutdown of registered workers");
     peer_fails_stop('b', 3, 0, "peer_interpreter_error", "interpreter ERROR: fail-stop, interpreter killed");
-    peer_fails_stop('b', 4, 0, "peer_control_false_containment", "REVOKE_REFUSED with containment: fail-stop, worker untouched");
-    peer_fails_stop('b', 5, 0, "peer_control_missing_containment", "REVOKE_APPLIED without containment: fail-stop, worker untouched");
-    peer_fails_stop('a', 0, 1, "peer_drain_wrong_outcome", "REVOKE_APPLIED for DRAIN: fail-stop, no worker signalled");
+    peer_fails_stop('b', 4, 0, "peer_control_false_containment", "REVOKE_REFUSED with containment: fail-stop, shutdown of registered workers");
+    peer_fails_stop('b', 5, 0, "peer_control_missing_containment", "REVOKE_APPLIED without containment: fail-stop, shutdown of registered workers");
+    peer_fails_stop('a', 0, 1, "peer_drain_wrong_outcome", "REVOKE_APPLIED for DRAIN: fail-stop, shutdown of registered workers");
 }
 
 static void reply_decoding(void)

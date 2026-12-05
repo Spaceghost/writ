@@ -1304,6 +1304,11 @@ retaining their registrations for drain. All 72 native supervisor checks
 pass. A first-worker-only variant fails both checks that require a later
 worker to exit.
 
+The [driver fail-stop record](verification/linux-supervisor-containment-launch/README.md#registered-worker-shutdown-on-fail-stop)
+covers registered worker shutdown after interpreter loss and invalid
+replies. All 73 native supervisor checks pass. Removing local worker
+shutdown fails seven checks.
+
 The [linear stored-approval lookup record](verification/issuance-linear-lookup/README.md)
 replaces a quadratic duplicate scan in `Issuance.find_stored` with one pass
 that returns the same answer for every list. Six direct lookup checks and two

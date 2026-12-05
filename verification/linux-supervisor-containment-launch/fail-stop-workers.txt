@@ -1,0 +1,16 @@
+PASS interpreter_loss_fail_stop: killed interpreter: fail-stop, no DRAIN, no further worker or role launch
+PASS interpreter_loss_quiesces_workers: both registered workers exited, administrative roles and unregistered child survived
+PASS peer_role_contains: ROLE_ADMITTED requiring containment: fail-stop, nothing started
+PASS peer_control_effect: control reply with S1: fail-stop, shutdown of registered workers
+PASS peer_control_false_containment: REVOKE_REFUSED with containment: fail-stop, shutdown of registered workers
+PASS peer_control_missing_containment: REVOKE_APPLIED without containment: fail-stop, shutdown of registered workers
+PASS peer_drain_wrong_outcome: REVOKE_APPLIED for DRAIN: fail-stop, shutdown of registered workers
+RESULT PASS (0 failures)
+FAIL interpreter_loss_quiesces_workers: both registered workers exited, administrative roles and unregistered child survived
+FAIL peer_wrong_operation_outcome: SERVED for CONTROL: fail-stop, interpreter killed
+FAIL peer_control_effect: control reply with S1: fail-stop, shutdown of registered workers
+FAIL peer_interpreter_error: interpreter ERROR: fail-stop, interpreter killed
+FAIL peer_control_false_containment: REVOKE_REFUSED with containment: fail-stop, shutdown of registered workers
+FAIL peer_control_missing_containment: REVOKE_APPLIED without containment: fail-stop, shutdown of registered workers
+FAIL peer_drain_wrong_outcome: REVOKE_APPLIED for DRAIN: fail-stop, shutdown of registered workers
+RESULT FAIL (7 failures)

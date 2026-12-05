@@ -11,8 +11,9 @@
    still applies the returned StopEffects to their exact registrations.
    Any other effect, an unregistered worker, a malformed or
    out-of-sequence reply, or an interpreter failure is fail-stop: the driver
-   marks itself failed and contained, kills the interpreter and sends nothing
-   further. A reply outcome that does not belong to the operation sent is
+   marks itself failed and contained, kills the interpreter and attempts
+   shutdown of its registered workers once using the retained pidfds. It
+   sends nothing further. A reply outcome that does not belong to the operation sent is
    also fail-stop. The caller
    ignores SIGPIPE so a dead interpreter is a failed write.
 
@@ -112,6 +113,7 @@ struct writ_supervisor {
     int provisioned;                   /* PROVISIONED was received */
     int contained;                     /* sticky: some reply required containment */
     int failed;                        /* sticky: fail-stop, nothing more is sent */
+    int worker_shutdown_started;       /* native containment was attempted */
 };
 
 /* Prepares `s` over a started interpreter. Returns 0. */

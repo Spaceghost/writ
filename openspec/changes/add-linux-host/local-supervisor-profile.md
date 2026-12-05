@@ -290,7 +290,10 @@ also require containment. On a valid CONTROL containment reply, the native
 driver refuses further worker launch, signals all registered worker pidfds,
 and confirms their exit before acknowledging the reply. It retains the
 registrations for the drain and keeps the provisioned administrative role
-path available for cleanup.
+path available for cleanup. If a call loses its interpreter or receives
+an invalid reply, the driver fails the call and independently attempts
+one bounded shutdown of the registered workers. It does not replay the
+failed policy exchange or acknowledge any stop effects from it.
 A trusted drain can then retire recorded roots using
 `HostPublication.revoke`, returning only each call's actual new `StopEffects`
 and retaining the history. Failed or incomplete drain does not reopen the

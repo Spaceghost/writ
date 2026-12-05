@@ -363,6 +363,17 @@ first pidfd and verifies that a later valid worker still exits and the call
 fails. Inconsistent containment flags fail without applying a worker stop.
 See the [native evidence](../../verification/linux-supervisor-containment-launch/README.md#registered-worker-quiescence-on-control).
 
+### Registered worker shutdown on driver failure
+
+A failed interpreter exchange or an invalid reply triggers one local
+shutdown attempt over the retained worker pidfds. The original call
+still fails and subsequent calls send no frames. The two-worker
+interpreter-loss case leaves the administrative roles and an
+unregistered child alive. The malformed peer cases still reject the
+claimed effects. This starts when the driver observes the failure.
+Continuous lifetime monitoring and recovery remain host work.
+See the [native cases](../../verification/linux-supervisor-containment-launch/README.md#registered-worker-shutdown-on-fail-stop).
+
 ### Worker exit deadline
 
 Each stop uses a five-second exit wait. Poll interruptions consume that

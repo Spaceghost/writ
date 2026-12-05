@@ -259,13 +259,19 @@ int writ_owner_decode(char *line, uint32_t sequence, struct writ_owner_reply *re
     return decode_effects(field[4], reply);
 }
 
-/* Fail-stop also kills the interpreter: nothing may exchange with it again. */
+static int contain_workers(struct writ_supervisor *s);
+
+/* Once the owner is lost, close the interpreter and make one bounded native
+   shutdown attempt. No reply from the failed exchange authorizes an effect. */
 static int fail_stop(struct writ_supervisor *s)
 {
     int saved = errno;
-    s->failed = 1;
-    s->contained = 1;
-    if (s->policy) writ_policy_abandon(s->policy);
+    if (!s->failed) {
+        s->failed = 1;
+        s->contained = 1;
+        if (s->policy) writ_policy_abandon(s->policy);
+        if (!s->worker_shutdown_started) (void)contain_workers(s);
+    }
     errno = saved;
     return -1;
 }
@@ -432,8 +438,6 @@ int writ_supervisor_provision(struct writ_supervisor *s, int dirfd, const char *
     return 0;
 }
 
-static int contain_workers(struct writ_supervisor *s);
-
 int writ_supervisor_control(struct writ_supervisor *s, const struct writ_channel_record *record,
                             struct writ_owner_reply *reply)
 {
@@ -449,7 +453,8 @@ int writ_supervisor_control(struct writ_supervisor *s, const struct writ_channel
         errno = EPROTO;
         return fail_stop(s);
     }
-    if (reply->contain && contain_workers(s)) return fail_stop(s);
+    if (reply->contain && !s->worker_shutdown_started && contain_workers(s))
+        return fail_stop(s);
     return 0;
 }
 
@@ -669,11 +674,11 @@ static int signal_worker_exit(int pidfd)
     return 0;
 }
 
-/* Apply the accepted instance directive to its registered worker processes.
-   Send every signal before waiting. Keep the pidfds and their policy
-   identities for the independent drain and for the caller to reap. */
+/* Send every signal before waiting. Keep the pidfds and their policy
+   identities for any later drain and for the caller to reap. */
 static int contain_workers(struct writ_supervisor *s)
 {
+    s->worker_shutdown_started = 1;
     int failed = 0;
     for (size_t i = 0; i < s->workers; ++i)
         if (signal_worker_exit(s->worker[i].pidfd)) failed = 1;
