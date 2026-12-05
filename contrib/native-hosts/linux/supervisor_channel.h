@@ -17,7 +17,13 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <sys/socket.h>
 #include <sys/types.h>
+
+/* Use the kernel ancillary type when libc's headers predate it. */
+#ifndef SCM_PIDFD
+#define SCM_PIDFD 0x04
+#endif
 
 #define WRIT_CHANNEL_PAYLOAD_MAX 4096
 #define WRIT_CHANNEL_ROLES 8

@@ -31,7 +31,7 @@ def programs() -> SR.Programs:
   SR.Program{1n, abc_digest(), SR.Program{2n, empty_digest(), SR.NoPrograms{}}}
 
 def canary() -> SP.Record:
-  SP.Record{2, TF.stamp(), OT.roles(), IT.directory(), IT.placements(), programs()}
+  SP.Record{2, TF.stamp(), OT.roles(), IT.directory(), IT.placements(), programs(), None{}}
 
 # `canary()` as the C test writes it (supervisor-owner-test.c), in hex.
 def canary_hex() -> String:
@@ -119,7 +119,7 @@ def fault_is(found: Maybe<&2, SP.ProvisionError>, expected: SP.ProvisionError) -
 def refused_with(installed: SP.Installed, expected: SP.ProvisionError) -> Bool:
   match installed:
     case SP.Refused{reason}: error_equal(reason, expected)
-    case SP.Installed{_, _, _}: False{}
+    case SP.Installed{_, _, _, _}: False{}
 
 # Body checks, applied as `install` applies them once the signature verified.
 def bytes_refused(bytes: +List<U32>, expected: SP.ProvisionError) -> Bool:
@@ -154,10 +154,10 @@ def pins(+installed: SR.Programs, +index: Nat, want: SR.Digest) -> Bool:
 
 def installed_canary(installed: SP.Installed) -> Bool:
   match installed:
-    case SP.Installed{+roles, +installed_programs, +root}:
+    case SP.Installed{+roles, +installed_programs, +root, None{}}:
       SP.same_root(root, IT.initial()) && Iss.valid(root) && names(roles, 1n, 101n) && names(roles, 2n, 102n)
         && unattributed(roles, 3n) && pins(installed_programs, 1n, abc_digest()) && pins(installed_programs, 2n, empty_digest())
-    case SP.Refused{_}: False{}
+    case _: False{}
 
 def hex_is(hexed: Maybe<&2, +List<U32>>, +bytes: +List<U32>) -> Bool:
   match hexed:
@@ -231,7 +231,8 @@ def byte_faults() -> Bool:
   bytes_refused(SP.words_bytes([2, 1, 2, 3, 0, 0, 0]), SP.RecordVersion{}) &&
   bytes_refused(SP.words_bytes([3, 1, 2, 3, 0, 0, 0, 0]), SP.RecordVersion{}) &&
   bytes_refused(SP.words_bytes([5, 2, 1, 2, 3, 0, 0, 0]), SP.RecordLength{}) &&
-  bytes_refused([6, 0, 0, 0], SP.RecordVersion{}) &&
+  bytes_refused([6, 0, 0, 0], SP.RecordLength{}) &&
+  bytes_refused([7, 0, 0, 0], SP.RecordVersion{}) &&
   bytes_refused([4, 0, 0, 0], SP.RecordLength{}) &&
   bytes_refused([], SP.RecordLength{})
 
@@ -264,10 +265,28 @@ def word_faults() -> Bool:
   program_words_faults()
 
 def with_roles(roles: C.RoleMap) -> SP.Record:
-  SP.Record{2, TF.stamp(), roles, IT.directory(), IT.placements(), programs()}
+  SP.Record{2, TF.stamp(), roles, IT.directory(), IT.placements(), programs(), None{}}
 
 def with_programs(given: SR.Programs) -> SP.Record:
-  SP.Record{2, TF.stamp(), OT.roles(), IT.directory(), IT.placements(), given}
+  SP.Record{2, TF.stamp(), OT.roles(), IT.directory(), IT.placements(), given, None{}}
+
+def source_record(sources: T.Objects) -> SP.Record:
+  SP.Record{2, TF.stamp(), OT.roles(), IT.directory(), IT.placements(),
+    SR.WorkerProgram{abc_digest(), programs()}, Some{SP.InputPin{sources, empty_digest()}}}
+
+def source_installed(installed: SP.Installed) -> Bool:
+  match installed:
+    case SP.Installed{_, programs, _, Some{SP.InputPin{sources, digest}}}:
+      T.Objects.equal(sources, T.Plan.sources(IT.plan_two())) && SR.digest_equal(digest, empty_digest())
+        && pinned_is(SR.worker_pin(programs), abc_digest())
+    case _: False{}
+
+def source_records() -> Bool:
+  source_installed(SP.install_body(floor(), SP.encode(source_record(T.Plan.sources(IT.plan_two()))))) &&
+  record_refused(source_record(T.OEnd{}), SP.RecordLength{}) &&
+  record_refused(SP.Record{2, TF.stamp(), OT.roles(), IT.directory(), IT.placements(), programs(),
+    Some{SP.InputPin{T.Plan.sources(IT.plan_two()), empty_digest()}}}, SP.RecordVersion{}) &&
+  bytes_refused(SP.words_bytes([6, 1, 2, 3, 4, 5, 6, 7, 8, 1, 2, 3, 4, 5, 6, 7, 8, 2, 10, 4]), SP.RecordLength{})
 
 def one(+index: Nat, rest: SR.Programs) -> SR.Programs:
   SR.Program{index, abc_digest(), rest}
@@ -287,20 +306,20 @@ def consistency() -> Bool:
   record_refused(with_roles(C.NoRoles{}), SP.RolesEmpty{}) &&
   record_refused(with_roles(C.Role{1n, Iss.Principal{101n}, C.Role{2n, Iss.Principal{999n}, C.NoRoles{}}}), SP.RoleWithoutAuthority{}) &&
   record_refused(SP.Record{2, TF.stamp(), OT.roles(), IT.directory(),
-    Iss.Placements{Iss.SourceAt{TF.source_object(), IT.read9()}, IT.placements()}, programs()}, SP.PlacementsInvalid{}) &&
+    Iss.Placements{Iss.SourceAt{TF.source_object(), IT.read9()}, IT.placements()}, programs(), None{}}, SP.PlacementsInvalid{}) &&
   program_consistency() &&
   installed_canary(SP.install_body(floor(), SP.encode(with_roles(OT.roles()))))
 
 def adopted_roles(adoption: SP.Adoption) -> Bool:
   match adoption:
-    case SP.Adopted{O.Owner{+roles, _}, +adopted_programs}:
+    case SP.Adopted{O.Owner{+roles, _}, +adopted_programs, None{}}:
       names(roles, 1n, 101n) && names(roles, 2n, 102n) && pins(adopted_programs, 2n, empty_digest())
-    case SP.NotAdopted{_}: False{}
+    case _: False{}
 
 def not_adopted(adoption: SP.Adoption, expected: SP.ProvisionError) -> Bool:
   match adoption:
     case SP.NotAdopted{reason}: error_equal(reason, expected)
-    case SP.Adopted{_, _}: False{}
+    case SP.Adopted{_, _, _}: False{}
 
 def install_record(record: SP.Record) -> SP.Installed:
   SP.install_body(floor(), SP.encode(record))
@@ -309,11 +328,11 @@ def adoption(+s: JO.Stages) -> Bool:
   +running = JO.stage_running(s)
   adopted_roles(SP.adopt(running, install_record(canary()))) &&
   not_adopted(SP.adopt(running, install_record(SP.Record{2, TF.stamp(), C.Role{1n, Iss.Principal{102n}, C.NoRoles{}},
-    IT.directory_without_source(), IT.placements(), one(1n, SR.NoPrograms{})})), SP.IssuerMismatch{}) &&
-  not_adopted(SP.adopt(running, install_record(SP.Record{2, T.Stamp{1n, 2n, 4n}, OT.roles(), IT.directory(), IT.placements(), programs()})),
+    IT.directory_without_source(), IT.placements(), one(1n, SR.NoPrograms{}), None{}})), SP.IssuerMismatch{}) &&
+  not_adopted(SP.adopt(running, install_record(SP.Record{2, T.Stamp{1n, 2n, 4n}, OT.roles(), IT.directory(), IT.placements(), programs(), None{}})),
     SP.IssuerMismatch{}) &&
   not_adopted(SP.adopt(running, install_record(SP.Record{2, TF.stamp(), OT.roles(), IT.directory(),
-    Iss.Placements{Iss.SourceAt{TF.source_object(), IT.read5()}, Iss.NoPlacements{}}, programs()})), SP.IssuerMismatch{}) &&
+    Iss.Placements{Iss.SourceAt{TF.source_object(), IT.read5()}, Iss.NoPlacements{}}, programs(), None{}})), SP.IssuerMismatch{}) &&
   not_adopted(SP.adopt(LH.initial(), install_record(canary())), SP.NoIssuer{}) &&
   not_adopted(SP.adopt(running, SP.install(anchor(), facts(33152, 2, 1000), signed_canary())), SP.ConfigLinked{})
 
@@ -361,7 +380,7 @@ def signature_faults() -> Bool:
 # --- Freshness -----------------------------------------------------------------------
 
 def with_serial(+serial: U32) -> SP.Record:
-  SP.Record{serial, TF.stamp(), OT.roles(), IT.directory(), IT.placements(), programs()}
+  SP.Record{serial, TF.stamp(), OT.roles(), IT.directory(), IT.placements(), programs(), None{}}
 
 def no_fault(found: Maybe<&2, SP.ProvisionError>) -> Bool:
   Bool.not(Maybe.is_some(&2, SP.ProvisionError, found))
@@ -443,12 +462,13 @@ def provision_checks(+s: JO.Stages) -> IO(Unit):
     Test.check(signature_faults(), "SupervisorProvision refuses records not signed by the pinned operator key over the signing context")
     Test.check(freshness_faults(), "SupervisorProvision refuses records whose serial is below the pinned floor before any consistency fault")
     Test.check(byte_faults(), "SupervisorProvision refuses oversized, out-of-range, misaligned and short records")
+    Test.check(source_records(), "SupervisorProvision version 6 retains the full signed input manifest and digest and rejects incomplete manifests")
     Test.check(word_faults(), "SupervisorProvision refuses unknown kinds, zero serials or principals and short sections")
     Test.check(consistency(), "SupervisorProvision refuses invalid, empty or unbacked role maps, ambiguous placements and unpinned role programs")
     Test.check(adoption(s), "SupervisorProvision adopts only a record whose root is the retained issuer's root")
     Test.check(provisioned_flow(s), "SupervisorWire provisions first, then attributes revokes through the installed map")
     Test.check(wire_refusals(s), "SupervisorWire refuses unprovisioned frames, refused, unsigned or stale records and reprovisioning")
-    IO.print("SupervisorProvision: 10 checks passed")
+    IO.print("SupervisorProvision: 11 checks passed")
 
 def main() -> IO(Unit):
   provision_checks(JO.owner_stages())

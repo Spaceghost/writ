@@ -65,8 +65,10 @@ import ../../../lib/Ed25519.bend as Ed
 # The file is the record body followed by a 64-byte Ed25519 signature (RFC
 # 8032) over `signing_context()` followed by the body. The body is
 # little-endian U32 words, as the control codec (SupervisorOwner):
-#   version (4 for role programs alone, 5 for roles and a dedicated worker)
-#   version 5 only: the dedicated worker SHA-256, as eight big-endian words
+#   version (4 for roles, 5 adds a worker, 6 adds a sealed input)
+#   versions 5 and 6: the worker SHA-256, as eight big-endian words
+#   version 6: eight input SHA-256 words, source count, then ordered
+#       (object, version) pairs. The digest covers the full input bundle.
 #   serial: nonzero, chosen by the operator, larger for each newer record
 #   live stamp: graph, policy, authority
 #   role count R, then R x (role index, principal)
@@ -121,9 +123,12 @@ type ProvisionError is Data:
 type Anchor is Data:
   Anchor{key: +List<U32>, floor: U32}
 
+type InputPin is Data:
+  InputPin{sources: T.Objects, digest: SR.Digest}
+
 type Record is Data:
   Record{serial: U32, live: T.Stamp, roles: C.RoleMap, directory: Iss.Authorities, placements: Iss.Placements,
-    programs: SR.Programs}
+    programs: SR.Programs, input: Maybe<&2, InputPin>}
 
 type RecordRead is Data:
   RecordRead{record: Record}
@@ -132,11 +137,11 @@ type RecordRead is Data:
 # The installed bootstrap: the role map, the role programs and the issuer root
 # they were checked with.
 type Installed is Data:
-  Installed{roles: C.RoleMap, programs: SR.Programs, root: Iss.State}
+  Installed{roles: C.RoleMap, programs: SR.Programs, root: Iss.State, input: Maybe<&2, InputPin>}
   Refused{reason: ProvisionError}
 
 type Adoption is Data:
-  Adopted{owner: O.Owner, programs: SR.Programs}
+  Adopted{owner: O.Owner, programs: SR.Programs, input: Maybe<&2, InputPin>}
   NotAdopted{reason: ProvisionError}
 
 def record_version() -> U32:
@@ -291,7 +296,7 @@ def take_programs(+words: +List<U32>, done: Bool, +count: U32) -> ProgramsTaken:
 def finish(+serial: U32, +live: T.Stamp, +roles: C.RoleMap, +directory: Iss.Authorities, +placements: Iss.Placements,
     taken: ProgramsTaken) -> RecordRead:
   match taken:
-    case ProgramsTaken{programs, []}: RecordRead{Record{serial, live, roles, directory, placements, programs}}
+    case ProgramsTaken{programs, []}: RecordRead{Record{serial, live, roles, directory, placements, programs, None{}}}
     case ProgramsTaken{_, _}: RecordBad{RecordLength{}}
     case ProgramsBad{reason}: RecordBad{reason}
 
@@ -328,22 +333,53 @@ def record_header(+words: +List<U32>) -> RecordRead:
         T.Stamp{U32.to_nat(graph), U32.to_nat(policy), U32.to_nat(authority)}, count, rest)
     case _: RecordBad{RecordLength{}}
 
-def with_worker_program(digest: SR.Digest, read: RecordRead) -> RecordRead:
+def with_worker_program(digest: SR.Digest, input: Maybe<&2, InputPin>, read: RecordRead) -> RecordRead:
   match read:
-    case RecordRead{Record{serial, live, roles, directory, placements, programs}}:
-      RecordRead{Record{serial, live, roles, directory, placements, SR.WorkerProgram{digest, programs}}}
+    case RecordRead{Record{serial, live, roles, directory, placements, programs, _}}:
+      RecordRead{Record{serial, live, roles, directory, placements, SR.WorkerProgram{digest, programs}, input}}
     case RecordBad{reason}: RecordBad{reason}
 
 def record_worker(+words: +List<U32>) -> RecordRead:
   match words:
     case a <> b <> c <> d <> e <> f <> g <> h <> +rest:
-      with_worker_program(SR.Digest{a, b, c, d, e, f, g, h}, record_header(rest))
+      with_worker_program(SR.Digest{a, b, c, d, e, f, g, h}, None{}, record_header(rest))
+    case _: RecordBad{RecordLength{}}
+
+type SourcesTaken is Data:
+  SourcesTaken{sources: T.Objects, rest: +List<U32>}
+  SourcesShort{}
+
+def with_source(object: U32, version: U32, taken: SourcesTaken) -> SourcesTaken:
+  match taken:
+    case SourcesTaken{sources, rest}:
+      SourcesTaken{T.OCons{T.ObjectVersion{U32.to_nat(object), U32.to_nat(version)}, sources}, rest}
+    case SourcesShort{}: SourcesShort{}
+
+def take_sources(+words: +List<U32>, done: Bool, +count: U32) -> SourcesTaken:
+  match words done:
+    case rest True{}: SourcesTaken{T.OEnd{}, rest}
+    case object <> version <> rest False{}:
+      with_source(object, version, take_sources(rest, U32.is_eq(count, 1), (count - 1 : U32)))
+    case _ False{}: SourcesShort{}
+
+def input_header(worker: SR.Digest, digest: SR.Digest, taken: SourcesTaken) -> RecordRead:
+  match taken:
+    case SourcesTaken{T.OCons{head, tail}, rest}:
+      with_worker_program(worker, Some{InputPin{T.OCons{head, tail}, digest}}, record_header(rest))
+    case _: RecordBad{RecordLength{}}
+
+def record_input(+words: +List<U32>) -> RecordRead:
+  match words:
+    case a <> b <> c <> d <> e <> f <> g <> h <> i <> j <> k <> l <> m <> n <> o <> p <> +count <> rest:
+      input_header(SR.Digest{a, b, c, d, e, f, g, h}, SR.Digest{i, j, k, l, m, n, o, p},
+        take_sources(rest, U32.is_eq(count, 0), count))
     case _: RecordBad{RecordLength{}}
 
 def record_words(+words: +List<U32>) -> RecordRead:
   match words:
     case 4 <> +rest: record_header(rest)
     case 5 <> +rest: record_worker(rest)
+    case 6 <> +rest: record_input(rest)
     case _ <> _: RecordBad{RecordVersion{}}
     case []: RecordBad{RecordLength{}}
 
@@ -420,7 +456,7 @@ def programs_consistent(+roles: C.RoleMap, +programs: SR.Programs) -> Bool:
 # Public entry point (exported for tests): None when the record is consistent.
 def record_fault(record: Record) -> Maybe<&2, ProvisionError>:
   match record:
-    case Record{_, _, +roles, +directory, +placements, +programs}:
+    case Record{_, _, +roles, +directory, +placements, +programs, _}:
       first_fault(Bool.not(C.valid_roles(roles)), RolesInvalid{},
         first_fault(roles_empty(roles), RolesEmpty{},
           first_fault(Bool.not(roles_backed(roles, directory)), RoleWithoutAuthority{},
@@ -430,15 +466,15 @@ def record_fault(record: Record) -> Maybe<&2, ProvisionError>:
 def install_record(fault: Maybe<&2, ProvisionError>, record: Record) -> Installed:
   match fault record:
     case Some{reason} _: Refused{reason}
-    case None{} Record{_, live, roles, directory, placements, programs}:
-      Installed{roles, programs, Iss.empty(live, directory, placements)}
+    case None{} Record{_, live, roles, directory, placements, programs, input}:
+      Installed{roles, programs, Iss.empty(live, directory, placements), input}
 
 # Exported for tests: None when the record's serial reaches `floor` and the
 # record is consistent. Staleness is reported first: a superseded record is
 # refused as stale whatever else is wrong with it.
 def fresh_fault(+floor: U32, +record: Record) -> Maybe<&2, ProvisionError>:
   match record:
-    case Record{+serial, _, _, _, _, _}: first_fault(U32.is_lt(serial, floor), RecordStale{}, record_fault(record))
+    case Record{+serial, _, _, _, _, _, _}: first_fault(U32.is_lt(serial, floor), RecordStale{}, record_fault(record))
 
 def install_read(+floor: U32, read: RecordRead) -> Installed:
   match read:
@@ -571,16 +607,16 @@ def retained_issuer(state: LH.State) -> Maybe<&2, Iss.State>:
     case LH.State{_, _, _, JA.Joint{issuer, _, _, _, _, _, _, _, _}}: Some{issuer}
     case _: None{}
 
-def adopt_matched(matched: Bool, +roles: C.RoleMap, +programs: SR.Programs, +state: LH.State) -> Adoption:
+def adopt_matched(matched: Bool, +roles: C.RoleMap, +programs: SR.Programs, +state: LH.State, input: Maybe<&2, InputPin>) -> Adoption:
   match matched:
-    case True{}: Adopted{O.Owner{roles, state}, programs}
+    case True{}: Adopted{O.Owner{roles, state}, programs, input}
     case False{}: NotAdopted{IssuerMismatch{}}
 
 def adopt_issuer(issuer: Maybe<&2, Iss.State>, +roles: C.RoleMap, +programs: SR.Programs, +root: Iss.State,
-    +state: LH.State) -> Adoption:
+    +state: LH.State, input: Maybe<&2, InputPin>) -> Adoption:
   match issuer:
     case None{}: NotAdopted{NoIssuer{}}
-    case Some{+held}: adopt_matched(same_root(root, held), roles, programs, state)
+    case Some{+held}: adopt_matched(same_root(root, held), roles, programs, state, input)
 
 # Public entry point: the owner the supervisor runs, when `installed` was
 # accepted and its root is the root of the issuer `state` retains. The state
@@ -588,7 +624,7 @@ def adopt_issuer(issuer: Maybe<&2, Iss.State>, +roles: C.RoleMap, +programs: SR.
 # the owner for launch admission) is new.
 def adopt(+state: LH.State, installed: Installed) -> Adoption:
   match installed:
-    case Installed{+roles, +programs, +root}: adopt_issuer(retained_issuer(state), roles, programs, root, state)
+    case Installed{+roles, +programs, +root, input}: adopt_issuer(retained_issuer(state), roles, programs, root, state, input)
     case Refused{reason}: NotAdopted{reason}
 
 # --- Encoding (trusted test writer) --------------------------------------------------
@@ -650,16 +686,30 @@ def program_word_count(programs: SR.Programs) -> U32:
     case SR.Program{_, _, rest}: (1 + program_word_count(rest) : U32)
     case SR.WorkerProgram{_, rest}: program_word_count(rest)
 
-def record_prefix(pin: Maybe<&2, SR.Digest>) -> +List<U32>:
-  match pin:
-    case None{}: [record_version()]
-    case Some{digest}: 5 <> SR.digest_words(digest)
+def source_count(sources: T.Objects) -> U32:
+  match sources:
+    case T.OEnd{}: 0
+    case T.OCons{_, rest}: (1 + source_count(rest) : U32)
+
+def source_words(sources: T.Objects) -> +List<U32>:
+  match sources:
+    case T.OEnd{}: []
+    case T.OCons{T.ObjectVersion{object, version}, rest}: nat_word(object) <> nat_word(version) <> source_words(rest)
+
+def record_prefix(pin: Maybe<&2, SR.Digest>, input: Maybe<&2, InputPin>) -> +List<U32>:
+  match pin input:
+    case Some{program} Some{InputPin{+sources, digest}}:
+      6 <> List.append(&2, U32, SR.digest_words(program),
+        List.append(&2, U32, SR.digest_words(digest), source_count(sources) <> source_words(sources)))
+    case Some{digest} None{}: 5 <> SR.digest_words(digest)
+    case None{} None{}: [record_version()]
+    case None{} Some{_}: [0]
 
 # Exported test helper: the words a trusted writer produces for `record`.
 def record_words_of(record: Record) -> +List<U32>:
   match record:
-    case Record{serial, T.Stamp{g, p, a}, +roles, +directory, +placements, +programs}:
-      List.append(&2, U32, List.append(&2, U32, record_prefix(SR.worker_pin(programs)),
+    case Record{serial, T.Stamp{g, p, a}, +roles, +directory, +placements, +programs, input}:
+      List.append(&2, U32, List.append(&2, U32, record_prefix(SR.worker_pin(programs), input),
         [serial, nat_word(g), nat_word(p), nat_word(a), role_count(roles)]),
         List.append(&2, U32, role_words(roles),
           List.append(&2, U32, [authority_count(directory)],

@@ -257,7 +257,7 @@ file's `fstat` facts and bytes, and Bend accepts only a regular, singly linked
 file owned by the supervisor's user and writable by no one else, holding a
 consistent record whose issuer root equals the retained issuer's. That root
 match is a consistency check, not authority: the canary root is public. Record
-versions 4 and 5 are signed. The provisioning module pins the operator's
+versions 4, 5 and 6 are signed. The provisioning module pins the operator's
 Ed25519 public key, and Bend verifies the trailing signature over a fixed
 context and the body before parsing it (`lib/Ed25519.bend`), so a process
 of the supervisor's user cannot install a record the operator key did not
@@ -327,8 +327,12 @@ delivery for host 60, incarnation 1, slot 1 and generation 1. A matching
 worker admission binds its session. The trusted supervisor then submits
 `DELIVER` with the worker, session and full input reference after startup
 confirmation. Bend rechecks the current clock, worker lease, selected grant,
-issue lineage, Frontend descriptor and transfer. On success it consumes the
-retained delivery before returning the exact effect. A retry returns no effect.
+issue lineage, Frontend descriptor and transfer. A version 6 provisioning
+record signs the input bundle's SHA-256 alongside its ordered list of
+source object versions. Bend compares that list with the currently
+authorized plan, preserving order and repetitions, and includes the signed
+digest in the delivery reply. On success it consumes the retained delivery
+before returning the exact effect. A retry returns no effect.
 Containment discards pending delivery and leaves the recorded worker for drain.
 
 `writ_supervisor_launch_input_worker` leaves one receive-only Unix packet
@@ -337,12 +341,13 @@ the endpoint. The supervisor owns the only sender and keeps it empty through
 startup. `writ_supervisor_deliver_input` compares the broker's session and
 reference with the activation receipt retained on the pidfd. It pins a file
 of 1 to 4096 bytes with write, growth and shrink seals. After the exact Bend
-effect it reads the bytes and checks liveness and the clock again before
-sending one packet. The sender closes on delivery,
+effect it reads the bytes and compares their SHA-256 with the reply. It
+checks liveness and the clock again before sending one packet. The sender closes on delivery,
 refusal, or containment. An uncertain handoff after consumption stops the
-instance without retransmission. An authenticated broker must still bind the
-live Barrier facts and exact sealed source to the authorized object. The
-privileged fixture supplies these bindings from synthetic provisioning.
+instance without retransmission. The operator must authenticate the
+source-version-to-bundle mapping when signing the record. The production
+broker still needs to supply authenticated live Barrier facts. The
+privileged fixture uses test provisioning and synthetic issuer state.
 
 A reconciliation effect includes the invocation, all eight words of the code
 digest and the destination object version. Reconciliation still requires a
@@ -357,8 +362,9 @@ with
 configuration. The driver seals a bounded copy before comparing the hash.
 The child executes that copy with `execveat`. A source file change after
 pinning leaves the executable image intact. Dedicated activation requires a
-version 5 record, which also signs the worker image SHA-256. Version 4 still
-provisions the administrative roles. The host owns the ELF interpreter and
+version 5 or 6 record, which signs the worker image SHA-256. Version 4
+provisions the administrative roles, and input handoff requires version 6.
+The host owns the ELF interpreter and
 libraries in that directory and the argument and environment policy. The
 worker enters the cgroup at clone time. The trusted prelude creates private
 network and IPC namespaces and enters a detached, nonrecursive mount of the

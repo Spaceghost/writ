@@ -136,6 +136,7 @@ static unsigned char submit_source[4 * APPROVAL_WORDS], submit_write[4 * APPROVA
    native SHA-256 instead. */
 #define CANARY_WORDS 62
 #define WORKER_CANARY_WORDS (CANARY_WORDS + 8)
+#define INPUT_CANARY_WORDS (WORKER_CANARY_WORDS + 13)
 #define SERIAL_WORD 1
 #define PIN_ROLE1 45
 #define PIN_ROLE2 54
@@ -147,6 +148,7 @@ static const uint32_t canary_words[CANARY_WORDS] = {
     2, 3820012610u, 2566659092u, 2600203464u, 2574235940u, 665731556u, 1687917388u, 2761267483u, 2018687061u
 };
 static unsigned char program_digest[32];  /* of the role program copy */
+static const unsigned char input_fixture[] = {0x57, 0x72, 0x00, 0x69, 0x74};
 
 /* SYNTHETIC signing keys: the RFC 8032 section 7.1 TEST 1 and TEST 2 secret
    keys, both published. The driver module pins TEST 1's public key. */
@@ -185,8 +187,8 @@ static void write_record(const char *name, const unsigned char *bytes, size_t le
 static void sign_record(const unsigned char secret[32], const unsigned char *body, size_t length,
                         unsigned char *out)
 {
-    unsigned char message[sizeof signing_context - 1 + 4 * WORKER_CANARY_WORDS];
-    if (length > 4 * WORKER_CANARY_WORDS) { errno = EOVERFLOW; die("sign record"); }
+    unsigned char message[sizeof signing_context - 1 + 4 * INPUT_CANARY_WORDS];
+    if (length > 4 * INPUT_CANARY_WORDS) { errno = EOVERFLOW; die("sign record"); }
     memcpy(message, signing_context, sizeof signing_context - 1);
     memcpy(message + sizeof signing_context - 1, body, length);
     memcpy(out, body, length);
@@ -204,7 +206,7 @@ static void sign_record(const unsigned char secret[32], const unsigned char *bod
 static const char *const record_names[] = {
     "canary", "writable", "linked", "linked-too", "fifo", "mismatch", "symlink", "oversized", "via",
     "unsigned", "rewritten", "other-key", "stale",
-    "worker-canary", "invalid-worker-canary", "rewritten-worker-canary",
+    "worker-canary", "invalid-worker-canary", "rewritten-worker-canary", "input-canary", "rewritten-input-canary",
     "role-program", "shared-program", "linked-program", "linked-program-too", "notelf", "program-symlink"
 };
 
@@ -226,6 +228,30 @@ static void write_worker_record(const char *name, const uint32_t roles[CANARY_WO
     sign_record(operator_secret, body, sizeof body, bytes);
     if (rewrite) bytes[4] ^= 1;
     write_record(name, bytes, sizeof bytes, 0600);
+}
+
+static void write_input_record(const uint32_t roles[CANARY_WORDS])
+{
+    uint32_t words[INPUT_CANARY_WORDS] = { 6 };
+    const uint32_t sources[] = { 2, 10, 4, 11, 4 };
+    const size_t input_digest_at = 1 + 8;
+    const size_t sources_at = input_digest_at + 8;
+    const size_t roles_at = sources_at + sizeof sources / sizeof sources[0];
+    struct writ_sha256 h;
+    unsigned char digest[32];
+    writ_sha256_init(&h);
+    writ_sha256_update(&h, input_fixture, sizeof input_fixture);
+    writ_sha256_final(&h, digest);
+    digest_words(program_digest, words + 1);
+    digest_words(digest, words + input_digest_at);
+    memcpy(words + sources_at, sources, sizeof sources);
+    memcpy(words + roles_at, roles + 1, (CANARY_WORDS - 1) * sizeof *roles);
+    unsigned char body[sizeof words], bytes[sizeof words + SIGNATURE_BYTES];
+    record_bytes(words, INPUT_CANARY_WORDS, body);
+    sign_record(operator_secret, body, sizeof body, bytes);
+    write_record("input-canary", bytes, sizeof bytes, 0600);
+    bytes[4 * input_digest_at] ^= 1;
+    write_record("rewritten-input-canary", bytes, sizeof bytes, 0600);
 }
 
 /* Copies this test's own binary to `name` beneath the record directory with
@@ -299,6 +325,7 @@ static void make_records(void)
     sign_record(operator_secret, body, sizeof body, bytes);
     write_record("canary", bytes, sizeof bytes, 0600);
     write_worker_record("worker-canary", words, program_digest, 0);
+    write_input_record(words);
     write_worker_record("rewritten-worker-canary", words, program_digest, 1);
     unsigned char invalid_digest[32];
     invalid_program_digest(invalid_digest);
@@ -1419,10 +1446,8 @@ static struct writ_clock_sample lose_lifetime_after_admission(void *context)
 
 enum identity_probe {
     IDENTITY_NORMAL, IDENTITY_PRIVILEGED_SETUP_REFUSED, IDENTITY_MEMORY_LIMIT, IDENTITY_CPU_LIMIT,
-    IDENTITY_INPUT, IDENTITY_INPUT_REFUSED, IDENTITY_INPUT_EXPIRED, IDENTITY_INPUT_CLOCK
+    IDENTITY_INPUT, IDENTITY_INPUT_REFUSED, IDENTITY_INPUT_EXPIRED, IDENTITY_INPUT_CLOCK, IDENTITY_INPUT_SUBSTITUTED
 };
-
-static const unsigned char input_fixture[] = {0x57, 0x72, 0x00, 0x69, 0x74};
 
 static _Noreturn void input_worker(void)
 {
@@ -1446,7 +1471,10 @@ static void check_input_worker(struct scenario *s, int pidfd, enum identity_prob
     if (waitid(P_PIDFD, (id_t)pidfd, &info, WSTOPPED | WEXITED | WNOWAIT) || info.si_code != CLD_STOPPED)
         die("worker did not reach its empty read-only input endpoint");
     int source = memfd_create("writ-input-fixture", MFD_ALLOW_SEALING | MFD_CLOEXEC);
-    if (source < 0 || write(source, input_fixture, sizeof input_fixture) != sizeof input_fixture)
+    unsigned char contents[sizeof input_fixture];
+    memcpy(contents, input_fixture, sizeof contents);
+    if (probe == IDENTITY_INPUT_SUBSTITUTED) contents[sizeof contents - 1] ^= 1;
+    if (source < 0 || write(source, contents, sizeof contents) != sizeof contents)
         die("create fixture input");
     const struct writ_worker_input_ref input = {60, 1, 1, 1};
     const struct writ_worker_input_ref other = {60, 1, 1, 2};
@@ -1478,13 +1506,15 @@ static void check_input_worker(struct scenario *s, int pidfd, enum identity_prob
                        writ_supervisor_drain(&s->sup, &reply) == 0 && is(&reply, WRIT_OWNER_DRAIN_STEP, 1, 1) &&
                        reply.stop[0] == 1;
         } else {
-            expected = expected && error == ESTALE && s->sup.failed;
+            int failure = probe == IDENTITY_INPUT_SUBSTITUTED ? EACCES : ESTALE;
+            expected = expected && error == failure && s->sup.failed;
         }
     }
     if (close(source)) die("close fixture input");
     const char *detail = probe == IDENTITY_INPUT ? "exact immutable bytes received once through the confined input" :
                          probe == IDENTITY_INPUT_REFUSED ? "a running worker without a Barrier saw only EOF" :
                          probe == IDENTITY_INPUT_EXPIRED ? "lease expiry contained without delivery and preserved drain" :
+                         probe == IDENTITY_INPUT_SUBSTITUTED ? "different sealed bytes under the exact reference failed before send" :
                          "a clock change after Bend consumed the effect stopped before delivery";
     check(validated && exhausted && expected, "worker_input_handoff", detail);
 }
@@ -1741,7 +1771,7 @@ static int identity_input(char **args, enum identity_probe probe)
     struct writ_clock_sample samples[] = { at(111), at(111), at(112), at(112) };
     if (probe == IDENTITY_INPUT_EXPIRED) samples[2] = at(120);
     if (probe == IDENTITY_INPUT_CLOCK) samples[3] = at(113);
-    return identity_owner(args, 1, samples, sizeof samples / sizeof samples[0], 0, NULL, 0, NULL, probe);
+    return identity_owner(args, 1, samples, sizeof samples / sizeof samples[0], 0, NULL, 0, "input-canary", probe);
 }
 static int identity_unapproved_image(char **args, const char *record, const char *detail)
 {
@@ -1964,6 +1994,8 @@ static void provisioning(void)
                     "signed record with role 2 rewritten to 101 afterwards: PROVISION_REFUSED, fail-stop");
     provision_fails("rewritten-worker-canary", 1, WRIT_OWNER_PROVISION_REFUSED, 0, "rewritten_worker_pin_refused",
                     "changing the worker pin after signing invalidates the provisioning record");
+    provision_fails("rewritten-input-canary", 1, WRIT_OWNER_PROVISION_REFUSED, 0, "rewritten_input_pin_refused",
+                    "changing the input digest after signing invalidates the provisioning record");
     provision_fails("other-key", 1, WRIT_OWNER_PROVISION_REFUSED, 0, "other_key_record_refused",
                     "record signed by the RFC 8032 TEST 2 key: PROVISION_REFUSED, fail-stop");
     provision_fails("stale", 1, WRIT_OWNER_PROVISION_REFUSED, 0, "stale_record_refused",
@@ -2357,12 +2389,15 @@ static void reply_decoding(void)
     char reconcile[] = "LINUXSUP1\t3\tSERVED\t0\tC1:1:2:3:4:5:6:7:8:2:3";
     check(writ_owner_decode(deliver, 3, &r) && writ_owner_decode(reconcile, 3, &r),
           "decode_refuses_unexpected_effects", "SERVED cannot carry input delivery or reconciliation");
-    char exact_delivery[] = "LINUXSUP1\t3\tINPUT_DELIVERY\t0\tD7:60:2:3:4";
-    char bad_delivery[] = "LINUXSUP1\t3\tINPUT_DELIVERY\t0\tD7:60:2:3:4,S7";
+    char exact_delivery[] = "LINUXSUP1\t3\tINPUT_DELIVERY\t0\tD7:60:2:3:4:5:6:7:8:9:10:11:4294967295";
+    char bad_delivery[] = "LINUXSUP1\t3\tINPUT_DELIVERY\t0\tD7:60:2:3:4:5:6:7:8:9:10:11:4294967295,S7";
+    char missing_digest[] = "LINUXSUP1\t3\tINPUT_DELIVERY\t0\tD7:60:2:3:4";
     check(writ_owner_decode(exact_delivery, 3, &r) == 0 && is(&r, WRIT_OWNER_INPUT_DELIVERY, 0, 0) &&
           r.delivery_worker == 7 && r.delivery_input.host == 60 && r.delivery_input.incarnation == 2 &&
-          r.delivery_input.slot == 3 && r.delivery_input.generation == 4 && writ_owner_decode(bad_delivery, 3, &r),
-          "decode_input_delivery", "exact delivery decoded and a mixed list refused");
+          r.delivery_input.slot == 3 && r.delivery_input.generation == 4 && r.delivery_digest[0] == 5 &&
+          r.delivery_digest[7] == UINT32_MAX && writ_owner_decode(bad_delivery, 3, &r) &&
+          writ_owner_decode(missing_digest, 3, &r),
+          "decode_input_delivery", "exact delivery decoded, missing digest and mixed list refused");
     char activation[] = "LINUXSUP1\t3\tWORKER_ADMITTED\t0\tA7:9:60:2:3:4";
     check(writ_owner_decode(activation, 3, &r) == 0 && is(&r, WRIT_OWNER_WORKER_ADMITTED, 0, 0) &&
           r.activation.worker == 7 && r.activation.session == 9 && r.activation.host == 60 &&
@@ -2634,6 +2669,8 @@ int main(int argc, char **argv)
         return identity_input(argv + 2, IDENTITY_INPUT_EXPIRED);
     if (argc == 9 && !strcmp(argv[1], "--identity-owner-input-clock"))
         return identity_input(argv + 2, IDENTITY_INPUT_CLOCK);
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-input-substituted"))
+        return identity_input(argv + 2, IDENTITY_INPUT_SUBSTITUTED);
     if (argc == 9 && !strcmp(argv[1], "--identity-owner-clock-crosses-expiry"))
         return identity_clock_changes(argv + 2, at(120), EPERM, "the lease expired after the first admission");
     if (argc == 9 && !strcmp(argv[1], "--identity-owner-clock-unavailable"))

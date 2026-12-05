@@ -565,6 +565,13 @@ preserves drain. A clock change after the effect is consumed stops the
 instance before sending bytes. The fixture uses synthetic authority and
 object binding.
 
+The version 6 provisioning fixture verifies that a changed digest
+invalidates the signature. The wire refuses a missing pin or a signed
+manifest in a different order from the current plan. The Fedora
+`input-substituted` case presents different sealed bytes for the exact
+worker and reference. The supervisor detects the SHA-256 mismatch and
+stops before sending bytes.
+
 `worker_cgroup_empties_on_release` verifies that terminal release confirms
 the exit of an orphan whose registered parent was already reaped.
 `failed_release_retains_supervisor_handles` and

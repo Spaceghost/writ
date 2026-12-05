@@ -1,6 +1,6 @@
-/* SHA-256 (FIPS 180-4) for the supervisor driver's role program digests.
-   A native fact only: the driver reports the digest of the bytes it will
-   execute; Bend compares it with the provisioned pin. */
+/* SHA-256 (FIPS 180-4) for the supervisor driver's sealed programs and
+   input bundles. Bend adopts the signed pins and selects the input pin
+   applicable to the authorized handoff. */
 #ifndef WRIT_SHA256_H
 #define WRIT_SHA256_H
 

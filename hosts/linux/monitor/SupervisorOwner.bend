@@ -4,6 +4,7 @@ import ./LocalChannel.bend as C
 import ../../../HostPrimitives.bend as P
 import ../../../HostIdentity.bend as I
 import ../../../HostWire.bend as W
+import ../../../Transfer.bend as T
 import ../../../Issuance.bend as Iss
 import ./SupervisorApproval.bend as SA
 
@@ -425,25 +426,33 @@ def worker_start(check: ClockCheck, id: Nat, image_current: Bool) -> OwnerResult
         P.worker_at(P.workers(LH.portable(state)), id))
     case ClockContained{state}: CheckedWorker{state, None{}}
 
-def delivery_worker_current(+state: LH.State, found: P.WorkerLookup, +session: Nat,
-    +input: W.Ref, +now: Nat, fallback: P.AdmissionAuthority) -> Bool:
+def delivery_sources(resolved: I.Resolution, allowed: Bool, request: W.Message,
+    authority: P.AdmissionAuthority, now: Nat) -> Maybe<&2, T.Objects>:
+  match resolved allowed:
+    case I.Resolved{+entry, _} True{}:
+      Bool.pick(Maybe<&2, T.Objects>,
+        Bool.not(Maybe.is_some(&2, P.Error, P.admission_request(entry, request, authority, now))),
+        Some{T.Plan.sources(I.entry_plan(entry))}, None{})
+    case _ _: None{}
+
+def worker_input_manifest(+state: LH.State, found: P.WorkerLookup, +session: Nat,
+    +input: W.Ref, +now: Nat, fallback: P.AdmissionAuthority) -> Maybe<&2, T.Objects>:
   match found:
     case P.OneWorker{P.Worker{_, actual_session, actual_input, _, P.Running{}, _, _}}:
       +portable = LH.portable(state)
       +request = {W.Use{input, W.operation_execute(), P.right_execute(), W.ClaimedSubject{0}} : W.Message}
-      Nat.is_eq(session, actual_session) && W.Ref.equal(input, actual_input)
-        && LH.joint_barrier_ok(state, session, request, now)
-        && Bool.not(Maybe.is_some(&2, P.Error, P.admission_current(
-          I.resolve(P.identity(portable), I.revision(P.identity(portable)), session, input, now),
-          request, LH.barrier_authority(state, now, fallback), now)))
-    case _: False{}
+      delivery_sources(I.resolve(P.identity(portable), I.revision(P.identity(portable)), session, input, now),
+        Bool.not(LH.standalone(state)) && Nat.is_eq(session, actual_session) && W.Ref.equal(input, actual_input)
+          && LH.joint_barrier_ok(state, session, request, now),
+        request, LH.barrier_authority(state, now, fallback), now)
+    case _: None{}
 
 # An existing Running worker bypasses no authority check at physical handoff.
 # Re-resolve its original input and recheck the current joint grant, lineage,
 # descriptor and transfer without repeating the admission transition.
-def delivery_current(+state: LH.State, worker: Nat, session: Nat, input: W.Ref,
-    now: Nat, fallback: P.AdmissionAuthority) -> Bool:
-  Bool.not(LH.standalone(state)) && delivery_worker_current(state,
+def authorized_input_manifest(+state: LH.State, worker: Nat, session: Nat, input: W.Ref,
+    now: Nat, fallback: P.AdmissionAuthority) -> Maybe<&2, T.Objects>:
+  worker_input_manifest(state,
     P.worker_at(P.workers(LH.portable(state)), worker), session, input, now, fallback)
 
 def handle_checked(+roles: C.RoleMap, check: ClockCheck, +fact: C.ChannelFact, +bytes: +List<U32>) -> Handled:

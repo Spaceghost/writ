@@ -9,6 +9,7 @@ import ./LinuxHostTests.bend as LT
 import ../../../HostPrimitives.bend as P
 import ../../../HostWire.bend as HW
 import ../../../Transfer.bend as T
+import ../../../IssuanceTests.bend as IT
 import ../../../contrib/rclone/bend/Wire.bend as Wire
 import ../../../Test.bend as Test
 
@@ -115,9 +116,9 @@ def frames_share_owner(+s: JO.Stages) -> Bool:
 
 def bounded_and_stopped(+s: JO.Stages) -> Bool:
   +owner = OT.owner_of(JO.stage_running(s))
-  String.eq(SW.reply(SW.dispatch(SW.State{owner, OT.authority(), 100000, False{}, True{}, SR.none(), SP.no_anchor(), SW.NoDelivery{}}, drain())),
+  String.eq(SW.reply(SW.dispatch(SW.State{owner, OT.authority(), 100000, False{}, True{}, SR.none(), SP.no_anchor(), SW.NoDelivery{}, None{}}, drain())),
     line("100001", "EXHAUSTED", "1", "-")) &&
-  String.eq(SW.reply(SW.dispatch(SW.State{owner, OT.authority(), 5, True{}, True{}, SR.none(), SP.no_anchor(), SW.NoDelivery{}}, from_role("1", "113", revoke5()))),
+  String.eq(SW.reply(SW.dispatch(SW.State{owner, OT.authority(), 5, True{}, True{}, SR.none(), SP.no_anchor(), SW.NoDelivery{}, None{}}, from_role("1", "113", revoke5()))),
     line("6", "STOPPED", "1", "-"))
 
 def effects_render() -> Bool:
@@ -209,9 +210,13 @@ def lost_session_clock_refused(+s: JO.Stages) -> Bool:
 def lost_session_is_private(+s: JO.Stages) -> Bool:
   lost_session_payload_denied(s) && lost_session_role_refused(s) && lost_session_clock_refused(s)
 
+def pinned_wire_for(state: LH.State, input: Maybe<&2, SP.InputPin>) -> SW.State:
+  SW.State{OT.owner_of(state), OT.authority(), 0, False{}, True{},
+    SR.provisioned(SR.WorkerProgram{SR.Digest{1, 2, 3, 4, 5, 6, 7, 8}, SR.NoPrograms{}}),
+    SP.no_anchor(), SW.NoDelivery{}, input}
+
 def pinned_wire(state: LH.State) -> SW.State:
-  SW.provisioned_with(OT.owner_of(state), OT.authority(),
-    SR.WorkerProgram{SR.Digest{1, 2, 3, 4, 5, 6, 7, 8}, SR.NoPrograms{}})
+  pinned_wire_for(state, Some{SP.InputPin{T.Plan.sources(IT.plan_two()), SR.Digest{11, 12, 13, 14, 15, 16, 17, 18}}})
 
 def worker_wire(s: JO.Stages) -> SW.State:
   pinned_wire(JO.stage_running(s))
@@ -233,7 +238,7 @@ def delivery_preserves_exact_ref(s: JO.Stages) -> Bool:
   +deliver = handoff("111", handoff_ref())
   String.eq(run(pinned_wire(JO.stage_issued(s)), [barrier, barrier, worker_start("1", "111"), deliver, deliver]),
     line("1", "SERVED", "0", "-") ++ line("2", "SERVED", "0", "-") ++
-    line("3", "WORKER_ADMITTED", "0", "A1:1:60:1:1:1") ++ line("4", "INPUT_DELIVERY", "0", "D1:60:1:1:1") ++
+    line("3", "WORKER_ADMITTED", "0", "A1:1:60:1:1:1") ++ line("4", "INPUT_DELIVERY", "0", "D1:60:1:1:1:11:12:13:14:15:16:17:18") ++
     line("5", "DELIVERY_REFUSED", "0", "-"))
 
 def delivery_waits_for_worker(s: JO.Stages) -> Bool:
@@ -250,7 +255,18 @@ def delivery_refuses_wrong_binding(s: JO.Stages) -> Bool:
       handoff("111", "020000003c000000010000000100000001000000"), handoff("111", handoff_ref())]),
     line("1", "SERVED", "0", "-") ++ line("2", "WORKER_ADMITTED", "0", "A1:1:60:1:1:1") ++
     line("3", "DELIVERY_REFUSED", "0", "-") ++ line("4", "DELIVERY_REFUSED", "0", "-") ++
-    line("5", "INPUT_DELIVERY", "0", "D1:60:1:1:1"))
+    line("5", "INPUT_DELIVERY", "0", "D1:60:1:1:1:11:12:13:14:15:16:17:18"))
+
+def delivery_refuses_pin(s: JO.Stages, pin: Maybe<&2, SP.InputPin>) -> Bool:
+  String.eq(run(pinned_wire_for(JO.stage_issued(s), pin),
+    [delivery_frame(delivery_ref()), worker_start("1", "111"), handoff("111", handoff_ref())]),
+    line("1", "SERVED", "0", "-") ++ line("2", "WORKER_ADMITTED", "0", "A1:1:60:1:1:1") ++
+    line("3", "DELIVERY_REFUSED", "0", "-"))
+
+def delivery_refuses_swapped_manifest(s: JO.Stages) -> Bool:
+  delivery_refuses_pin(s, Some{SP.InputPin{
+    T.OCons{T.ObjectVersion{11n, 4n}, T.OCons{T.ObjectVersion{10n, 4n}, T.OEnd{}}},
+    SR.Digest{11, 12, 13, 14, 15, 16, 17, 18}}})
 
 def delivery_refuses_other_generation(s: JO.Stages) -> Bool:
   String.eq(run(pinned_wire(JO.stage_issued(s)), [delivery_frame(HW.Ref{60, 1, 1, 2}), worker_start("1", "111")]),
@@ -313,6 +329,8 @@ def wire_checks(+s: JO.Stages) -> IO(Unit):
     Test.check(delivery_waits_for_worker(s), "SupervisorWire refuses delivery before worker admission")
     Test.check(delivery_needs_barrier(s), "SupervisorWire worker admission cannot create a delivery effect")
     Test.check(delivery_refuses_wrong_binding(s), "SupervisorWire refuses a handoff for another session or input generation")
+    Test.check(delivery_refuses_pin(s, None{}), "SupervisorWire requires the signed input pin")
+    Test.check(delivery_refuses_swapped_manifest(s), "SupervisorWire requires the signed manifest in authorized source order")
     Test.check(delivery_expires(s), "SupervisorWire rechecks expiry at handoff and preserves drain")
     Test.check(delivery_revoked(s), "SupervisorWire revocation discards delivery before handoff")
     Test.check(tick_worker_expiry(s), "SupervisorWire clock tick contains at the running worker lease boundary")
@@ -329,7 +347,7 @@ def wire_checks(+s: JO.Stages) -> IO(Unit):
     Test.check(worker_start_requires_pin(s), "SupervisorWire contains a worker launch without a provisioned image pin")
     Test.check(worker_start_matches_pin(s), "SupervisorWire contains when the measured worker image differs from the pin")
     Test.check(worker_start_is_private(s), "SupervisorWire worker activation rejects channel claims and extra fields")
-    IO.print("SupervisorWire: 28 checks passed")
+    IO.print("SupervisorWire: 30 checks passed")
 
 def main() -> IO(Unit):
   wire_checks(JO.owner_stages())

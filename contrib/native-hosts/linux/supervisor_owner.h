@@ -116,6 +116,7 @@ struct writ_owner_reply {
     struct writ_worker_activation activation; /* only WORKER_ADMITTED */
     uint32_t delivery_worker;                 /* only INPUT_DELIVERY */
     struct writ_worker_input_ref delivery_input;
+    uint32_t delivery_digest[8];              /* signed input SHA-256, big-endian words */
 };
 
 struct writ_supervisor {
@@ -255,7 +256,7 @@ int writ_supervisor_launch_input_worker(struct writ_supervisor *s, uint32_t work
 /* The serialized trusted broker resolves `input` on the receipt's session
    to the actual sealed regular file `source`. The file must have WRITE,
    GROW and SHRINK seals and contain 1..WRIT_OWNER_INPUT_MAX bytes. On a
-   fresh exact Bend effect, send the complete snapshot as one packet to
+   fresh exact Bend effect and SHA-256 match, send the snapshot as one packet to
    the bound worker, then close its endpoint. The caller owns `source`.
    A local input error leaves handoff open. Bend refusal closes the input.
    A transport error or lost handoff after consumption triggers fail-stop. */

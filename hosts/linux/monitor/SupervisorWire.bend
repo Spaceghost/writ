@@ -59,8 +59,9 @@ import ../../../contrib/rclone/bend/Wire.bend as Wire
 # admission makes it eligible for a separate DELIVER request after native
 # startup confirmation. The request carries the session and the reference's
 # host, incarnation, slot and generation in five little-endian words.
-# INPUT_DELIVERY returns the retained effect after a fresh authority check
-# and consumes it. Missing or mismatched bindings return DELIVERY_REFUSED.
+# INPUT_DELIVERY returns the retained effect with eight SHA-256 words
+# after matching the currently authorized manifest to the signed input pin.
+# It consumes the effect. Missing or mismatched bindings return DELIVERY_REFUSED.
 # Containment discards the retained effect.
 # SESSION_LOST reports SERVED with containment in the joint owner and no
 # effects. It takes no clock sample and is never decoded from a datagram.
@@ -90,6 +91,8 @@ import ../../../contrib/rclone/bend/Wire.bend as Wire
 # (Reconcile). Digest words a through h appear in CodeId field order.
 # Numbers are canonical unsigned decimal. Delivery retains the full input
 # reference, and reconciliation retains the artifact and destination.
+# INPUT_DELIVERY carries a single D record followed by eight colon-separated
+# SHA-256 words in big-endian order. The native sender requires them all.
 #
 # Failure behavior. A malformed or unknown frame is the driver's own fault: it
 # replies `ERROR`, requires containment and stops the interpreter; every later
@@ -109,7 +112,7 @@ type Delivery is Data:
 
 type State is Data:
   State{owner: O.Owner, authority: P.AdmissionAuthority, sequence: U32, stopped: Bool, ready: Bool,
-    launches: SR.Launches, anchor: SP.Anchor, delivery: Delivery}
+    launches: SR.Launches, anchor: SP.Anchor, delivery: Delivery, pin: Maybe<&2, SP.InputPin>}
 
 type Request is Data:
   Request{operation: String, verdict: U32, role: U32, clock: U32, now: U32, argument: String}
@@ -126,18 +129,18 @@ def max_requests() -> U32:
 # Exported for tests: the interpreter state for an owner whose role map is
 # already in place. Constructing it is not authentication.
 def provisioned(owner: O.Owner, authority: P.AdmissionAuthority) -> State:
-  State{owner, authority, 0, False{}, True{}, SR.none(), SP.no_anchor(), NoDelivery{}}
+  State{owner, authority, 0, False{}, True{}, SR.none(), SP.no_anchor(), NoDelivery{}, None{}}
 
 # Exported for tests: a provisioned interpreter that can admit role launches
 # for `programs`, as PROVISION would install them.
 def provisioned_with(owner: O.Owner, authority: P.AdmissionAuthority, programs: SR.Programs) -> State:
-  State{owner, authority, 0, False{}, True{}, SR.provisioned(programs), SP.no_anchor(), NoDelivery{}}
+  State{owner, authority, 0, False{}, True{}, SR.provisioned(programs), SP.no_anchor(), NoDelivery{}, None{}}
 
 # Public entry point for a provisioning module: an interpreter over `state`
 # with no role map, which accepts only `PROVISION` first, and only a record
 # signed by the operator key `anchor` the module pins.
 def unprovisioned(state: LH.State, authority: P.AdmissionAuthority, anchor: SP.Anchor) -> State:
-  State{O.Owner{C.NoRoles{}, state}, authority, 0, False{}, False{}, SR.none(), anchor, NoDelivery{}}
+  State{O.Owner{C.NoRoles{}, state}, authority, 0, False{}, False{}, SR.none(), anchor, NoDelivery{}, None{}}
 
 def next(step: Step) -> State:
   match step:
@@ -145,11 +148,11 @@ def next(step: Step) -> State:
 
 def ready(state: State) -> Bool:
   match state:
-    case State{_, _, _, _, +ready, _, _, _}: ready
+    case State{_, _, _, _, +ready, _, _, _, _}: ready
 
 def sequence(state: State) -> U32:
   match state:
-    case State{_, _, +sequence, _, _, _, _, _}: sequence
+    case State{_, _, +sequence, _, _, _, _, _, _}: sequence
 
 def contain_digit(contain: Bool) -> String:
   match contain:
@@ -163,17 +166,17 @@ def reply(step: Step) -> String:
 
 def stop(state: State) -> State:
   match state:
-    case State{owner, authority, sequence, _, ready, bound, anchor, _}:
-      State{owner, authority, sequence, True{}, ready, bound, anchor, NoDelivery{}}
+    case State{owner, authority, sequence, _, ready, bound, anchor, _, pin}:
+      State{owner, authority, sequence, True{}, ready, bound, anchor, NoDelivery{}, pin}
 
 def advance(state: State) -> State:
   match state:
-    case State{owner, authority, sequence, stopped, ready, bound, anchor, delivery}:
-      State{owner, authority, (sequence + 1 : U32), stopped, ready, bound, anchor, delivery}
+    case State{owner, authority, sequence, stopped, ready, bound, anchor, delivery, pin}:
+      State{owner, authority, (sequence + 1 : U32), stopped, ready, bound, anchor, delivery, pin}
 
 def stopped(state: State) -> Bool:
   match state:
-    case State{_, _, _, +stopped, _, _, _, _}: stopped
+    case State{_, _, _, +stopped, _, _, _, _, _}: stopped
 
 def failed(state: State, outcome: String) -> Step:
   Step{stop(state), outcome, True{}, "-"}
@@ -341,8 +344,8 @@ def reply_detail(+result: O.OwnerResult) -> String:
 
 def with_delivery(state: State, delivery: Delivery) -> State:
   match state:
-    case State{owner, authority, sequence, stopped, ready, bound, anchor, _}:
-      State{owner, authority, sequence, stopped, ready, bound, anchor, delivery}
+    case State{owner, authority, sequence, stopped, ready, bound, anchor, _, pin}:
+      State{owner, authority, sequence, stopped, ready, bound, anchor, delivery, pin}
 
 def arming(+delivery: Delivery, result: O.OwnerResult) -> Delivery:
   match delivery result:
@@ -374,17 +377,17 @@ def stepped_current(+state: State, +result: O.OwnerResult, delivery: Delivery, c
 
 def stepped(state: State, +owned: O.OwnerStep) -> Step:
   match state owned:
-    case State{_, authority, sequence, stopped, ready, bound, anchor, +delivery} O.OwnerStep{owner, +result}:
-      stepped_current(State{owner, authority, sequence, stopped, ready, bound, anchor, delivery},
+    case State{_, authority, sequence, stopped, ready, bound, anchor, +delivery, pin} O.OwnerStep{owner, +result}:
+      stepped_current(State{owner, authority, sequence, stopped, ready, bound, anchor, delivery, pin},
         result, delivery, O.requires_containment(result))
 
 def owner_of(+state: State) -> O.Owner:
   match state:
-    case State{owner, _, _, _, _, _, _, _}: owner
+    case State{owner, _, _, _, _, _, _, _, _}: owner
 
 def authority_of(+state: State) -> P.AdmissionAuthority:
   match state:
-    case State{_, authority, _, _, _, _, _, _}: authority
+    case State{_, authority, _, _, _, _, _, _, _}: authority
 
 def apply(+state: State, event: O.OwnerInput, sample: LH.ClockSample) -> Step:
   stepped(state, O.step(owner_of(state), event, sample, authority_of(state)))
@@ -412,8 +415,8 @@ def frame(+state: State, clock: U32, now: U32, argument: String) -> Step:
 
 def adopted(+state: State, adoption: SP.Adoption) -> Step:
   match state adoption:
-    case State{_, authority, sequence, stopped, _, _, anchor, _} SP.Adopted{owner, programs}:
-      Step{State{owner, authority, sequence, stopped, True{}, SR.provisioned(programs), anchor, NoDelivery{}}, "PROVISIONED", False{}, "-"}
+    case State{_, authority, sequence, stopped, _, _, anchor, _, _} SP.Adopted{owner, programs, pin}:
+      Step{State{owner, authority, sequence, stopped, True{}, SR.provisioned(programs), anchor, NoDelivery{}, pin}, "PROVISIONED", False{}, "-"}
     case _ SP.NotAdopted{_}:
       failed(state, "PROVISION_REFUSED")
 
@@ -422,7 +425,7 @@ def owner_state(+state: State) -> LH.State:
 
 def anchor_of(+state: State) -> SP.Anchor:
   match state:
-    case State{_, _, _, _, _, _, anchor, _}: anchor
+    case State{_, _, _, _, _, _, anchor, _, _}: anchor
 
 def provision_read(+state: State, facts: SP.ConfigFacts, bytes: Maybe<&2, +List<U32>>) -> Step:
   match bytes:
@@ -434,14 +437,14 @@ def provision(+state: State, mode: U32, links: U32, owner: U32, euid: U32, argum
 
 def role_admitted(+state: State, admission: SR.Admission) -> Step:
   match state admission:
-    case State{owner, authority, sequence, stopped, ready, _, anchor, delivery} SR.RoleAdmitted{launches}:
-      Step{State{owner, authority, sequence, stopped, ready, launches, anchor, delivery}, "ROLE_ADMITTED", False{}, "-"}
+    case State{owner, authority, sequence, stopped, ready, _, anchor, delivery, pin} SR.RoleAdmitted{launches}:
+      Step{State{owner, authority, sequence, stopped, ready, launches, anchor, delivery, pin}, "ROLE_ADMITTED", False{}, "-"}
     case _ SR.RoleRefused{_}:
       Step{state, "ROLE_REFUSED", False{}, "-"}
 
 def launches_of(+state: State) -> SR.Launches:
   match state:
-    case State{_, _, _, _, _, launches, _, _}: launches
+    case State{_, _, _, _, _, launches, _, _, _}: launches
 
 def role_facts(+state: State, +index: U32, facts: Maybe<&2, SR.ProgramFacts>) -> Step:
   match facts:
@@ -496,25 +499,46 @@ def worker(+state: State, id: U32, read: Maybe<&2, LH.ClockSample>, bytes: Maybe
 
 def with_owner_state(state: State, current: LH.State) -> State:
   match state:
-    case State{O.Owner{roles, _}, authority, sequence, stopped, ready, bound, anchor, delivery}:
-      State{O.Owner{roles, current}, authority, sequence, stopped, ready, bound, anchor, delivery}
+    case State{O.Owner{roles, _}, authority, sequence, stopped, ready, bound, anchor, delivery, pin}:
+      State{O.Owner{roles, current}, authority, sequence, stopped, ready, bound, anchor, delivery, pin}
 
 def delivery_matches(state: State, worker: Nat, session: Nat, input: HW.Ref) -> Bool:
   match state:
-    case State{_, _, _, _, _, _, _, ArmedDelivery{id, bound, ref}}:
+    case State{_, _, _, _, _, _, _, ArmedDelivery{id, bound, ref}, _}:
       Nat.is_eq(id, worker) && Nat.is_eq(bound, session) && HW.Ref.equal(ref, input)
     case _: False{}
 
 def delivery_contained(state: State, current: LH.State) -> Step:
   Step{with_delivery(with_owner_state(state, current), NoDelivery{}), "CONTAINED", True{}, "-"}
 
+def delivery_refused(state: State, current: LH.State) -> Step:
+  Step{with_owner_state(state, current), "DELIVERY_REFUSED", False{}, "-"}
+
+def input_pin(state: State) -> Maybe<&2, SP.InputPin>:
+  match state:
+    case State{_, _, _, _, _, _, _, _, pin}: pin
+
+def digest_text(digest: SR.Digest) -> String:
+  match digest:
+    case SR.Digest{a, b, c, d, e, f, g, h}:
+      String.join([U32.show(a), U32.show(b), U32.show(c), U32.show(d), U32.show(e), U32.show(f), U32.show(g), U32.show(h)], ":")
+
+def delivery_pinned(+state: State, +current: LH.State, worker: Nat, input: HW.Ref,
+    sources: Maybe<&2, T.Objects>, pin: Maybe<&2, SP.InputPin>) -> Step:
+  match sources pin:
+    case None{} _: delivery_contained(state, LH.contain_state(current))
+    case Some{actual} Some{SP.InputPin{signed, digest}}:
+      Bool.pick(Step, T.Objects.equal(actual, signed),
+        Step{with_delivery(with_owner_state(state, current), NoDelivery{}), "INPUT_DELIVERY", False{},
+          effect_token(P.DeliverInputs{worker, input}) ++ ":" ++ digest_text(digest)},
+        delivery_refused(state, current))
+    case _ _: delivery_refused(state, current)
+
 def deliver_current(+state: State, +current: LH.State, +worker: Nat, +session: Nat, +input: HW.Ref, now: Nat) -> Step:
   run = Bool.pick(Unit -> Step, delivery_matches(state, worker, session, input),
-    x => Bool.pick(Step, O.delivery_current(current, worker, session, input, now, authority_of(state)),
-      Step{with_delivery(with_owner_state(state, current), NoDelivery{}), "INPUT_DELIVERY", False{},
-        effect_token(P.DeliverInputs{worker, input})},
-      delivery_contained(state, LH.contain_state(current))),
-    x => Step{with_owner_state(state, current), "DELIVERY_REFUSED", False{}, "-"})
+    x => delivery_pinned(state, current, worker, input,
+      O.authorized_input_manifest(current, worker, session, input, now, authority_of(state)), input_pin(state)),
+    x => delivery_refused(state, current))
   run(Unit{})
 
 def deliver_checked(state: State, worker: Nat, session: Nat, input: HW.Ref, check: O.ClockCheck) -> Step:

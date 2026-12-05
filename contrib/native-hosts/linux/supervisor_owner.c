@@ -786,7 +786,10 @@ static int decode_activation(const char *field, struct writ_worker_activation *a
 static int decode_delivery(const char *field, struct writ_owner_reply *reply)
 {
     struct writ_worker_input_ref *ref = &reply->delivery_input;
-    uint32_t *fields[] = { &reply->delivery_worker, &ref->host, &ref->incarnation, &ref->slot, &ref->generation };
+    uint32_t *fields[] = { &reply->delivery_worker, &ref->host, &ref->incarnation, &ref->slot, &ref->generation,
+                           &reply->delivery_digest[0], &reply->delivery_digest[1], &reply->delivery_digest[2],
+                           &reply->delivery_digest[3], &reply->delivery_digest[4], &reply->delivery_digest[5],
+                           &reply->delivery_digest[6], &reply->delivery_digest[7] };
     if (decode_words(field, 'D', fields, sizeof fields / sizeof fields[0])) return -1;
     return reply->delivery_worker ? 0 : -1;
 }
@@ -1529,31 +1532,56 @@ static void close_worker_input(struct writ_supervisor *s, size_t index)
     s->worker[index].input_sender = -1;
 }
 
-static int send_input(struct writ_supervisor *s, size_t index, int source, size_t length,
-                      struct writ_clock_sample sample)
+static int input_digest_matches(const unsigned char *bytes, size_t length, const uint32_t expected[8])
+{
+    struct writ_sha256 hash;
+    unsigned char digest[32];
+    writ_sha256_init(&hash);
+    writ_sha256_update(&hash, bytes, length);
+    writ_sha256_final(&hash, digest);
+    explicit_bzero(&hash, sizeof hash);
+    for (size_t i = 0; i < 8; ++i) {
+        size_t b = 4 * i;
+        uint32_t word = (uint32_t)digest[b] << 24 | (uint32_t)digest[b + 1] << 16 |
+                        (uint32_t)digest[b + 2] << 8 | (uint32_t)digest[b + 3];
+        if (word != expected[i]) return 0;
+    }
+    return 1;
+}
+
+static int send_input_packet(struct writ_supervisor *s, size_t index, const unsigned char *bytes, size_t length,
+                             struct writ_clock_sample sample)
+{
+    if (delivery_lifetimes(s)) return -1;
+    struct writ_clock_sample current = s->clock(s->clock_context);
+    if (current.kind != WRIT_CLOCK_READING || current.now != sample.now) {
+        errno = ESTALE;
+        return fail_stop(s);
+    }
+    ssize_t sent = send(s->worker[index].input_sender, bytes, length, MSG_DONTWAIT | MSG_NOSIGNAL);
+    if (sent != (ssize_t)length) {
+        if (sent >= 0) errno = EIO;
+        return fail_stop(s);
+    }
+    close_worker_input(s, index);
+    return 0;
+}
+
+static int verify_and_send_input(struct writ_supervisor *s, size_t index, int source, size_t length,
+                                struct writ_clock_sample sample, const uint32_t expected[8])
 {
     unsigned char bytes[WRIT_OWNER_INPUT_MAX];
     ssize_t got;
     do got = pread(source, bytes, length, 0); while (got < 0 && errno == EINTR);
-    int result = -1;
+    int result;
     if (got != (ssize_t)length) {
         if (got >= 0) errno = EIO;
         result = fail_stop(s);
-    } else if (!delivery_lifetimes(s)) {
-        struct writ_clock_sample current = s->clock(s->clock_context);
-        if (current.kind != WRIT_CLOCK_READING || current.now != sample.now) {
-            errno = ESTALE;
-            result = fail_stop(s);
-        } else {
-            ssize_t sent = send(s->worker[index].input_sender, bytes, length, MSG_DONTWAIT | MSG_NOSIGNAL);
-            if (sent == (ssize_t)length) {
-                close_worker_input(s, index);
-                result = 0;
-            } else {
-                if (sent >= 0) errno = EIO;
-                result = fail_stop(s);
-            }
-        }
+    } else if (!input_digest_matches(bytes, length, expected)) {
+        errno = EACCES;
+        result = fail_stop(s);
+    } else {
+        result = send_input_packet(s, index, bytes, length, sample);
     }
     explicit_bzero(bytes, sizeof bytes);
     return result;
@@ -1601,7 +1629,7 @@ static int deliver_file(struct writ_supervisor *s, size_t index, int source, siz
         errno = EPROTO;
         return fail_stop(s);
     }
-    return send_input(s, index, source, length, sample);
+    return verify_and_send_input(s, index, source, length, sample, reply.delivery_digest);
 }
 
 static ssize_t sealed_input_length(int source)

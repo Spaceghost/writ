@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run in a disposable Fedora guest with fixture UID and GID 1001 reserved.
+# Run in a disposable Linux guest with fixture UID and GID 1001 reserved.
 set -euo pipefail
 
 if (( $# < 5 || $# > 6 || EUID != 0 )); then
@@ -7,15 +7,18 @@ if (( $# < 5 || $# > 6 || EUID != 0 )); then
   exit 2
 fi
 
-exec systemd-run --wait --pipe --collect --property=Delegate=yes --property=DelegateSubgroup=launcher --property=KillMode=control-group --property=TasksMax=30 \
+exec systemd-run --wait --pipe --collect --property=Delegate=yes --property=KillMode=control-group --property=TasksMax=30 \
   --property=CPUAccounting=yes --property=MemoryAccounting=yes --property=OOMPolicy=continue \
   --property=RuntimeMaxSec=60s --property=LimitNOFILE=1024 --property=PrivateMounts=yes --setenv="TMPDIR=${TMPDIR:?Set TMPDIR to the test build directory}" \
   bash -se -- "$@" <<'BASH'
 set -euo pipefail
 export TMP="$TMPDIR" TEMP="$TMPDIR"
 IFS=: read -r hierarchy controllers relative </proc/self/cgroup
-[[ $hierarchy == 0 && -z $controllers && $relative == /*/launcher ]]
-root="/sys/fs/cgroup${relative%/launcher}"
+[[ $hierarchy == 0 && -z $controllers && $relative == /* && $relative != / ]]
+root="/sys/fs/cgroup$relative"
+# Move the harness into a leaf before enabling controllers for its siblings.
+mkdir "$root/launcher"
+printf '%s\n' "$BASHPID" > "$root/launcher/cgroup.procs"
 printf '+pids +memory +cpu\n' > "$root/cgroup.subtree_control"
 owner=$1
 shift
@@ -23,7 +26,7 @@ input_module=${5-}
 set -- "${@:1:4}"
 input_cases=()
 if [[ -n $input_module ]]; then
-  input_cases=(input-delivery input-refused input-expired input-clock)
+  input_cases=(input-delivery input-refused input-expired input-clock input-substituted)
 fi
 
 trees=$(mktemp -d "$TMPDIR/writ-runtime.XXXXXXXX")
@@ -104,7 +107,7 @@ for control in protected cgroup.procs cgroup.threads missing-task-limit unlimite
     chown 1001:1001 "$worker/pids.max"
   fi
   case $control in
-    input-delivery|input-expired|input-clock)
+    input-delivery|input-expired|input-clock|input-substituted)
       "$owner" "--identity-owner-$control" "$1" "$2" "$input_module" "$4" "$worker" "$target" "$runtime"
       ;;
     protected)

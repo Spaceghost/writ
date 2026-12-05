@@ -297,8 +297,20 @@ To include input handoff, compile
 and pass that generated file as the final `INPUT_MODULE` argument. The module
 stages a real Bend Barrier under the synthetic issuer. The worker then receives
 the sealed fixture bytes over its one-way socket only after native activation
-and Bend's fresh handoff decision. Separate cases cover absence of a Barrier,
-lease expiry, and a clock change after the authorization reply.
+and Bend's fresh handoff decision. The version 6 test record signs the
+ordered manifest and bundle digest. Separate cases cover absence of a
+Barrier, lease expiry, a clock change after the authorization reply, and
+substitution of a different sealed bundle under the exact reference.
+
+The privileged fixture uses the Linux kernel's cgroup v2 delegation and
+Landlock ABI 9. The harness creates its own launcher leaf within the delegated
+service cgroup before enabling controllers. On Debian 13 with Linux
+`6.18.54-0-lts`, the channel and supervisor tests ran, and the kernel
+reported Landlock ABI 7. The dedicated launch refused with `EOPNOTSUPP`.
+Debian 12 userspace with GCC 12, Node 18 and systemd 252 passed the channel
+and supervisor tests and all 47 privileged checks on the Fedora host's
+Linux `7.1.10-200.fc44.x86_64` kernel. The receiver and its test share the
+Linux `SCM_PIDFD` value for builds with older libc headers.
 The protected case and both refusals passed with the harness in a fresh
 Fedora 44 guest.
 

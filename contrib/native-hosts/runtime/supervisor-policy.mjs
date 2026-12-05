@@ -12,7 +12,8 @@ const MAX_REQUESTS = 100000;
 const DECIMAL = '(?:0|[1-9][0-9]*)';
 const EFFECT = `(?:[SR]${DECIMAL}|D${DECIMAL}(?::${DECIMAL}){4}|C${DECIMAL}(?::${DECIMAL}){10})`;
 const ACTIVATION = `A${DECIMAL}(?::${DECIMAL}){5}`;
-const DETAIL = `(?:-|${ACTIVATION}|${EFFECT}(?:,${EFFECT})*)`;
+const DELIVERY = `D${DECIMAL}(?::${DECIMAL}){12}`;
+const DETAIL = `(?:-|${ACTIVATION}|${DELIVERY}|${EFFECT}(?:,${EFFECT})*)`;
 const REPLY = new RegExp(String.raw`^LINUXSUP1\t([1-9][0-9]{0,5})\t[A-Z_]{1,32}\t[01]\t${DETAIL}\n$`);
 
 function stopped() {
