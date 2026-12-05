@@ -624,6 +624,23 @@ static int is(const struct writ_owner_reply *r, enum writ_owner_outcome outcome,
     return r->outcome == outcome && r->contain == contain && r->stops == stops;
 }
 
+static int contained_worker_launch_refused(struct scenario *s)
+{
+    uint32_t sequence = s->sup.sequence;
+    size_t workers = s->sup.workers;
+    pid_t pid = -1;
+    char *argv[] = { "supervisor-owner-worker", "--worker", NULL };
+    char *envp[] = { NULL };
+    int pidfd = writ_supervisor_launch_worker(&s->sup, 2, "/proc/self/exe", argv, envp, &pid);
+    int refused = pidfd == -1 && errno == EPERM;
+    if (pidfd >= 0) {
+        struct child unexpected = { pidfd, -1, 1 };
+        retire(&unexpected);
+    }
+    return refused && pid == -1 && s->sup.sequence == sequence &&
+           s->sup.workers == workers && s->sup.contained && !s->sup.failed;
+}
+
 static void ordered_revocation(void)
 {
     const struct writ_clock_sample samples[] = { at(111), at(112), at(113), at(114) };
@@ -650,6 +667,8 @@ static void ordered_revocation(void)
     command(&s.a, 'r', "A revoke");
     check(serve(&s, &r) == 0 && is(&r, WRIT_OWNER_REVOKE_APPLIED, 1, 0) && s.sup.contained && alive(&s.w),
           "issuer_revoke_applied", "role 1 (101) revoke 5: REVOKE_APPLIED, containment, control kills nothing");
+    check(contained_worker_launch_refused(&s), "revoked_owner_refuses_worker_launch",
+          "after revoke: worker 2 refused with EPERM, worker registry and interpreter sequence unchanged");
 
     check(writ_supervisor_drain(&s.sup, &r) == 0 && is(&r, WRIT_OWNER_DRAIN_STEP, 1, 1) && r.stop[0] == 1,
           "drain_returns_worker_stop", "DRAIN: DRAIN_STEP with S1");
@@ -709,6 +728,8 @@ static void regressing_clock(void)
     command(&s.b, 'r', "B revoke again");
     check(first && serve(&s, &r) == 0 && is(&r, WRIT_OWNER_CONTAINED, 1, 0) && alive(&s.w),
           "regressing_sample_contains", "samples 115 then 112: second message CONTAINED");
+    check(contained_worker_launch_refused(&s), "clock_contained_owner_refuses_worker_launch",
+          "after clock regression: worker 2 refused with EPERM, worker registry and interpreter sequence unchanged");
     int drained = writ_supervisor_drain(&s.sup, &r) == 0 && is(&r, WRIT_OWNER_DRAIN_STEP, 1, 1);
     int killed = reaped_by_kill(&s.w);
     check(drained && killed, "regressing_then_drain_stops", "DRAIN after clock containment stops worker 1");

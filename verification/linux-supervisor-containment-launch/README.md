@@ -1,0 +1,46 @@
+# Native supervisor worker launch after containment
+
+A source approval is revoked while worker 1 is registered with the local
+supervisor. Bend orders containment. The driver refuses to launch worker 2
+and still drains worker 1 through its registered pidfd. A regressing clock
+sample produces the same launch refusal and drain.
+
+## Results
+
+The base was `af29ded6ea4a4ae90d580755b396e795592a5a30` with the changes in
+this commit applied. The native test ran on Linux 7.2.11-ogc4.1.fc44.x86_64
+as an unprivileged user with no effective capabilities. It used Bend 2.0.39
+and Clang 23.1.5. All 66 native supervisor checks passed. Rebuilding the
+same test with the baseline `supervisor_owner.c` failed exactly
+`revoked_owner_refuses_worker_launch` and
+`clock_contained_owner_refuses_worker_launch`.
+
+Both new checks require `EPERM`, an untouched output PID, unchanged worker
+registrations and interpreter sequence, and a contained owner still able to
+drain. The adjacent checks observe the registered worker exit after the
+driver executes the Bend stop effect. The Bend role-launch test continues
+to allow provisioned administrative role launch for cleanup.
+
+The complete Bend suite passed all 3,289 assertions. Ordinary proof checks
+and the Lean-built BendTT verdict passed. A verdict run selecting
+`BENDTT=/bin/false` failed. Strict OpenSpec 1.16.0 validation passed all 50
+items. The full native CPU corpus generated C successfully. Its local
+Clang build was stopped during heavy paging and did not produce a test
+result. The native supervisor test above completed independently.
+
+## Reproduce
+
+Use the absolute path to Node as `NODE`, and set `OUT` and `TMPDIR` to
+writable directories outside the checkout.
+
+```sh
+bend hosts/linux/monitor/SupervisorDriverModule.bend -o "$OUT/supervisor-driver.mjs"
+make -C contrib/native-hosts/linux CC=clang OUT="$OUT" "$OUT/supervisor-owner-test"
+"$OUT/supervisor-owner-test" "$NODE" "$PWD/contrib/native-hosts/runtime/supervisor-policy.mjs" \
+  "$OUT/supervisor-driver.mjs" "$PWD/contrib/native-hosts/linux/supervisor-owner-fake.mjs"
+```
+
+The issuer, operator key and sampled times are synthetic. This run exercises
+the driver's worker launch gate and registered-worker drain on Linux.
+Synchronous whole-instance containment, session binding and protected-host
+qualification remain open under LH-010 through LH-017.

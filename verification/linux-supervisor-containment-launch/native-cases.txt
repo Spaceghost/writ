@@ -1,0 +1,11 @@
+PASS issuer_revoke_applied: role 1 (101) revoke 5: REVOKE_APPLIED, containment, control kills nothing
+PASS revoked_owner_refuses_worker_launch: after revoke: worker 2 refused with EPERM, worker registry and interpreter sequence unchanged
+PASS drain_returns_worker_stop: DRAIN: DRAIN_STEP with S1
+PASS drained_worker_killed: worker 1 reaped, killed by SIGKILL through its pidfd
+PASS second_drain_complete: second DRAIN: DRAIN_COMPLETE, no stop
+PASS clock_contained_owner_refuses_worker_launch: after clock regression: worker 2 refused with EPERM, worker registry and interpreter sequence unchanged
+PASS regressing_then_drain_stops: DRAIN after clock containment stops worker 1
+RESULT PASS (0 failures)
+FAIL revoked_owner_refuses_worker_launch: after revoke: worker 2 refused with EPERM, worker registry and interpreter sequence unchanged
+FAIL clock_contained_owner_refuses_worker_launch: after clock regression: worker 2 refused with EPERM, worker registry and interpreter sequence unchanged
+RESULT FAIL (2 failures)

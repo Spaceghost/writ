@@ -1285,6 +1285,13 @@ until the operator launches a module with a higher floor, no high-water mark
 survives a run, the key is still the published TEST 1 key, and no host is
 qualified.
 
+The [supervisor containment launch record](verification/linux-supervisor-containment-launch/README.md)
+covers the native launch guard after a revoke or a regressing clock sample.
+The driver refuses both launches with `EPERM` and drains the registered
+worker through its pidfd. All 66 native supervisor checks pass. With the
+original guard, exactly the two new checks fail. The issuer and clock use
+synthetic fixtures, and whole-instance host containment remains open.
+
 The [linear stored-approval lookup record](verification/issuance-linear-lookup/README.md)
 replaces a quadratic duplicate scan in `Issuance.find_stored` with one pass
 that returns the same answer for every list. Six direct lookup checks and two

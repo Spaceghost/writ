@@ -340,6 +340,18 @@ kept between runs; LH-011 stays a reviewed-only gap. The checks are:
   `SupervisorWire refuses unprovisioned frames, refused, unsigned or stale records and reprovisioning`.
 - Native case: `stale_record_refused`.
 
+## Native worker launch after containment (LH-013 and LH-015)
+
+The native driver closes worker intake when it receives Bend's sticky
+containment directive. `revoked_owner_refuses_worker_launch` and
+`clock_contained_owner_refuses_worker_launch` exercise the launch entry
+point after a real driver round trip with the synthetic Bend owner. Each
+checks `EPERM`, preserved worker registrations and sequence, and the
+existing drain through the registered worker's pidfd. The
+Bend wire test preserves provisioned administrative role launch for cleanup.
+Synchronous whole-instance containment and native session binding still
+need an enforcing host. See [the scoped run](../../verification/linux-supervisor-containment-launch/README.md).
+
 ## Synthetic Rendezvous owner (LH-012, LH-013, LH-015 and LH-016)
 
 [LinuxJointOwnerTests.bend](../../hosts/linux/monitor/LinuxJointOwnerTests.bend)

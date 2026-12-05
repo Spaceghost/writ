@@ -286,7 +286,10 @@ authority/policy change or treat the owner as incomplete.
 Every accepted issuer revoke, including an unrelated one, immediately returns
 a sticky whole-instance containment directive after retaining the updated
 issuer. Clock fault, expiry, unknown current state or a direct R-mode revoke
-also require containment. A trusted drain can then retire recorded roots using
+also require containment. The native driver refuses any further worker launch when it receives that
+directive. Already registered workers remain available to the drain. The
+provisioned administrative role-launch path remains available for cleanup.
+A trusted drain can then retire recorded roots using
 `HostPublication.revoke`, returning only each call's actual new `StopEffects`
 and retaining the history. Failed or incomplete drain does not reopen the
 instance. The host must synchronously contain the entire instance and correlate

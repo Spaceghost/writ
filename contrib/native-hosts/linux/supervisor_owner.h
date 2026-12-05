@@ -140,7 +140,8 @@ int writ_supervisor_provision(struct writ_supervisor *s, int dirfd, const char *
    an empty signal mask and only descriptors 0 to 2. On success returns the
    pidfd, which the supervisor owns: the caller may poll and waitid on it but
    must not close it; writ_supervisor_release closes it. Sets `*pid`; the
-   caller reaps the child. -1 with EPERM (not provisioned, or failed),
+   caller reaps the child. -1 with EPERM (not provisioned, or contained,
+   including fail-stop),
    EINVAL (worker 0 or already registered) or ENOSPC before anything is
    started, or with the errno of clone3. A failed execve shows as the child
    exiting with status 127. This says which process a worker number is;

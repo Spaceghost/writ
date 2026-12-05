@@ -190,9 +190,9 @@ static long spawn_child(const char *path, char *const argv[], char *const envp[]
 int writ_supervisor_launch_worker(struct writ_supervisor *s, uint32_t worker, const char *path,
                                   char *const argv[], char *const envp[], pid_t *pid)
 {
-    /* Not transport policy: an unprovisioned or failed supervisor has no
-       owner that could ever stop the worker. */
-    if (!s->provisioned || s->failed) { errno = EPERM; return -1; }
+    /* An accepted containment directive closes worker intake. Existing
+       workers stay registered for the owner's drain. */
+    if (!s->provisioned || s->contained) { errno = EPERM; return -1; }
     if (worker_room(s, worker)) return -1;
     int pidfd;
     long child = spawn_child(path, argv, envp, NULL, &pidfd);
