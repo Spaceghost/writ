@@ -587,6 +587,18 @@ The pidfd observation detects the cgroup mismatch, closes the input, and
 kills the worker through the retained pidfd. The test observes that no send
 was attempted and verifies the sibling is empty afterward.
 
+`worker_result_staging` runs a confined worker that receives the sealed
+input and writes 8 MiB plus 17 transformed bytes to its private stdout.
+The supervisor event loop drains it in bounded reads. The test compares all
+staged bytes and the digest, verifies write and resize seals, and checks
+that the descriptor can only be collected once. Collection before successful
+input handoff or with a different session is refused. A result one byte over
+its staging limit leaves neither a file nor a readable result pipe. Losing
+the registered worker while staging also discards the partial result.
+These checks cover native staging under synthetic authority. LH-009 still requires
+artifact registration and authorization through the durable commit path,
+followed by publication and recovery evidence.
+
 `worker_cgroup_empties_on_release` verifies that terminal release confirms
 the exit of an orphan whose registered parent was already reaped.
 `failed_release_retains_supervisor_handles` and

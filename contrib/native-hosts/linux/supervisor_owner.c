@@ -187,6 +187,11 @@ static void register_worker(struct writ_supervisor *s, uint32_t worker, int pidf
     s->worker[s->workers].pidfd = pidfd;
     s->worker[s->workers].owned = owned;
     s->worker[s->workers].input_sender = -1;
+    s->worker[s->workers].input_delivered = 0;
+    s->worker[s->workers].result_reader = -1;
+    s->worker[s->workers].result_file = -1;
+    s->worker[s->workers].result_limit = 0;
+    s->worker[s->workers].result_length = 0;
     s->worker[s->workers].activation = (struct writ_worker_activation){0};
     ++s->workers;
 }
@@ -251,7 +256,7 @@ int writ_supervisor_add_worker(struct writ_supervisor *s, uint32_t worker, int p
    `program` is the sealed memory file the role child executes. */
 struct child_fds { int input, channel, status, program; };
 struct worker_launch {
-    int group, root, parent_thread, status, peer, program, input, input_sender;
+    int group, root, parent_thread, status, peer, program, input, input_sender, output;
     uid_t uid;
     gid_t gid;
 };
@@ -603,6 +608,8 @@ static _Noreturn void exec_child(pid_t parent, const char *path, char *const arg
         if (syscall(SYS_close_range, 0u, ~0u, CLOSE_RANGE_CLOEXEC)) child_failed(status);
         if (worker->input >= 0 &&
             (dup2(worker->input, STDIN_FILENO) < 0 || fcntl(STDIN_FILENO, F_SETFD, 0))) child_failed(status);
+        if (worker->output >= 0 &&
+            (dup2(worker->output, STDOUT_FILENO) < 0 || fcntl(STDOUT_FILENO, F_SETFD, 0))) child_failed(status);
         int listener = install_worker_exec_listener();
         if (listener < 0 || send_descriptor(status, listener)) child_failed(status);
         if (close(listener) || install_worker_filter(worker->input >= 0)) child_failed(status);
@@ -668,7 +675,7 @@ static int reject_worker_start(struct writ_supervisor *s, int pidfd, pid_t child
 }
 
 static int launch_worker(struct writ_supervisor *s, uint32_t worker, const char *path,
-                         char *const argv[], char *const envp[], pid_t *pid, int input, int sender)
+                         char *const argv[], char *const envp[], pid_t *pid, int input, int sender, int output)
 {
     /* An accepted containment directive closes worker intake. Existing
        workers stay registered for the owner's drain. */
@@ -677,7 +684,7 @@ static int launch_worker(struct writ_supervisor *s, uint32_t worker, const char 
     if (s->worker_uid && (s->worker_program < 0 || s->worker_root < 0)) { errno = EPERM; return -1; }
     if ((s->worker_uid && path) || (!s->worker_uid && !path)) { errno = EINVAL; return -1; }
     struct worker_launch launch = { .group = s->worker_group, .root = s->worker_root, .parent_thread = -1, .status = -1, .peer = -1,
-                                    .program = s->worker_program, .input = input, .input_sender = sender,
+                                    .program = s->worker_program, .input = input, .input_sender = sender, .output = output,
                                     .uid = s->worker_uid, .gid = s->worker_gid };
     int status[2] = { -1, -1 };
     if (launch.uid) {
@@ -718,23 +725,57 @@ static int launch_worker(struct writ_supervisor *s, uint32_t worker, const char 
 int writ_supervisor_launch_worker(struct writ_supervisor *s, uint32_t worker, const char *path,
                                   char *const argv[], char *const envp[], pid_t *pid)
 {
-    return launch_worker(s, worker, path, argv, envp, pid, -1, -1);
+    return launch_worker(s, worker, path, argv, envp, pid, -1, -1, -1);
 }
 
-int writ_supervisor_launch_input_worker(struct writ_supervisor *s, uint32_t worker,
-                                       char *const argv[], char *const envp[], pid_t *pid)
+static int launch_input_worker(struct writ_supervisor *s, uint32_t worker, char *const argv[],
+                               char *const envp[], pid_t *pid, int output)
 {
     if (!s->worker_uid) { errno = EPERM; return -1; }
     int input[2];
     if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, input)) return -1;
     int pidfd = -1;
     if (!shutdown(input[0], SHUT_WR) && !shutdown(input[1], SHUT_RD))
-        pidfd = launch_worker(s, worker, NULL, argv, envp, pid, input[0], input[1]);
+        pidfd = launch_worker(s, worker, NULL, argv, envp, pid, input[0], input[1], output);
     int saved = errno;
     close(input[0]);
     if (pidfd < 0) close(input[1]);
     else s->worker[s->workers - 1].input_sender = input[1];
     errno = saved;
+    return pidfd;
+}
+
+int writ_supervisor_launch_input_worker(struct writ_supervisor *s, uint32_t worker,
+                                       char *const argv[], char *const envp[], pid_t *pid)
+{
+    return launch_input_worker(s, worker, argv, envp, pid, -1);
+}
+
+int writ_supervisor_launch_transform_worker(struct writ_supervisor *s, uint32_t worker, uint64_t result_limit,
+                                            char *const argv[], char *const envp[], pid_t *pid)
+{
+    if (!result_limit || result_limit > UINT64_MAX / 8) { errno = EINVAL; return -1; }
+    /* Keep the writer out of the standard slots while the child
+       installs its input and output endpoints. */
+    int pipefd[2];
+    if (pipe2(pipefd, O_CLOEXEC)) return -1;
+    int writer = fcntl(pipefd[1], F_DUPFD_CLOEXEC, 3);
+    int error = errno;
+    close(pipefd[1]);
+    int pidfd = -1;
+    if (writer >= 0) {
+        if (!fcntl(pipefd[0], F_SETFL, O_NONBLOCK))
+            pidfd = launch_input_worker(s, worker, argv, envp, pid, writer);
+        error = errno;
+        close(writer);
+    }
+    if (pidfd < 0) close(pipefd[0]);
+    else {
+        s->worker[s->workers - 1].result_reader = pipefd[0];
+        s->worker[s->workers - 1].result_limit = result_limit;
+        writ_sha256_init(&s->worker[s->workers - 1].result_hash);
+    }
+    errno = error;
     return pidfd;
 }
 
@@ -1356,13 +1397,17 @@ int writ_supervisor_wait_one(struct writ_supervisor *s, int fd, int timeout_ms,
     size_t workers = watch_lifetimes ? s->workers : 0;
     size_t roles = watch_lifetimes ? s->role_pidfds : 0;
     if (workers && s->clock_timer < 0 && arm_clock_timer(s)) return fail_stop(s);
-    struct pollfd ready[3 + WRIT_OWNER_WORKERS + WRIT_CHANNEL_ROLES] = {
+    struct pollfd ready[3 + 2 * WRIT_OWNER_WORKERS + WRIT_CHANNEL_ROLES] = {
         { .fd = s->policy_pidfd, .events = POLLIN },
         { .fd = workers ? s->clock_timer : -1, .events = POLLIN },
         { .fd = fd, .events = POLLIN },
     };
     if (fill_child_watches(s, &ready[3], workers, roles)) return fail_stop(s);
-    int count = poll(ready, 3 + workers + roles, timeout_ms);
+    struct pollfd *results = &ready[3 + workers + roles];
+    for (size_t i = 0; i < workers; ++i)
+        results[i] = (struct pollfd){ .fd = s->worker[i].input_delivered ? s->worker[i].result_reader : -1,
+                                     .events = POLLIN };
+    int count = poll(ready, 3 + 2 * workers + roles, timeout_ms);
     if (count == 0) return 0;
     if (count < 0) return errno == EINTR ? -1 : fail_stop(s);
     /* In a simultaneous wake, an exited interpreter takes priority over
@@ -1371,7 +1416,15 @@ int writ_supervisor_wait_one(struct writ_supervisor *s, int fd, int timeout_ms,
     for (size_t i = 0; i < workers + roles; ++i)
         if (ready[3 + i].revents) return session_lost(s, reply);
     if (ready[1].revents) return clock_tick(s, reply) < 0 ? -1 : 2;
-    return writ_supervisor_serve_one(s, fd, reply) < 0 ? -1 : 1;
+    if (ready[2].revents) return writ_supervisor_serve_one(s, fd, reply) < 0 ? -1 : 1;
+    for (size_t i = 0; i < workers; ++i) {
+        if (results[i].revents) {
+            reply->result_worker = s->worker[i].worker;
+            return 4;
+        }
+    }
+    errno = EIO;
+    return fail_stop(s);
 }
 
 static int64_t stop_clock_ms(void)
@@ -1621,6 +1674,7 @@ static int send_input_file(struct writ_supervisor *s, size_t index, int source, 
     }
     if (delivery_worker_identity(s, index)) return -1;
     if (send_descriptor(s->worker[index].input_sender, source)) return fail_stop(s);
+    s->worker[index].input_delivered = 1;
     close_worker_input(s, index);
     return 0;
 }
@@ -1674,7 +1728,7 @@ static int deliver_file(struct writ_supervisor *s, size_t index, int source, con
     return send_input_file(s, index, source, sample);
 }
 
-static int open_sealed_input(int source)
+static int open_sealed_file(int source)
 {
     int seals = fcntl(source, F_GET_SEALS);
     if (seals < 0) return -1;
@@ -1715,7 +1769,7 @@ int writ_supervisor_deliver_input(struct writ_supervisor *s, uint32_t worker, ui
     if (delivery_lifetimes(s) || delivery_worker_identity(s, i)) return -1;
     int retained = fcntl(source, F_DUPFD_CLOEXEC, 3);
     if (retained < 0) return -1;
-    int file = open_sealed_input(retained);
+    int file = open_sealed_file(retained);
     int saved = errno;
     close(retained);
     if (file < 0) { errno = saved; return -1; }
@@ -1729,6 +1783,87 @@ int writ_supervisor_deliver_input(struct writ_supervisor *s, uint32_t worker, ui
     close(file);
     errno = saved;
     return result;
+}
+
+static void discard_worker_result(struct writ_supervisor *s, size_t index)
+{
+    if (s->worker[index].result_reader >= 0) close(s->worker[index].result_reader);
+    if (s->worker[index].result_file >= 0) close(s->worker[index].result_file);
+    s->worker[index].result_reader = s->worker[index].result_file = -1;
+    explicit_bzero(&s->worker[index].result_hash, sizeof s->worker[index].result_hash);
+}
+
+static int finish_worker_result(struct writ_supervisor *s, size_t index, struct writ_worker_result *result)
+{
+    int staged = s->worker[index].result_file;
+    const int seals = F_SEAL_WRITE | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL;
+    struct writ_worker_result complete = { .length = s->worker[index].result_length };
+    if (fcntl(staged, F_ADD_SEALS, seals)) return -1;
+    if (delivery_lifetimes(s) || delivery_worker_identity(s, index)) return -1;
+    writ_sha256_final(&s->worker[index].result_hash, complete.digest);
+    complete.file = open_sealed_file(staged);
+    if (complete.file < 0) return -1;
+    *result = complete;
+    return 1;
+}
+
+#ifndef MFD_NOEXEC_SEAL
+#define MFD_NOEXEC_SEAL 0x0008u
+#endif
+
+static int stage_worker_chunk(struct writ_supervisor *s, size_t index, struct writ_worker_result *result)
+{
+    unsigned char buffer[65536];
+    ssize_t got = read(s->worker[index].result_reader, buffer, sizeof buffer);
+    if (got < 0) return errno == EAGAIN || errno == EINTR ? 0 : -1;
+    uint64_t remaining = s->worker[index].result_limit - s->worker[index].result_length;
+    if ((uint64_t)got > remaining) {
+        explicit_bzero(buffer, (size_t)got);
+        errno = EFBIG;
+        return -1;
+    }
+    if (s->worker[index].result_file < 0)
+        s->worker[index].result_file = memfd_create("writ-private-result", MFD_CLOEXEC | MFD_ALLOW_SEALING | MFD_NOEXEC_SEAL);
+    int file = s->worker[index].result_file;
+    if (file < 0) {
+        explicit_bzero(buffer, (size_t)got);
+        return -1;
+    }
+    if (!got) return finish_worker_result(s, index, result);
+    for (ssize_t done = 0; done < got;) {
+        ssize_t written = write(file, buffer + done, (size_t)(got - done));
+        if (written < 0 && errno == EINTR) continue;
+        if (written <= 0) {
+            explicit_bzero(buffer, (size_t)got);
+            if (!written) errno = EIO;
+            return -1;
+        }
+        done += written;
+    }
+    writ_sha256_update(&s->worker[index].result_hash, buffer, (size_t)got);
+    explicit_bzero(buffer, (size_t)got);
+    s->worker[index].result_length += (uint64_t)got;
+    return 0;
+}
+
+int writ_supervisor_stage_result(struct writ_supervisor *s, uint32_t worker, uint32_t session,
+                                 struct writ_worker_result *result)
+{
+    if (!result) { errno = EINVAL; return -1; }
+    if (!s->provisioned || s->contained) { errno = EPERM; return -1; }
+    size_t i = 0;
+    while (i < s->workers && s->worker[i].worker != worker) ++i;
+    if (i == s->workers || s->worker[i].result_reader < 0) { errno = ENOENT; return -1; }
+    if (s->worker[i].activation.session != session) { errno = ESTALE; return -1; }
+    if (!s->worker[i].input_delivered) { errno = EACCES; return -1; }
+    if (delivery_lifetimes(s) || delivery_worker_identity(s, i)) return -1;
+    int status = stage_worker_chunk(s, i, result);
+    if (status) {
+        int saved = errno;
+        discard_worker_result(s, i);
+        errno = saved;
+    }
+    return status;
 }
 
 static int release_worker_exec(struct writ_supervisor *s, uint32_t worker, int listener, int pidfd,
@@ -1827,7 +1962,10 @@ static int wait_group_empty(int fd, int64_t started)
 static int contain_workers(struct writ_supervisor *s)
 {
     s->worker_shutdown_started = 1;
-    for (size_t i = 0; i < s->workers; ++i) close_worker_input(s, i);
+    for (size_t i = 0; i < s->workers; ++i) {
+        close_worker_input(s, i);
+        discard_worker_result(s, i);
+    }
     int failed = 0;
     if (s->worker_group_kill >= 0 && write(s->worker_group_kill, "1", 1) != 1) failed = 1;
     for (size_t i = 0; i < s->workers; ++i)

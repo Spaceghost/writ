@@ -1474,10 +1474,10 @@ static struct writ_clock_sample lose_lifetime_after_admission(void *context)
 enum identity_probe {
     IDENTITY_NORMAL, IDENTITY_PRIVILEGED_SETUP_REFUSED, IDENTITY_MEMORY_LIMIT, IDENTITY_CPU_LIMIT,
     IDENTITY_INPUT, IDENTITY_INPUT_REFUSED, IDENTITY_INPUT_EXPIRED, IDENTITY_INPUT_CLOCK, IDENTITY_INPUT_SUBSTITUTED,
-    IDENTITY_INPUT_MIGRATED
+    IDENTITY_INPUT_MIGRATED, IDENTITY_RESULT, IDENTITY_RESULT_OVERSIZE, IDENTITY_RESULT_LOST
 };
 
-static _Noreturn void input_worker(void)
+static _Noreturn void input_worker(int with_result)
 {
     if (signal(SIGPIPE, SIG_IGN) == SIG_ERR || write(0, "x", 1) >= 0 || errno != EPIPE) _exit(21);
     if (fork() >= 0 || errno != EPERM) _exit(25);
@@ -1486,8 +1486,9 @@ static _Noreturn void input_worker(void)
         if (socket(families[i], SOCK_STREAM | SOCK_CLOEXEC, 0) >= 0 || errno != EPERM) _exit(26);
     int sockets[2];
     if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets) >= 0 || errno != EPERM) _exit(27);
-    for (int fd = 1; fd < 16; ++fd)
+    for (int fd = with_result ? 2 : 1; fd < 16; ++fd)
         if (fcntl(fd, F_GETFD) >= 0 || errno != EBADF) _exit(22);
+    if (with_result && (fcntl(STDOUT_FILENO, F_GETFL) & O_ACCMODE) != O_WRONLY) _exit(35);
     struct pollfd input = { .fd = 0, .events = POLLIN };
     if (poll(&input, 1, 0) != 0 || raise(SIGSTOP)) _exit(23);
     int marker = -1;
@@ -1514,9 +1515,20 @@ static _Noreturn void input_worker(void)
         if ((size_t)got > INPUT_FIXTURE_BYTES - offset) _exit(32);
         for (size_t i = 0; i < (size_t)got; ++i)
             if (bytes[i] != input_fixture_byte(offset + i)) _exit(33);
+        if (with_result) {
+            for (size_t i = 0; i < (size_t)got; ++i) bytes[i] ^= 0xA5u;
+            for (ssize_t done = 0; done < got;) {
+                ssize_t written = write(STDOUT_FILENO, bytes + done, (size_t)(got - done));
+                if (written < 0 && errno == EINTR) continue;
+                if (written <= 0) _exit(36);
+                done += written;
+            }
+        }
         offset += (size_t)got;
     }
-    _exit(got == 0 && offset == INPUT_FIXTURE_BYTES && close(file) == 0 ? 0 : 34);
+    if (got || offset != INPUT_FIXTURE_BYTES || close(file)) _exit(34);
+    if (with_result && (close(STDOUT_FILENO) || raise(SIGSTOP))) _exit(37);
+    _exit(0);
 }
 
 struct input_migration {
@@ -1552,6 +1564,77 @@ static struct writ_clock_sample migrate_after_input_decision(void *context)
     return scripted(migration->clock);
 }
 
+static struct writ_clock_sample result_fixture_clock(void *unused)
+{
+    (void)unused;
+    return at(112);
+}
+
+static int check_result_bytes(struct writ_worker_result result)
+{
+    unsigned char bytes[49153], digest[32];
+    struct writ_sha256 hash;
+    writ_sha256_init(&hash);
+    size_t offset = 0;
+    ssize_t got;
+    while ((got = read(result.file, bytes, sizeof bytes)) > 0) {
+        if ((size_t)got > INPUT_FIXTURE_BYTES - offset) return 0;
+        for (size_t i = 0; i < (size_t)got; ++i)
+            if (bytes[i] != (unsigned char)(input_fixture_byte(offset + i) ^ 0xA5u)) return 0;
+        writ_sha256_update(&hash, bytes, (size_t)got);
+        offset += (size_t)got;
+    }
+    writ_sha256_final(&hash, digest);
+    int seals = fcntl(result.file, F_GET_SEALS);
+    const int required = F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL;
+    return got == 0 && offset == INPUT_FIXTURE_BYTES && result.length == offset &&
+           memcmp(digest, result.digest, sizeof digest) == 0 && seals >= 0 && (seals & required) == required &&
+           write(result.file, "x", 1) < 0 && errno == EBADF;
+}
+
+static int lose_result_writer(struct scenario *s, int pidfd, struct writ_worker_result *result)
+{
+    if (syscall(SYS_pidfd_send_signal, pidfd, SIGKILL, NULL, 0)) die("lose result writer");
+    struct pollfd exited = { .fd = pidfd, .events = POLLIN };
+    if (poll(&exited, 1, 5000) != 1 || !(exited.revents & POLLIN)) die("observe result writer exit");
+
+    struct writ_owner_reply reply;
+    return writ_supervisor_wait_one(&s->sup, s->channel, 5000, &reply) == 3 && reply.contain &&
+           s->sup.worker[0].result_reader < 0 && s->sup.worker[0].result_file < 0 &&
+           writ_supervisor_stage_result(&s->sup, 1, 1, result) == -1 && errno == EPERM && result->file < 0;
+}
+
+static int finish_result_fixture(struct scenario *s, int pidfd, enum identity_probe probe)
+{
+    struct writ_owner_reply reply;
+    struct writ_worker_result result = { .file = -1 };
+    int wrong_session = writ_supervisor_stage_result(&s->sup, 1, 2, &result) == -1 && errno == ESTALE;
+    s->sup.clock = result_fixture_clock;
+    int status;
+    do {
+        int ready = writ_supervisor_wait_one(&s->sup, s->channel, 5000, &reply);
+        if (ready == 2) continue;
+        if (ready != 4 || reply.result_worker != 1) die("wait for private result pipe");
+        status = writ_supervisor_stage_result(&s->sup, 1, 1, &result);
+        if (status) break;
+        if (probe == IDENTITY_RESULT_LOST && s->sup.worker[0].result_length)
+            return lose_result_writer(s, pidfd, &result) && wrong_session;
+    } while (1);
+
+    if (probe == IDENTITY_RESULT_OVERSIZE)
+        return wrong_session && status == -1 && errno == EFBIG && result.file < 0 &&
+               s->sup.worker[0].result_reader < 0 && s->sup.worker[0].result_file < 0;
+    if (status != 1 || probe == IDENTITY_RESULT_LOST) die("stage complete worker result");
+    int verified = check_result_bytes(result);
+    if (close(result.file)) die("close private result");
+    verified = verified && writ_supervisor_stage_result(&s->sup, 1, 1, &result) == -1 && errno == ENOENT;
+    siginfo_t info;
+    if (waitid(P_PIDFD, (id_t)pidfd, &info, WSTOPPED | WEXITED | WNOWAIT) ||
+        info.si_code != CLD_STOPPED || syscall(SYS_pidfd_send_signal, pidfd, SIGCONT, NULL, 0))
+        die("resume worker after stdout closed");
+    return wrong_session && verified;
+}
+
 static void check_input_worker(struct scenario *s, int pidfd, int target, enum identity_probe probe)
 {
     siginfo_t info;
@@ -1574,7 +1657,11 @@ static void check_input_worker(struct scenario *s, int pidfd, int target, enum i
     const struct writ_worker_input_ref input = {60, 1, 1, 1};
     const struct writ_worker_input_ref other = {60, 1, 1, 2};
     const uint32_t before = s->sup.sequence;
-    int validated = writ_supervisor_deliver_input(&s->sup, 1, 2, input, source) == -1 && errno == ESTALE &&
+    int with_result = probe >= IDENTITY_RESULT;
+    struct writ_worker_result early = { .file = -1 };
+    int before_input = !with_result || (writ_supervisor_stage_result(&s->sup, 1, 1, &early) == -1 &&
+                                      errno == EACCES && early.file < 0);
+    int validated = before_input && writ_supervisor_deliver_input(&s->sup, 1, 2, input, source) == -1 && errno == ESTALE &&
                     writ_supervisor_deliver_input(&s->sup, 1, 1, other, source) == -1 && errno == ESTALE &&
                     writ_supervisor_deliver_input(&s->sup, 1, 1, input, source) == -1 && errno == EACCES &&
                     s->sup.sequence == before;
@@ -1590,19 +1677,22 @@ static void check_input_worker(struct scenario *s, int pidfd, int target, enum i
     int result = writ_supervisor_deliver_input(&s->sup, 1, 1, input, source);
     int error = errno;
     observed_input_fd = -1;
-    int send_count = input_sends == (probe == IDENTITY_INPUT ? 1u : 0u);
+    int send_count = input_sends == (probe == IDENTITY_INPUT || with_result ? 1u : 0u);
     s->sup.clock = scripted;
     s->sup.clock_context = &s->clock;
     int exhausted = s->sup.worker[0].input_sender < 0 && s->sup.sequence == before + 1;
     int expected;
-    if (probe == IDENTITY_INPUT || probe == IDENTITY_INPUT_REFUSED) {
-        int delivered = probe == IDENTITY_INPUT;
+    if (probe == IDENTITY_INPUT || probe == IDENTITY_INPUT_REFUSED || with_result) {
+        int delivered = probe == IDENTITY_INPUT || with_result;
         expected = delivered ? result == 0 : result == -1 && error == EACCES;
         expected = expected && writ_supervisor_deliver_input(&s->sup, 1, 1, input, source) == -1 &&
                    errno == ENOENT && s->sup.sequence == before + 1 && !s->sup.contained;
         if (syscall(SYS_pidfd_send_signal, pidfd, SIGCONT, NULL, 0)) die("continue input worker");
-        if (waitid(P_PIDFD, (id_t)pidfd, &info, WEXITED | WNOWAIT)) die("observe input worker");
-        expected = expected && info.si_code == CLD_EXITED && info.si_status == (delivered ? 0 : 20);
+        if (with_result) expected = finish_result_fixture(s, pidfd, probe) && expected;
+        if (probe != IDENTITY_RESULT_OVERSIZE && probe != IDENTITY_RESULT_LOST) {
+            if (waitid(P_PIDFD, (id_t)pidfd, &info, WEXITED | WNOWAIT)) die("observe input worker");
+            expected = expected && info.si_code == CLD_EXITED && info.si_status == (delivered ? 0 : 20);
+        }
     } else {
         if (waitid(P_PIDFD, (id_t)pidfd, &info, WEXITED | WNOWAIT)) die("observe contained input worker");
         expected = result == -1 && s->sup.contained && info.si_code == CLD_KILLED && info.si_status == SIGKILL;
@@ -1620,13 +1710,16 @@ static void check_input_worker(struct scenario *s, int pidfd, int target, enum i
     }
     if (lseek(source, 0, SEEK_CUR) != (off_t)INPUT_FIXTURE_BYTES || close(source))
         die("preserve the staging writer offset");
-    const char *detail = probe == IDENTITY_INPUT ? "exact 8 MiB plus 17 bytes read through one sealed read-only descriptor" :
+    const char *detail = probe == IDENTITY_RESULT ? "transformed 8 MiB plus 17 bytes into one sealed private result" :
+                         probe == IDENTITY_RESULT_OVERSIZE ? "result exceeding its staging budget returned no file" :
+                         probe == IDENTITY_RESULT_LOST ? "losing the worker discarded its partial result before collection" :
+                         probe == IDENTITY_INPUT ? "exact 8 MiB plus 17 bytes read through one sealed read-only descriptor" :
                          probe == IDENTITY_INPUT_REFUSED ? "a running worker without a Barrier saw only EOF" :
                          probe == IDENTITY_INPUT_EXPIRED ? "lease expiry contained without delivery and preserved drain" :
                          probe == IDENTITY_INPUT_SUBSTITUTED ? "different sealed bytes under the exact reference failed before send" :
                          probe == IDENTITY_INPUT_MIGRATED ? "worker moved after Bend approval was killed through its pidfd before send" :
                          "a clock change after Bend consumed the effect stopped before delivery";
-    check(validated && exhausted && expected && send_count, "worker_input_handoff", detail);
+    check(validated && exhausted && expected && send_count, with_result ? "worker_result_staging" : "worker_input_handoff", detail);
 }
 
 static void check_memory_worker_exit(struct scenario *s, int group, int pidfd, uint32_t worker)
@@ -1776,7 +1869,8 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
     pid_t pid = -1;
     char *worker_mode = "--identity-worker";
     if (probe == IDENTITY_MEMORY_LIMIT) worker_mode = "--identity-worker-memory";
-    if (with_input) worker_mode = "--identity-worker-input";
+    int with_result = probe >= IDENTITY_RESULT;
+    if (with_input) worker_mode = with_result ? "--identity-worker-result" : "--identity-worker-input";
     if (probe == IDENTITY_CPU_LIMIT) {
         const struct sched_param batch = {0};
         if (sched_setscheduler(0, SCHED_BATCH, &batch)) die("set launcher batch scheduling");
@@ -1793,7 +1887,9 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
     if (start_error == ENOTTY) deny_fixture_syscall(SYS_seccomp, ENOTTY);
     if (start_error == ENODEV) deny_fixture_seccomp_allowlist();
     uint32_t before = s.sup.sequence;
-    int pidfd = with_input ? writ_supervisor_launch_input_worker(&s.sup, worker, argv, envp, &pid) :
+    uint64_t result_limit = probe == IDENTITY_RESULT_OVERSIZE ? INPUT_FIXTURE_BYTES - 1 : INPUT_FIXTURE_BYTES;
+    int pidfd = with_result ? writ_supervisor_launch_transform_worker(&s.sup, worker, result_limit, argv, envp, &pid) :
+                with_input ? writ_supervisor_launch_input_worker(&s.sup, worker, argv, envp, &pid) :
                              writ_supervisor_launch_worker(&s.sup, worker, NULL, argv, envp, &pid);
     int saved = errno;
     injected_start_error = 0;
@@ -2703,7 +2799,8 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--role")) role_main();
     if (argc == 7 && !strcmp(argv[1], "--crash-owner")) crash_owner(argv + 2);
     if (argc == 4 && !strcmp(argv[1], "--identity-worker-cpu")) identity_worker_cpu();
-    if (argc == 4 && !strcmp(argv[1], "--identity-worker-input")) input_worker();
+    if (argc == 4 && !strcmp(argv[1], "--identity-worker-input")) input_worker(0);
+    if (argc == 4 && !strcmp(argv[1], "--identity-worker-result")) input_worker(1);
     if (argc == 4 && !strcmp(argv[1], "--identity-worker-memory")) identity_worker_memory();
     if (argc == 4 && !strcmp(argv[1], "--identity-worker"))
         identity_worker(argv[2], argv[3], NULL, NULL, NULL);
@@ -2779,6 +2876,12 @@ int main(int argc, char **argv)
     }
     if (argc == 9 && !strcmp(argv[1], "--identity-owner-clock-advances"))
         return identity_clock_changes(argv + 2, at(112), 0, "a later current sample needs a second admission");
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-result"))
+        return identity_input(argv + 2, IDENTITY_RESULT);
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-result-oversize"))
+        return identity_input(argv + 2, IDENTITY_RESULT_OVERSIZE);
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-result-lost"))
+        return identity_input(argv + 2, IDENTITY_RESULT_LOST);
     if (argc == 9 && !strcmp(argv[1], "--identity-owner-input-delivery"))
         return identity_input(argv + 2, IDENTITY_INPUT);
     if (argc == 9 && !strcmp(argv[1], "--identity-owner-input-refused"))

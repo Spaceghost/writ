@@ -26,7 +26,7 @@ input_module=${5-}
 set -- "${@:1:4}"
 input_cases=()
 if [[ -n $input_module ]]; then
-  input_cases=(input-delivery input-refused input-expired input-clock input-substituted input-migrated input-wrong-uid input-wrong-subject)
+  input_cases=(input-delivery input-refused input-expired input-clock input-substituted input-migrated input-wrong-uid input-wrong-subject result result-oversize result-lost)
 fi
 
 trees=$(mktemp -d "$TMPDIR/writ-runtime.XXXXXXXX")
@@ -107,7 +107,7 @@ for control in protected cgroup.procs cgroup.threads missing-task-limit unlimite
     chown 1001:1001 "$worker/pids.max"
   fi
   case $control in
-    input-delivery|input-expired|input-clock|input-substituted|input-migrated|input-wrong-uid|input-wrong-subject)
+    input-delivery|input-expired|input-clock|input-substituted|input-migrated|input-wrong-uid|input-wrong-subject|result|result-oversize|result-lost)
       "$owner" "--identity-owner-$control" "$1" "$2" "$input_module" "$4" "$worker" "$target" "$runtime"
       ;;
     protected)

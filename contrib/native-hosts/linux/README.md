@@ -161,6 +161,14 @@ offset zero and closes it when finished. The 4 KiB limit applies to
 supervisor control records. The protected input file has its own descriptor
 and its size is independent of the socket packet or hash buffer.
 
+A transform worker can read an 8 MiB input and write a same-size result
+to stdout. The transform launcher gives stdout a private pipe, and the
+supervisor event loop drains bounded buffers into a non-executable memory
+file with a caller-configured byte limit. The worker closes stdout and
+stays alive while the supervisor seals the file and hands the trusted broker
+a read-only descriptor, length and digest. Publication still requires the
+separate durable commit path.
+
 Host events record the observed kernel identity, actor match, operation, handle,
 status and fixed reason code. They contain no raw filename or payload. Their
 in-memory queue is bounded at 256 entries; exhaustion stops serving bytes.

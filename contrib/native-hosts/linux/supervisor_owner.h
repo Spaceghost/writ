@@ -43,6 +43,7 @@
 #include <sys/types.h>
 
 #include "policy_pipe.h"
+#include "sha256.h"
 #include "supervisor_channel.h"
 
 #define WRIT_OWNER_WORKERS 8
@@ -116,6 +117,13 @@ struct writ_owner_reply {
     uint32_t delivery_worker;                 /* only INPUT_DELIVERY */
     struct writ_worker_input_ref delivery_input;
     uint32_t delivery_digest[8];              /* signed input SHA-256, big-endian words */
+    uint32_t result_worker;                   /* wait_one result readiness */
+};
+
+struct writ_worker_result {
+    int file;                            /* owned, read-only sealed staging file */
+    uint64_t length;
+    unsigned char digest[32];
 };
 
 struct writ_supervisor {
@@ -134,7 +142,10 @@ struct writ_supervisor {
     struct {
         uint32_t worker;
         int pidfd, owned;
-        int input_sender;
+        int input_sender, input_delivered;
+        int result_reader, result_file;
+        uint64_t result_limit, result_length;
+        struct writ_sha256 result_hash;
         struct writ_worker_activation activation; /* retained after dedicated startup confirmation */
     } worker[WRIT_OWNER_WORKERS];
     struct writ_roles roles;           /* role processes this supervisor launched */
@@ -256,6 +267,20 @@ int writ_supervisor_launch_worker(struct writ_supervisor *s, uint32_t worker, co
 int writ_supervisor_launch_input_worker(struct writ_supervisor *s, uint32_t worker,
                                        char *const argv[], char *const envp[], pid_t *pid);
 
+/* Like launch_input_worker, with a private pipe on stdout for uninterpreted
+   result bytes. The trusted caller supplies a byte limit for local staging. */
+int writ_supervisor_launch_transform_worker(struct writ_supervisor *s, uint32_t worker, uint64_t result_limit,
+                                            char *const argv[], char *const envp[], pid_t *pid);
+
+/* Stages up to one buffer from the bound worker after its input handoff.
+   Returns 0 while incomplete, 1 with an owned sealed file and SHA-256 on
+   pipe EOF, or -1 on failure. Only 1 writes `result`. A local staging error
+   discards the partial bytes and closes the pipe. The worker must close
+   stdout while still live. The trusted caller uses these bytes as input to
+   artifact verification. This API never returns a publication effect. */
+int writ_supervisor_stage_result(struct writ_supervisor *s, uint32_t worker, uint32_t session,
+                                 struct writ_worker_result *result);
+
 /* The serialized trusted broker resolves `input` on the receipt's session
    to the actual sealed regular file `source`. The file must have WRITE,
    GROW and SHRINK seals. On a fresh exact Bend effect, SHA-256 match and
@@ -332,12 +357,13 @@ int writ_supervisor_serve_one(struct writ_supervisor *s, int fd, struct writ_own
 
 /* Waits up to timeout_ms (nonnegative) in the serialized control loop.
    Returns 1 after serving a record, 2 after a timer sample, 3 after
-   containing and reporting worker or role lifetime loss, 0 on timeout, or -1
+   containing and reporting worker or role lifetime loss, 4 when a worker
+   result is readable (`reply->result_worker`), 0 on timeout, or -1
    on failure. Before containment it watches registered worker and role pidfds and
    samples each whole CLOCK_BOOTTIME second while workers are registered.
    Interpreter exit wins over other events and triggers fail-stop. Worker or
    role lifetime loss wins over the timer and channel. A due timer wins over
-   channel traffic.
+   channel traffic. Ready control traffic precedes result staging.
    An interrupted wait returns EINTR without resetting the timer. */
 int writ_supervisor_wait_one(struct writ_supervisor *s, int fd, int timeout_ms,
                              struct writ_owner_reply *reply);

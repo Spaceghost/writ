@@ -311,6 +311,16 @@ The migration case moves the real stopped worker to the sibling cgroup after
 Bend authorizes delivery. The worker's pidfd still identifies it, and the
 cgroup check stops it before a descriptor is sent.
 
+The transform fixture writes a transformed copy to the private stdout
+pipe. The supervisor collects it through the same wait loop used for
+lifetime, timer and control events. The fixture compares the 8 MiB plus
+17-byte result and digest, checks the read-only descriptor and file seals,
+and verifies that the same result cannot be collected twice. With the budget
+reduced by one byte, the supervisor discards the partial staging file and
+returns `EFBIG`. Killing the worker after the first staged bytes exercises
+lifetime-loss containment and confirms that it discards the partial file.
+The fixture uses synthetic authority and stops at staging.
+
 The privileged fixture uses the Linux kernel's cgroup v2 delegation and
 Landlock ABI 9. The harness creates its own launcher leaf within the delegated
 service cgroup before enabling controllers. On Debian 13 with Linux
@@ -320,6 +330,8 @@ Debian 12 userspace with GCC 12, Node 18 and systemd 252 passed the channel
 and supervisor tests and all 50 privileged checks on the Fedora host's
 Linux `7.1.10-200.fc44.x86_64` kernel. The receiver and its test share the
 Linux `SCM_PIDFD` value for builds with older libc headers.
+With the three result-staging checks included, both userspaces passed all
+53 privileged checks on that kernel.
 The sealed descriptor handoff passed all 50 privileged checks in Fedora 44
 and Debian 12 userspace on that kernel. The earlier socket creation probe
 failed before delivery when rebuilt with the filter that allowed new sockets.
