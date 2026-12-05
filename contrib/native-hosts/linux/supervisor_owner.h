@@ -175,8 +175,8 @@ int writ_supervisor_set_worker_identity(struct writ_supervisor *s, uid_t uid, gi
    The supervisor retains its own fd and rejects the current root and
    directories that root does not own or that group or other can write.
    Each dedicated child uses the directory as its root in a detached
-   nonrecursive mount with nodev and nosuid. The host prepares and protects
-   the runtime files and any intentionally writable paths inside it. */
+   read-only, nonrecursive mount with nodev and nosuid. The host prepares
+   and protects the backing files. */
 int writ_supervisor_set_worker_root(struct writ_supervisor *s, int dirfd);
 
 /* A trusted caller pins one dedicated worker program after setting the

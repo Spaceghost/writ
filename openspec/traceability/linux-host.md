@@ -479,13 +479,17 @@ fail-stop. The host remains responsible for the worker identity's
 delegation and any additional confinement.
 
 `worker_identity_requires_runtime_root` rejects the launcher's current root
-and a writable runtime directory and verifies that a sealed program cannot launch before a runtime root is
-configured. The executed image writes a receipt inside its runtime root
-and cannot open that file by its absolute host pathname. It observes
-no `/proc/self/exe` and scans the fixture's descriptor range for inherited
+and a writable runtime root directory and verifies that a sealed program
+cannot launch before the runtime root is configured. The image reads a
+worker-owned probe file through its read-only runtime mount and receives
+`EROFS` when it opens the file for writing. It cannot open the file by its
+absolute host pathname. The probe also checks for the absence of
+`/proc/self/exe` and scans the fixture's descriptor range for inherited
 handles. A real bind mount hides a marker file in the launcher. The
 worker sees the underlying marker and cannot read the file on the bind
-mount.
+mount. The identity fixture tracks the executed probe's first fork attempt
+through the cgroup PID event counter. Successful launches increment it
+once and refused launches leave it at zero.
 
 The dedicated worker waits before exec for a private `WORKER_ADMITTED`
 reply. The Bend wire checks cover the exact running worker number, expiry

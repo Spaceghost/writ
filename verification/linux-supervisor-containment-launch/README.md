@@ -466,3 +466,22 @@ Skipping the root change failed the host-path probe. Cloning the mount
 recursively failed the bind-mount probe.
 See [Linux detached mounts](https://man7.org/linux/man-pages/man2/open_tree.2.html)
 and [Linux pathname root changes](https://man7.org/linux/man-pages/man2/chroot.2.html).
+
+## Read-only worker runtime mount
+
+The detached runtime mount enables `MOUNT_ATTR_RDONLY` alongside
+`nodev` and `nosuid`. The worker reads a file owned by its UID and gets
+`EROFS` when it opens the same file for writing. Its absolute path in the
+launcher remains outside the worker's view. The host still prepares and
+protects the backing files.
+
+The fixture now records execution through the cgroup PID event counter.
+The executed image attempts a fork as its first operation. A one-task
+limit denies the fork and records one event. The fixture checks for
+exactly one event after each successful launch and zero after each
+refused launch. A limit on the fixture's parent cgroup also covers the
+cases where the child cgroup has a missing or unlimited task limit. All
+26 dedicated launch checks passed in a disposable Fedora guest. Removing
+`MOUNT_ATTR_RDONLY` made the write-open probe fail.
+See [Linux mount attributes](https://man7.org/linux/man-pages/man2/mount_setattr.2.html)
+and [the cgroup PID controller](https://docs.kernel.org/admin-guide/cgroup-v2.html#pid).

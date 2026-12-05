@@ -48,6 +48,9 @@ for control in protected cgroup.procs cgroup.threads missing-task-limit unlimite
   worker="$parent/worker"
   target="$parent/target"
   mkdir "$parent"
+  # A fallback cap records an unexpected exec even when the leaf limit
+  # is absent or unlimited. These cgroups are private to each scenario.
+  printf '1\n' > "$parent/pids.max"
   if [[ $control != missing-task-limit ]]; then
     printf '+pids\n' > "$parent/cgroup.subtree_control"
   fi
@@ -75,6 +78,15 @@ for control in protected cgroup.procs cgroup.threads missing-task-limit unlimite
       ;;
     *) "$owner" "--identity-owner-$control" "$@" "$worker" "$target" "$runtime" ;;
   esac
+  case $control in
+    protected|clock-advances) expected_events=1 ;;
+    *) expected_events=0 ;;
+  esac
+  if ! grep -qx "max $expected_events" "$parent/pids.events"; then
+    echo "unexpected worker execution count in $control" >&2
+    cat "$parent/pids.events" >&2
+    exit 1
+  fi
   rmdir "$worker" "$target" "$parent"
 done
 BASH

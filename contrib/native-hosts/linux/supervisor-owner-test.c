@@ -1178,10 +1178,10 @@ static int open_fixture_listener(uint16_t *port)
     return listener;
 }
 
-static struct sockaddr_un fixture_pathname_address(const char *receipt)
+static struct sockaddr_un fixture_pathname_address(const char *probe_path)
 {
     struct sockaddr_un address = { .sun_family = AF_UNIX };
-    int size = snprintf(address.sun_path, sizeof address.sun_path, "%s.sock", receipt);
+    int size = snprintf(address.sun_path, sizeof address.sun_path, "%s.sock", probe_path);
     if (size < 0 || (size_t)size >= sizeof address.sun_path) {
         errno = ENAMETOOLONG;
         die("launcher pathname socket");
@@ -1219,7 +1219,7 @@ static void discard_fixture_queue(void)
     if (fixture_queue >= 0) (void)msgctl(fixture_queue, IPC_RMID, NULL);
 }
 
-static void check_worker_ipc(const char *receipt, uint16_t port, int queue)
+static void check_worker_ipc(const char *probe_path, uint16_t port, int queue)
 {
     struct sockaddr_in address = fixture_loopback(port);
     int client = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
@@ -1229,18 +1229,29 @@ static void check_worker_ipc(const char *receipt, uint16_t port, int queue)
     if (close(client)) _exit(33);
     struct msqid_ds info;
     if (msgctl(queue, IPC_STAT, &info) == 0 || errno != EINVAL) _exit(34);
-    struct sockaddr_un pathname = fixture_pathname_address(receipt);
+    struct sockaddr_un pathname = fixture_pathname_address(probe_path);
     client = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (client < 0) _exit(35);
     if (!connect(client, (struct sockaddr *)&pathname, sizeof pathname) || errno != EACCES) _exit(36);
     if (close(client)) _exit(37);
 }
 
-static _Noreturn void identity_worker(const char *host_receipt, const char *receipt, const char *port, const char *queue)
+static _Noreturn void identity_worker(const char *host_probe_path, const char *probe_path, const char *port, const char *queue)
 {
-    if (open(host_receipt, O_RDONLY | O_CLOEXEC) >= 0 || errno != ENOENT) _exit(24);
-    int ran = open(receipt, O_WRONLY | O_CLOEXEC);
-    if (ran < 0 || write(ran, "1", 1) != 1 || close(ran)) _exit(20);
+    /* Record entry into the executed image in the owning cgroup. The
+       fixture's one-task limit denies the extra task. */
+    pid_t unexpected = fork();
+    if (!unexpected) _exit(0);
+    if (unexpected > 0) {
+        while (waitpid(unexpected, NULL, 0) < 0 && errno == EINTR) {}
+        _exit(29);
+    }
+    if (errno != EAGAIN) _exit(30);
+    if (open(host_probe_path, O_RDONLY | O_CLOEXEC) >= 0 || errno != ENOENT) _exit(24);
+    if (open(probe_path, O_WRONLY | O_CLOEXEC) >= 0 || errno != EROFS) _exit(20);
+    int probe = open(probe_path, O_RDONLY | O_CLOEXEC);
+    char value;
+    if (probe < 0 || read(probe, &value, 1) != 1 || value != '1' || close(probe)) _exit(39);
     uid_t uid, euid, suid;
     gid_t gid, egid, sgid;
     int death;
@@ -1267,15 +1278,7 @@ static _Noreturn void identity_worker(const char *host_receipt, const char *rece
     char marker;
     if (runtime_file < 0 || read(runtime_file, &marker, 1) != 1 || marker != 'r' || close(runtime_file))
         _exit(38);
-    if (port) check_worker_ipc(receipt, (uint16_t)strtoul(port, NULL, 10), (int)strtol(queue, NULL, 10));
-    /* The group's one-task limit includes this process. */
-    pid_t unexpected = fork();
-    if (!unexpected) _exit(0);
-    if (unexpected > 0) {
-        while (waitpid(unexpected, NULL, 0) < 0 && errno == EINTR) {}
-        _exit(29);
-    }
-    if (errno != EAGAIN) _exit(30);
+    if (port) check_worker_ipc(probe_path, (uint16_t)strtoul(port, NULL, 10), (int)strtol(queue, NULL, 10));
     raise(SIGSTOP);
     for (;;) pause();
 }
@@ -1400,12 +1403,13 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
         s.sup.clock_context = &loss;
     }
 
-    char receipt[4096];
-    int length = snprintf(receipt, sizeof receipt, "%s/writ-worker-exec-XXXXXX", runtime_dir);
-    if (length < 0 || (size_t)length >= sizeof receipt) die("worker execution receipt path");
-    char *inside_receipt = strrchr(receipt, '/');
-    int receipt_fd = mkostemp(receipt, O_CLOEXEC);
-    if (receipt_fd < 0 || fchown(receipt_fd, TEST_WORKER_ID, TEST_WORKER_ID)) die("create worker execution receipt");
+    char probe_path[4096];
+    int length = snprintf(probe_path, sizeof probe_path, "%s/writ-worker-exec-XXXXXX", runtime_dir);
+    if (length < 0 || (size_t)length >= sizeof probe_path) die("worker runtime file probe path");
+    char *inside_probe_path = strrchr(probe_path, '/');
+    int probe_fd = mkostemp(probe_path, O_CLOEXEC);
+    if (probe_fd < 0 || write(probe_fd, "1", 1) != 1 ||
+        fchown(probe_fd, TEST_WORKER_ID, TEST_WORKER_ID)) die("create worker runtime file probe");
 
     int cwd = -1, tty = -1, listener = -1, pathname_listener = -1;
     struct sockaddr_un pathname;
@@ -1416,7 +1420,7 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
         tty = attach_fixture_tty();
         uint16_t port;
         listener = open_fixture_listener(&port);
-        pathname = fixture_pathname_address(receipt);
+        pathname = fixture_pathname_address(probe_path);
         pathname_listener = open_fixture_pathname_socket(&pathname);
         if (atexit(discard_fixture_queue)) die("register launcher queue cleanup");
         fixture_queue = msgget(IPC_PRIVATE, IPC_CREAT | 0644);
@@ -1430,7 +1434,7 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
     int stdin_copy = fcntl(STDIN_FILENO, F_DUPFD_CLOEXEC, 3);
     if (control < 0 || stdin_copy < 0 || dup2(control, STDIN_FILENO) < 0) die("supply worker inheritance fixture");
     pid_t pid = -1;
-    char *argv[] = { "supervisor-owner-worker", "--identity-worker", receipt, inside_receipt,
+    char *argv[] = { "supervisor-owner-worker", "--identity-worker", probe_path, inside_probe_path,
                      replace_path ? port_arg : NULL, replace_path ? queue_arg : NULL, NULL };
     char *envp[] = { NULL };
     if (start_error == EIO || (start_error == ETIMEDOUT && !stalled_policy)) injected_start_error = start_error;
@@ -1444,14 +1448,12 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
     if (dup2(stdin_copy, STDIN_FILENO) < 0 || close(stdin_copy) || close(control)) die("restore supervisor stdin");
     if (cwd >= 0 && (fchdir(cwd) || close(cwd))) die("restore supervisor working directory");
     if (pidfd >= 0) s.w = (struct child){ pidfd, -1, 1 };
-    struct stat ran;
     if ((start_error == EPERM && !privileged_setup_refused) || start_error == ESTALE) {
         size_t registered = start_error == ESTALE && !lose_role ? 2u : 1u;
         int denied = pidfd == -1 && saved == start_error && pid == -1 && s.sup.contained && !s.sup.failed &&
                      s.policy.live && s.clock.next == sample_count && s.sup.sequence == before + sample_count &&
                      s.sup.workers == registered &&
-                     group_members(group) == 0 && group_members(target) == 0 &&
-                     !fstat(receipt_fd, &ran) && ran.st_size == 0;
+                     group_members(group) == 0 && group_members(target) == 0;
         if (denied && worker == 1)
             denied = writ_supervisor_drain(&s.sup, &reply) == 0 && is(&reply, WRIT_OWNER_DRAIN_STEP, 1, 1) &&
                      reply.stop[0] == worker;
@@ -1468,16 +1470,16 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
         if (stalled_policy) printf("INFO worker admission pipe wait %d milliseconds\n", start_policy_wait_ms);
         check(pidfd == -1 && saved == start_error && pid == -1 && s.sup.workers == 0 &&
               s.sup.contained && s.sup.failed && group_members(group) == 0 && group_members(target) == 0 &&
-              !fstat(receipt_fd, &ran) && ran.st_size == 0 && bounded && checked_before_admission,
+              bounded && checked_before_admission,
               check_name, detail);
     } else {
         if (pidfd < 0) { errno = saved; die("launch isolated worker"); }
         siginfo_t info;
         if (waitid(P_PIDFD, (id_t)pidfd, &info, WSTOPPED | WEXITED | WNOWAIT)) die("wait isolated worker probe");
         check(info.si_code == CLD_STOPPED && s.clock.next == sample_count && s.sup.sequence == sample_count &&
-              group_members(group) == 1 && group_members(target) == 0 && !fstat(receipt_fd, &ran) && ran.st_size == 1,
+              group_members(group) == 1 && group_members(target) == 0,
               sample_count == 2 ? "worker_identity_denies_cgroup_controls" : "worker_activation_rechecks_current_clock",
-              detail ? detail : "sealed worker sees its runtime files and cannot open the receipt by its host path");
+              detail ? detail : "worker can read its runtime file and writing it returns EROFS");
         if (info.si_code != CLD_STOPPED) fprintf(stderr, "isolated worker probe exit %d\n", info.si_status);
     }
     end(&s);
@@ -1491,7 +1493,7 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
     if (tty >= 0) {
         if (signal(SIGHUP, SIG_IGN) == SIG_ERR || close(tty)) die("close launcher tty");
     }
-    if (close(receipt_fd) || unlink(receipt)) die("remove worker execution receipt");
+    if (close(probe_fd) || unlink(probe_path)) die("remove worker runtime file probe");
     close(group);
     close(target);
     remove_records();

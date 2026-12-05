@@ -336,8 +336,8 @@ provisions the administrative roles. The host owns the ELF interpreter and
 libraries in that directory and the argument and environment policy. The
 worker enters the cgroup at clone time. The trusted prelude creates private
 network and IPC namespaces and enters a detached, nonrecursive mount of the
-pinned runtime directory with `nodev` and `nosuid`. The mount exposes the directory's backing files and omits
-submounts.
+pinned runtime directory with `ro`, `nodev` and `nosuid`. The mount exposes
+the directory's backing files and omits submounts.
 The prelude clears supplementary groups and capabilities, enables
 `no_new_privs`, re-arms the parent-death signal and checks the launch
 thread's pidfd. It starts a new session and closes inherited descriptors
@@ -374,9 +374,9 @@ or inconsistent policy reply instead enters fail-stop.
 The host must reserve the UID, preserve the task limit and control
 permissions after launch, and account for any other mounted view of the
 hierarchy.
-The host supplies and protects the runtime contents, including any shared
-or intentionally writable files inside the runtime directory, and remains
-responsible for session binding and other I/O restrictions.
+The host supplies and protects the runtime backing files. The read-only
+worker mount leaves the host's access to those files intact. Session
+binding and other I/O restrictions remain host responsibilities.
 See the [kernel's cgroup delegation rules](https://docs.kernel.org/admin-guide/cgroup-v2.html#delegation-containment).
 
 Terminal supervisor release also closes intake and confirms worker exit

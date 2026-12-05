@@ -331,7 +331,7 @@ static int enter_worker_root(int dirfd)
 {
     int tree = (int)syscall(SYS_open_tree, dirfd, "", AT_EMPTY_PATH | OPEN_TREE_CLONE | OPEN_TREE_CLOEXEC);
     if (tree < 0) return -1;
-    const struct mount_attr attrs = { .attr_set = MOUNT_ATTR_NODEV | MOUNT_ATTR_NOSUID };
+    const struct mount_attr attrs = { .attr_set = MOUNT_ATTR_RDONLY | MOUNT_ATTR_NODEV | MOUNT_ATTR_NOSUID };
     int bad = syscall(SYS_mount_setattr, tree, "", AT_EMPTY_PATH, &attrs, sizeof attrs) ||
               fchdir(tree) || chroot(".") || chdir("/");
     int saved = errno;
