@@ -231,6 +231,8 @@ static void discard_records(void)
     (void)rmdir(records_path);
 }
 
+static const unsigned char not_elf[] = "not a program\n";
+
 static void make_records(void)
 {
     const char *base = getenv("TMPDIR");
@@ -250,8 +252,7 @@ static void make_records(void)
     copy_self("shared-program", 0770, unused);
     copy_self("linked-program", 0700, unused);
     if (linkat(records, "linked-program", records, "linked-program-too", 0)) die("linkat program");
-    static const unsigned char text[] = "not a program\n";
-    write_record("notelf", text, sizeof text - 1, 0700);
+    write_record("notelf", not_elf, sizeof not_elf - 1, 0700);
     if (symlinkat("role-program", records, "program-symlink")) die("symlinkat program");
     uint32_t words[CANARY_WORDS];
     memcpy(words, canary_words, sizeof words);
@@ -362,7 +363,7 @@ static int is_socket(int fd)
 
 /* Whether this process image is the driver's memory file rather than a path
    on disk, sealed against writes, shrinking, growth and further seals. */
-static int runs_sealed_copy(void)
+static int runs_sealed_copy(const char *prefix)
 {
     char target[128];
     ssize_t n = readlink("/proc/self/exe", target, sizeof target - 1);
@@ -373,7 +374,7 @@ static int runs_sealed_copy(void)
     int seals = fcntl(image, F_GET_SEALS);
     close(image);
     int all = F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE | F_SEAL_SEAL;
-    return !strncmp(target, "/memfd:writ-role", 16) && seals >= 0 && (seals & all) == all;
+    return !strncmp(target, prefix, strlen(prefix)) && seals >= 0 && (seals & all) == all;
 }
 
 /* Re-executed role process (writ_supervisor_launch_role): its command socket
@@ -386,7 +387,7 @@ static _Noreturn void role_main(void)
     int death = 0;
     alarm(CHILD_TIMEOUT_SECONDS);
     role_clean = !prctl(PR_GET_PDEATHSIG, &death) && death == SIGKILL &&
-                 count_own_fds() == 4 && is_socket(0) && is_socket(3) && runs_sealed_copy();
+                 count_own_fds() == 4 && is_socket(0) && is_socket(3) && runs_sealed_copy("/memfd:writ-role");
     record_bytes(source_words, APPROVAL_WORDS, submit_source);
     record_bytes(write_words, APPROVAL_WORDS, submit_write);
     child_loop(0, 3);
@@ -1139,7 +1140,7 @@ static _Noreturn void identity_worker(const char *target, const char *receipt)
         prctl(PR_GET_PDEATHSIG, &death) || death != SIGKILL) _exit(21);
     for (size_t i = 0; i < _LINUX_CAPABILITY_U32S_3; ++i)
         if (caps[i].effective || caps[i].permitted || caps[i].inheritable) _exit(22);
-    if (count_own_fds() != 0) _exit(23);
+    if (count_own_fds() != 0 || !runs_sealed_copy("/memfd:writ-worker")) _exit(23);
     int group = open(target, O_PATH | O_DIRECTORY | O_CLOEXEC);
     if (group < 0) _exit(24);
     if (openat(group, "cgroup.procs", O_WRONLY | O_CLOEXEC) >= 0 || errno != EACCES ||
@@ -1177,6 +1178,45 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
     if (group < 0 || target < 0) die("open owned identity fixture groups");
     if (writ_supervisor_set_worker_cgroup(&s.sup, group) ||
         writ_supervisor_set_worker_identity(&s.sup, TEST_WORKER_ID, TEST_WORKER_ID)) die("configure worker identity");
+    unsigned char pin[32];
+    const char *program = "role-program";
+    memcpy(pin, program_digest, sizeof pin);
+    if (start_error == ENOEXEC) {
+        struct writ_sha256 h;
+        writ_sha256_init(&h);
+        writ_sha256_update(&h, not_elf, sizeof not_elf - 1);
+        writ_sha256_final(&h, pin);
+        program = "notelf";
+    }
+    int replace_path = !start_error && sample_count == 2;
+    if (replace_path) {
+        unsigned char wrong[32];
+        memcpy(wrong, pin, sizeof wrong);
+        wrong[0] ^= 1;
+        int fds = count_own_fds();
+        int wrong_pin = writ_supervisor_set_worker_program(&s.sup, records, program, wrong) == -1 && errno == EACCES;
+        int symlink = writ_supervisor_set_worker_program(&s.sup, records, "program-symlink", pin) == -1 && errno == ELOOP;
+        int fifo = writ_supervisor_set_worker_program(&s.sup, records, "fifo", pin) == -1 && errno == EINVAL;
+        pid_t absent = -1;
+        char *argv[] = { "supervisor-owner-worker", "--worker", NULL };
+        char *envp[] = { NULL };
+        int unpinned = writ_supervisor_launch_worker(&s.sup, worker, NULL, argv, envp, &absent) == -1 && errno == EPERM;
+        check(wrong_pin && symlink && fifo && unpinned && absent == -1 && s.sup.worker_program == -1 && s.sup.workers == 0 &&
+              s.sup.sequence == 1 && count_own_fds() == fds,
+              "worker_identity_rejects_unpinned_programs", "digest mismatch, symlink and FIFO refused without retaining handles");
+    }
+    if (writ_supervisor_set_worker_program(&s.sup, records, program, pin)) die("pin worker program");
+    if (replace_path) {
+        pid_t absent = -1;
+        char *argv[] = { "supervisor-owner-worker", "--worker", NULL };
+        char *envp[] = { NULL };
+        if (writ_supervisor_set_worker_program(&s.sup, records, program, pin) != -1 || errno != EPERM ||
+            writ_supervisor_launch_worker(&s.sup, worker, "/proc/self/exe", argv, envp, &absent) != -1 || errno != EINVAL ||
+            absent != -1 || s.sup.sequence != 1) die("ensure existing worker pin cannot be bypassed");
+        int original = openat(records, program, O_WRONLY | O_TRUNC | O_CLOEXEC | O_NOFOLLOW);
+        if (original < 0 || write(original, not_elf, sizeof not_elf - 1) != (ssize_t)(sizeof not_elf - 1) || close(original))
+            die("rewrite pinned worker's source path");
+    }
 
     struct child existing = { -1, -1, 0 };
     struct activation_exit loss = { .clock = &s.clock, .pidfd = s.sup.policy_pidfd };
@@ -1209,11 +1249,10 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
     pid_t pid = -1;
     char *argv[] = { "supervisor-owner-worker", "--identity-worker", args[5], receipt, NULL };
     char *envp[] = { NULL };
-    const char *path = start_error == ENOENT ? "/proc/self/fd/not-a-program" : "/proc/self/exe";
     if (start_error == EIO || (start_error == ETIMEDOUT && !stalled_policy)) injected_start_error = start_error;
     watch_start_policy_wait = stalled_policy;
     uint32_t before = s.sup.sequence;
-    int pidfd = writ_supervisor_launch_worker(&s.sup, worker, path, argv, envp, &pid);
+    int pidfd = writ_supervisor_launch_worker(&s.sup, worker, NULL, argv, envp, &pid);
     int saved = errno;
     injected_start_error = 0;
     watch_start_policy_wait = 0;
@@ -1246,7 +1285,7 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
         check(info.si_code == CLD_STOPPED && s.clock.next == sample_count && s.sup.sequence == sample_count &&
               group_members(group) == 1 && group_members(target) == 0 && !fstat(receipt_fd, &ran) && ran.st_size == 1,
               sample_count == 2 ? "worker_identity_denies_cgroup_controls" : "worker_activation_rechecks_current_clock",
-              detail ? detail : "dedicated credentials and no inherited handles deny the sibling migration controls");
+              detail ? detail : "worker executes the sealed program after its source changes and inherits no handles");
         if (info.si_code != CLD_STOPPED) fprintf(stderr, "isolated worker probe exit %d\n", info.si_status);
     }
     end(&s);
@@ -2023,8 +2062,8 @@ int main(int argc, char **argv)
     if (argc == 8 && !strcmp(argv[1], "--identity-owner")) return identity_at(argv + 2, 1, 111, 0, NULL);
     if (argc == 9 && !strcmp(argv[1], "--identity-owner-refuses-migration"))
         return identity_at(argv + 2, 1, 111, EACCES, argv[8]);
-    if (argc == 8 && !strcmp(argv[1], "--identity-owner-missing-program"))
-        return identity_at(argv + 2, 1, 111, ENOENT, "execve failed");
+    if (argc == 8 && !strcmp(argv[1], "--identity-owner-invalid-program"))
+        return identity_at(argv + 2, 1, 111, ENOEXEC, "sealed program was not an executable image");
     if (argc == 8 && !strcmp(argv[1], "--identity-owner-early-exit"))
         return identity_at(argv + 2, 1, 111, EIO, "child died before readiness");
     if (argc == 8 && !strcmp(argv[1], "--identity-owner-timeout"))

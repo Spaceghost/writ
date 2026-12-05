@@ -324,7 +324,13 @@ Those host obligations remain open.
 
 A root supervisor can configure a dedicated worker UID and GID through
 `writ_supervisor_set_worker_identity` after configuring the group and
-before launching workers. The worker enters the cgroup at clone time,
+before launching workers. It then pins one worker ELF with
+`writ_supervisor_set_worker_program`, using the SHA-256 from its trusted
+configuration. The driver seals a bounded copy before comparing the hash.
+The child executes that copy with `execveat`. A source file change after
+pinning leaves the executable image intact. The host owns pin
+authentication, the ELF interpreter and libraries, and the argument and
+environment policy. The worker enters the cgroup at clone time,
 clears supplementary groups and capabilities, enables `no_new_privs`,
 re-arms the parent-death signal and checks the launch thread's pidfd. It
 closes inherited descriptors before executing its

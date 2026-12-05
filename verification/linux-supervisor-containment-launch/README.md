@@ -373,3 +373,16 @@ healthy interpreter can return `DRAIN_STEP` with `S1`. A malformed peer with a c
 containment flag causes fail-stop after the native shutdown.
 All 104 supervisor and service checks passed locally. The preceding native
 driver failed exactly the three new lifetime-loss checks.
+
+## Dedicated worker program pin
+
+The supervisor takes an operator-supplied SHA-256 and seals a copy of the
+worker ELF before comparing its bytes to the pin. The fixture rejects a
+wrong digest, a symlink, a FIFO, and a launch before a pin is installed.
+Once installed, the pin rejects replacement and the launch rejects a
+pathname. The fixture overwrites the original ELF with non-executable
+bytes and checks that the worker runs the sealed copy. A separate case
+pins a non-ELF fixture and gets `ENOEXEC` from the confirmed launch path.
+Pin authentication and the executable's loader, libraries and launch
+parameters remain under trusted host configuration.
+All 17 dedicated launch checks passed in a fresh Fedora 44 guest.

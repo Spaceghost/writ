@@ -107,6 +107,7 @@ struct writ_supervisor {
     int policy_pidfd;                  /* retained until release */
     int clock_timer;                   /* idle authority sampling timer */
     int worker_group, worker_group_kill, worker_group_events;
+    int worker_program;
     uid_t worker_uid;
     gid_t worker_gid;
     uint32_t sequence;                 /* replies accepted so far */
@@ -164,6 +165,15 @@ int writ_supervisor_set_worker_cgroup(struct writ_supervisor *s, int dirfd);
    Setup and exec failures are reported to the caller before launch succeeds. */
 int writ_supervisor_set_worker_identity(struct writ_supervisor *s, uid_t uid, gid_t gid);
 
+/* A trusted caller pins one dedicated worker program after setting the
+   worker identity and before launching workers. Resolves a regular file
+   beneath dirfd without following links, seals a bounded copy and checks
+   its SHA-256 against the caller's trusted pin. The supervisor owns the
+   sealed program until release. Callers must supply an authorized pin and
+   trust the program's interpreter, dependencies and launch parameters. */
+int writ_supervisor_set_worker_program(struct writ_supervisor *s, int dirfd, const char *name,
+                                       const unsigned char pin[32]);
+
 /* Starts `path` with `argv` and `envp` as a child of this process (clone3
    with CLONE_PIDFD, then execve) and registers its pidfd as worker `worker`
    (the Bend worker number). Every signal is blocked in the caller across
@@ -177,8 +187,8 @@ int writ_supervisor_set_worker_identity(struct writ_supervisor *s, uid_t uid, gi
    including fail-stop),
    EINVAL (worker 0 or already registered) or ENOSPC before anything is
    started, or with a kernel launch error. A failed execve shows as the
-   child exiting with status 127 in ordinary mode. A dedicated child waits
-   for the supervisor to receive WORKER_ADMITTED from Bend before exec.
+   child exiting with status 127 in ordinary mode. Dedicated mode requires
+   a NULL path and executes the pinned copy after WORKER_ADMITTED from Bend.
    A clock change before permission is sent requires a new Bend decision.
    The five-second startup deadline also bounds the admission exchange.
    A valid denial returns EPERM after containment and

@@ -452,6 +452,9 @@ requirements. See the [cgroup evidence](../../verification/linux-supervisor-cont
 `worker_identity_denies_cgroup_controls` runs a worker under a separate
 numeric UID and GID in a disposable Fedora guest. It checks the credential
 drop and that an owned sibling's migration control files deny write opens.
+The same fixture overwrites the source executable after pinning and verifies
+execution from the sealed image. Pin mismatch, symlink, FIFO and missing
+pin are refused before worker launch.
 `worker_identity_refuses_writable_ancestor` separately makes the shared
 ancestor's process and thread migration controls writable, with protected
 leaf groups. In both cases launch returns `EACCES` and reaps the tentative

@@ -72,6 +72,7 @@ int writ_supervisor_init(struct writ_supervisor *s, struct writ_policy *policy,
     s->policy_pidfd = -1;
     s->clock_timer = -1;
     s->worker_group = s->worker_group_kill = s->worker_group_events = -1;
+    s->worker_program = -1;
     if (!policy || !policy->live || policy->pid <= 0) errno = EINVAL;
     else {
         /* The policy owns this child and has not reaped it. */
@@ -176,6 +177,8 @@ int writ_supervisor_release(struct writ_supervisor *s)
     if (s->worker_group_kill >= 0) close(s->worker_group_kill);
     if (s->worker_group >= 0) close(s->worker_group);
     s->worker_group = s->worker_group_kill = s->worker_group_events = -1;
+    if (s->worker_program >= 0) close(s->worker_program);
+    s->worker_program = -1;
     if (s->clock_timer >= 0) close(s->clock_timer);
     s->clock_timer = -1;
     if (s->policy_pidfd >= 0) close(s->policy_pidfd);
@@ -214,7 +217,7 @@ int writ_supervisor_add_worker(struct writ_supervisor *s, uint32_t worker, int p
    execve writes its errno there, and a successful execve closes it.
    `program` is the sealed memory file the role child executes. */
 struct child_fds { int input, channel, status, program; };
-struct worker_launch { int group, parent_thread, status, peer; uid_t uid; gid_t gid; };
+struct worker_launch { int group, parent_thread, status, peer, program; uid_t uid; gid_t gid; };
 
 static int write_exec_status(int fd, int status)
 {
@@ -311,9 +314,10 @@ static _Noreturn void exec_child(pid_t parent, const char *path, char *const arg
         ssize_t got;
         do got = read(status, &permit, 1); while (got < 0 && errno == EINTR);
         if (got != 1 || permit != 'G') _exit(127);
-    } else if (syscall(SYS_close_range, 3u, ~0u, 0u)) {
-        _exit(127);
+        syscall(SYS_execveat, worker->program, "", argv, envp, AT_EMPTY_PATH);
+        child_failed(status);
     }
+    if (syscall(SYS_close_range, 3u, ~0u, 0u)) _exit(127);
     execve(path, argv, envp);
     child_failed(status);
 }
@@ -377,8 +381,10 @@ int writ_supervisor_launch_worker(struct writ_supervisor *s, uint32_t worker, co
        workers stay registered for the owner's drain. */
     if (!s->provisioned || s->contained) { errno = EPERM; return -1; }
     if (worker_room(s, worker)) return -1;
+    if (s->worker_uid && s->worker_program < 0) { errno = EPERM; return -1; }
+    if ((s->worker_uid && path) || (!s->worker_uid && !path)) { errno = EINVAL; return -1; }
     struct worker_launch launch = { .group = s->worker_group, .parent_thread = -1, .status = -1, .peer = -1,
-                                    .uid = s->worker_uid, .gid = s->worker_gid };
+                                    .program = s->worker_program, .uid = s->worker_uid, .gid = s->worker_gid };
     int status[2] = { -1, -1 };
     if (launch.uid) {
         launch.parent_thread = (int)syscall(SYS_pidfd_open, syscall(SYS_gettid), PIDFD_THREAD);
@@ -709,9 +715,9 @@ static int hash_sealed(int memfd, unsigned char digest[32])
    Returns the memory file, or -1 with errno (EFBIG beyond
    WRIT_OWNER_PROGRAM_MAX; EACCES from memfd_create when vm.memfd_noexec
    forbids executable memory files). */
-static int seal_program(int fd, unsigned char digest[32])
+static int seal_program(int fd, const char *label, unsigned char digest[32])
 {
-    int memfd = (int)syscall(SYS_memfd_create, "writ-role", MFD_CLOEXEC | MFD_ALLOW_SEALING | MFD_EXEC);
+    int memfd = (int)syscall(SYS_memfd_create, label, MFD_CLOEXEC | MFD_ALLOW_SEALING | MFD_EXEC);
     if (memfd < 0) return -1;
     unsigned char buffer[65536];
     size_t total = 0;
@@ -745,7 +751,8 @@ fail:;
    no symlink, no magic link, no escape), takes its fstat, and only for a
    regular file reopens it to copy it into a sealed memory file. `*program`
    is that file or -1 (not regular: nothing to execute, digest all zero). */
-static int open_program(int dirfd, const char *name, struct stat *st, int *program, unsigned char digest[32])
+static int open_program(int dirfd, const char *name, const char *label, struct stat *st, int *program,
+                        unsigned char digest[32])
 {
     struct open_how how;
     memset(&how, 0, sizeof how);
@@ -760,7 +767,7 @@ static int open_program(int dirfd, const char *name, struct stat *st, int *progr
         char self[64];
         snprintf(self, sizeof self, "/proc/self/fd/%d", path);
         int fd = open(self, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY);
-        bad = fd < 0 || (*program = seal_program(fd, digest)) < 0;
+        bad = fd < 0 || (*program = seal_program(fd, label, digest)) < 0;
         int saved = errno;
         if (fd >= 0) close(fd);
         errno = saved;
@@ -769,6 +776,24 @@ static int open_program(int dirfd, const char *name, struct stat *st, int *progr
     close(path);
     errno = saved;
     return bad ? -1 : 0;
+}
+
+int writ_supervisor_set_worker_program(struct writ_supervisor *s, int dirfd, const char *name,
+                                       const unsigned char pin[32])
+{
+    if (!s->worker_uid || s->contained || s->workers || s->worker_program >= 0) { errno = EPERM; return -1; }
+    struct stat st;
+    int program;
+    unsigned char digest[32];
+    if (open_program(dirfd, name, "writ-worker", &st, &program, digest)) return -1;
+    if (program < 0) { errno = EINVAL; return -1; }
+    if (memcmp(digest, pin, sizeof digest)) {
+        close(program);
+        errno = EACCES;
+        return -1;
+    }
+    s->worker_program = program;
+    return 0;
 }
 
 #ifndef WRIT_OWNER_TESTING
@@ -801,7 +826,7 @@ int writ_supervisor_launch_role(struct writ_supervisor *s, uint32_t index, int c
     unsigned char digest[32];
     int program;
     /* Nothing sent yet: an unopenable program changes no state. */
-    if (open_program(dirfd, name, &st, &program, digest)) return -1;
+    if (open_program(dirfd, name, "writ-role", &st, &program, digest)) return -1;
     char frame[WRIT_OWNER_FRAME_CAP];
     size_t used = writ_owner_format_role(index, &st, (uint32_t)geteuid(), digest, frame);
     int refused = 0;
