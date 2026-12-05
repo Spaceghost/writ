@@ -13,7 +13,7 @@ your account home. Use a local ext4, XFS or Btrfs backing filesystem.
 Writ creates ~/Writ/hello.txt with metadata only. Opening it hydrates the public
 fixture. Save normally, including replacement-style saves. A matching persisted
 and reread version is marked in sync. Run ./writ-linux inspect "$HOME/Writ"
-to see its status. This preview synchronizes one public hello.txt, up to 64 KiB,
+to see its status. This preview synchronizes one public hello.txt, up to 1 GiB,
 with a local backing store; it is not a remote storage service.
 
 Backing data is under ${XDG_DATA_HOME:-$HOME/.local/share}/WritDemo/store.

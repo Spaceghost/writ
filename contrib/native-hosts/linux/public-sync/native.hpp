@@ -23,8 +23,8 @@
 
 namespace writ {
 namespace fs = std::filesystem;
-using Bytes = std::vector<unsigned char>;
-constexpr size_t max_bytes = 65536;
+constexpr size_t chunk_bytes = 65536;
+constexpr size_t max_bytes = 1024 * 1024 * 1024;
 struct Error : std::runtime_error {
     int code;
     Error(const char* what, int c = errno) : std::runtime_error(what), code(c ? c : EIO) {}
@@ -64,11 +64,37 @@ inline void read_exact(int fd, void* data, size_t size, off_t offset = 0) {
 inline struct stat file_stat(int fd) {
     struct stat s{}; check(::fstat(fd, &s) == 0, "native file metadata"); return s;
 }
-inline Bytes read_bytes(int fd) {
+inline uint32_t file_size(int fd) {
     auto s = file_stat(fd);
     if (!S_ISREG(s.st_mode) || s.st_size < 0 || static_cast<uint64_t>(s.st_size) > max_bytes)
-        throw Error("regular file up to 64 KiB required", EFBIG);
-    Bytes b(static_cast<size_t>(s.st_size)); read_exact(fd, b.data(), b.size()); return b;
+        throw Error("regular file up to 1 GiB required", EFBIG);
+    return static_cast<uint32_t>(s.st_size);
+}
+template<class Action>
+void chunks(int fd, off_t start, uint32_t size, Action action) {
+    std::array<unsigned char, chunk_bytes> buffer;
+    for (uint32_t offset = 0; offset < size;) {
+        auto count = std::min<size_t>(buffer.size(), size - offset);
+        read_exact(fd, buffer.data(), count, start + offset);
+        action(buffer.data(), count, offset);
+        offset += static_cast<uint32_t>(count);
+    }
+}
+inline void copy_bytes(int source, off_t start, uint32_t size, int target) {
+    chunks(source, start, size, [&](const unsigned char* bytes, size_t count, uint32_t) {
+        write_all(target, bytes, count);
+    });
+}
+inline bool same_bytes(int source, int target, off_t target_offset, uint32_t size) {
+    if (file_stat(target).st_size != target_offset + size) return false;
+    std::array<unsigned char, chunk_bytes> other;
+    bool equal = true;
+    chunks(source, 0, size, [&](const unsigned char* bytes, size_t count, uint32_t offset) {
+        if (!equal) return;
+        read_exact(target, other.data(), count, target_offset + offset);
+        equal = std::memcmp(bytes, other.data(), count) == 0;
+    });
+    return equal;
 }
 inline std::string hex(const void* input, size_t size) {
     auto p = static_cast<const unsigned char*>(input);
@@ -77,7 +103,6 @@ inline std::string hex(const void* input, size_t size) {
     for (size_t i = 0; i < size; ++i) { out[2*i] = digits[p[i] >> 4]; out[2*i+1] = digits[p[i] & 15]; }
     return out;
 }
-inline std::string hex(const Bytes& bytes) { return hex(bytes.data(), bytes.size()); }
 inline std::string digest(const void* input, size_t size) {
     unsigned char result[EVP_MAX_MD_SIZE]; unsigned int length = 0;
     if (EVP_Digest(input, size, result, &length, EVP_sha256(), nullptr) != 1 || length != 32)
@@ -103,7 +128,7 @@ inline fs::path account_home() {
 }
 inline fs::path canonical(const fs::path& input) {
     auto path = fs::absolute(input).lexically_normal();
-    // Fedora's system /home alias is resolved only at the known account root.
+    // The system home alias is resolved only at the known account root.
     std::array<char, 16384> buffer{}; struct passwd entry{}, *result = nullptr;
     check(::getpwuid_r(::getuid(), &entry, buffer.data(), buffer.size(), &result) == 0 && result, "account home");
     fs::path alias = fs::path(entry.pw_dir).lexically_normal();
@@ -146,6 +171,18 @@ inline void atomic_file(const fs::path& path, const void* bytes, size_t size) {
     durable_file(temporary, bytes, size);
     check(::rename(temporary.c_str(), path.c_str()) == 0, "publish native file"); sync_directory(path.parent_path());
 }
+inline void durable_copy(const fs::path& path, int source, uint32_t size) {
+    auto fd = open_file(path, O_WRONLY | O_CREAT | O_EXCL);
+    copy_bytes(source, 0, size, fd);
+    check(::fsync(fd) == 0, "flush copied file");
+    sync_directory(path.parent_path());
+}
+inline void atomic_copy(const fs::path& path, int source, uint32_t size) {
+    auto temporary = path.parent_path() / ("tmp-" + nonce());
+    durable_copy(temporary, source, size);
+    check(::rename(temporary.c_str(), path.c_str()) == 0, "publish copied file");
+    sync_directory(path.parent_path());
+}
 inline void local_store(const fs::path& path) {
     user_path(path); auto parent = path;
     while (!fs::exists(parent)) parent = parent.parent_path();
@@ -169,9 +206,10 @@ inline void valid(const Meta& m) {
         throw Error("invalid metadata", EINVAL);
 }
 inline bool same(const Meta& a, const Meta& b) { return std::memcmp(&a, &b, sizeof(a)) == 0; }
-inline Meta metadata(uint32_t version, const Bytes& bytes) {
-    Meta m; m.version = version; m.size = static_cast<uint32_t>(bytes.size());
-    auto h = digest(bytes.data(), bytes.size()); std::memcpy(m.sha, h.data(), 64); valid(m); return m;
+inline Meta metadata(uint32_t version, uint32_t size, const std::string& digest) {
+    if (digest.size() != 64) throw Error("invalid metadata digest", EINVAL);
+    Meta m; m.version = version; m.size = size;
+    std::memcpy(m.sha, digest.data(), 64); valid(m); return m;
 }
 inline Meta read_meta(const fs::path& p) {
     auto fd = open_file(p, O_RDONLY); Meta m;
@@ -200,30 +238,33 @@ public:
     }
     Meta head() const { return read_meta(path / "head"); }
     fs::path version_path(uint32_t n) const { return path / ("version-" + std::to_string(n)); }
-    Bytes read(const Meta& m) const {
+    Fd open_version(const Meta& m) const {
         auto fd = open_file(version_path(m.version), O_RDONLY); Meta actual;
         read_exact(fd, &actual, sizeof(actual));
         if (!same(actual, m) || file_stat(fd).st_size != static_cast<off_t>(sizeof(m) + m.size))
             throw Error("backing version identity", EINVAL);
-        Bytes bytes(m.size); read_exact(fd, bytes.data(), bytes.size(), sizeof(m));
-        if (digest(bytes.data(), bytes.size()) != hash(m)) throw Error("backing version checksum", EIO);
-        return bytes;
+        return fd;
     }
-    void publish(const Meta& m, const Bytes& bytes) const {
+    void require_version(const Meta& m, int source) const {
+        auto fd = open_version(m);
+        if (!same_bytes(source, fd, sizeof(m), m.size))
+            throw Error("backing persistence readback", EIO);
+    }
+    void publish(const Meta& m, int source) const {
         // The caller retains store.lock across head observation and Bend PREPARE.
         auto target = version_path(m.version);
-        if (fs::exists(target)) {
-            if (read(m) != bytes) throw Error("orphan version collision", EEXIST);
-        } else {
+        if (!fs::exists(target)) {
             auto temp = path / ("version-tmp-" + nonce());
             auto fd = open_file(temp, O_WRONLY | O_CREAT | O_EXCL);
-            write_all(fd, &m, sizeof(m)); write_all(fd, bytes.data(), bytes.size());
+            write_all(fd, &m, sizeof(m)); copy_bytes(source, 0, m.size, fd);
             check(::fsync(fd) == 0, "flush backing version");
             check(::link(temp.c_str(), target.c_str()) == 0, "publish immutable version");
             check(::unlink(temp.c_str()) == 0, "retire version staging link"); sync_directory(path);
         }
+        require_version(m, source);
         atomic_file(path / "head", &m, sizeof(m));
-        if (!same(head(), m) || read(m) != bytes) throw Error("backing persistence readback", EIO);
+        if (!same(head(), m)) throw Error("backing head readback", EIO);
     }
+
 };
 } // namespace writ

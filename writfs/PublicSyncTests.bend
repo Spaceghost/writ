@@ -37,6 +37,23 @@ def denied(step: Sync.Step) -> Bool:
   Sync.Step{_, Mount.Reply{actual, _, _}} = step
   String.eq(actual, "DENY")
 
+def run(state: Sync.State, body: String) -> Sync.State:
+  Sync.next(Sync.dispatch(state, "WRITFS1\t" ++ body))
+
+def stream_read() -> Sync.State:
+  run(ready(), "READ_BEGIN\t1\t3\t0\t0\t-")
+
+def split_read() -> Sync.Step:
+  Sync.dispatch(run(run(stream_read(), "CHUNK\t0\t0\t0\t0\t61"), "CHUNK\t1\t0\t0\t0\t6263"),
+    "WRITFS1\tSTREAM_END\t0\t0\t0\t0\t-")
+
+def stream_prepare() -> Sync.State:
+  run(ready(), "PREPARE_BEGIN\t1\t1\t4\t0\t-")
+
+def split_prepare() -> Sync.Step:
+  Sync.dispatch(run(run(stream_prepare(), "CHUNK\t0\t0\t0\t0\t6162"), "CHUNK\t2\t0\t0\t0\t6364"),
+    "WRITFS1\tSTREAM_END\t0\t0\t0\t0\t-")
+
 def main() -> IO(Unit):
   do IO<Unit>:
     Test.check(result(Sync.dispatch(Sync.initial(), init_frame()), "OK", 1, "LOADED"), "metadata initializes without payload")
@@ -61,7 +78,7 @@ def main() -> IO(Unit):
     Test.check(result(Sync.dispatch(failed(), "WRITFS1\tREAD\t1\t0\t0\t0\t616263"), "OK", 3, "READ"), "failed commit preserves old base")
     Test.check(result(Sync.dispatch(failed(), "WRITFS1\tPREPARE\t1\t1\t0\t0\t61626364"), "OK", 2, edit_hash()), "retry uses original expected base")
     Test.check(denied(Sync.dispatch(ready(), "WRITFS1\tPREPARE\t1\t1\t0\t0\t0g")), "malformed replacement refused")
-    Test.check(denied(Sync.dispatch(Sync.initial(), "WRITFS1\tINIT\t1\t65537\t0\t0\t" ++ abc_hash())), "oversize metadata refused")
+    Test.check(denied(Sync.dispatch(Sync.initial(), "WRITFS1\tINIT\t1\t1073741825\t0\t0\t" ++ abc_hash())), "oversize metadata refused")
     Test.check(denied(Sync.dispatch(Sync.initial(), "WRITFS1\tINIT\t0\t3\t0\t0\t" ++ abc_hash())), "zero version refused")
     Test.check(denied(Sync.dispatch(ready(), "WRITFS1\tPREPARE\t01\t1\t0\t0\t61626364")), "noncanonical version refused")
     Test.check(result(Sync.dispatch(ready(), "WRITFS1\tPREPARE\t1\t1\t0\t0\t"), "OK", 2,
@@ -69,8 +86,18 @@ def main() -> IO(Unit):
     Test.check(denied(Sync.dispatch(persisted(), "WRITFS1\tMATCH\t1\t0\t0\t0\t61626364")), "matching bytes with wrong version cannot mark")
     Test.check(result(Sync.dispatch(Sync.next(Sync.dispatch(persisted(), "WRITFS1\tFAILED\t0\t0\t0\t0\t-")),
       "WRITFS1\tREAD\t2\t0\t0\t0\t61626364"), "OK", 4, "READ"), "mark failure retains confirmed persisted version")
-    Test.check(denied(Sync.dispatch(Sync.State{100000, 1, Sync.entry(1, 3, abc_hash()), Sync.empty()},
+    Test.check(denied(Sync.dispatch(Sync.State{100000, 1, Sync.entry(1, 3, abc_hash()), Sync.empty(), Sync.NoInput{}},
       "WRITFS1\tLIST\t0\t0\t0\t0\thello.txt")), "sequence exhaustion denies further effects")
     Test.check(denied(Sync.dispatch(Sync.next(Sync.dispatch(Sync.initial(), "WRITFS1\tINIT\t4096\t3\t0\t0\t" ++ abc_hash())),
       "WRITFS1\tPREPARE\t4096\t4096\t0\t0\t61626364")), "version exhaustion never wraps")
+    Test.check(result(split_read(), "OK", 3, "READ"), "chunked read verifies exact pinned payload")
+    Test.check(result(split_prepare(), "OK", 2, edit_hash()), "chunked save seals the same digest as one-shot")
+    Test.check(denied(Sync.dispatch(stream_read(), "WRITFS1\tCHUNK\t1\t0\t0\t0\t61")),
+      "out-of-order chunk refused")
+    Test.check(denied(Sync.dispatch(stream_read(), "WRITFS1\tSTREAM_END\t0\t0\t0\t0\t-")),
+      "short stream cannot verify")
+    Test.check(denied(Sync.dispatch(stream_prepare(), "WRITFS1\tCHUNK\t0\t0\t0\t0\t6162636465")),
+      "chunk cannot exceed declared length")
+    Test.check(denied(Sync.dispatch(stream_prepare(), "WRITFS1\tPERSISTED\t2\t4\t0\t0\t" ++ edit_hash())),
+      "incomplete stream cannot acknowledge persistence")
     IO.print("ALL PUBLIC SYNC TESTS PASSED")

@@ -15,6 +15,12 @@ replacement saves SHALL survive provider termination and fresh-root reads.
 - **THEN** listing fetches zero payload, the first read returns exact backing bytes,
   and a committed save is readable from a newly mounted empty root
 
+#### Scenario: Multi-chunk binary save on Linux
+
+- **WHEN** users save a file spanning multiple I/O chunks within the Linux file bound
+- **THEN** the provider verifies the exact bytes in Bend before publication and during readback
+- **AND** a fresh root lists the full logical size without fetching the payload and reads the exact committed bytes
+
 ### Requirement: LPS002 Frozen writeback and recoverable failures
 
 Linux SHALL retain file identity and exclude mediated writes/renames throughout

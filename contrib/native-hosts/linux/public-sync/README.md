@@ -1,7 +1,7 @@
 # Linux public Files On-Demand preview
 
-Run `writ-linux`, open `~/Writ/hello.txt`, save a shorter replacement, stop Writ,
-and read the same bytes from the ordinary file left behind. This contribution
+Run `writ-linux`, save an 8 MiB binary replacement as `~/Writ/hello.txt`, and
+open it from a fresh root. Bend verifies the same bytes across save and read. This contribution
 adds that writable public desktop path alongside the separate protected-reader
 [Linux canary](../README.md). Its authoritative save decisions use the exact
 same [PublicSync Bend monitor](../../../../writfs/PublicSync.bend) as Windows.
@@ -26,9 +26,14 @@ portable package includes Node and a replaceable FUSE library with its source.
 | Installation | Per-user setup.run, application launcher, portable tar.gz | Per-user setup.exe, Start menu, portable ZIP |
 | Release | One desktop tag; both native jobs must pass | Same gate and source commit |
 
-The public file is bounded to 64 KiB, 4096 versions and 256 recovery copies per
-root. Sibling files support editor temporary/replacement operations; only
-`hello.txt` synchronizes. This is local-store public fixture parity. It does not
+Linux accepts files up to 1 GiB. The provider freezes a save in a recovery
+file and streams it through Bend in 64 KiB chunks. It uses the same chunked
+verification on hydration and post-persistence readback. Metadata listings
+stay payload-free. Windows public preview still uses the shared monitor's
+one-shot operations and its 64 KiB limit. Existing small stores use the same
+disk framing. Each store allows 4,096 versions and each root allows 256
+recovery copies. Sibling files support editor temporary/replacement
+operations. Only `hello.txt` synchronizes. This is local-store public fixture parity. It does not
 qualify remote sync, arbitrary desktop applications or protected data. The
 existing protected Linux/Windows/Genode canary contracts are unchanged.
 
@@ -37,7 +42,7 @@ existing protected Linux/Windows/Genode canary contracts are unchanged.
 | Source/dependency | Native role and boundary |
 | --- | --- |
 | `provider.cpp` | FUSE ABI, retained descriptors, direct I/O, one callback/commit mutex, mount/control lifetime and admitted filesystem effects |
-| `native.hpp` | POSIX file ownership, bounded disk framing, xattrs, native SHA-256 observations, fsync/rename/flock effects |
+| `native.hpp` | POSIX file ownership, bounded disk framing, xattrs, bounded file streaming and exact native readback, fsync/rename/flock effects |
 | `../policy_pipe.c/.h` | Existing bounded, fail-stop generated-policy transport; child lifetime and same-request framing |
 | `../../runtime/node-policy.mjs` | Existing invocation harness; no alternate native decision engine |
 | `writfs/PublicSync.bend` | Shared entry/version/CAS, candidate checksum, persistence acknowledgement and matching-reread decisions |

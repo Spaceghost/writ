@@ -201,6 +201,19 @@ def exercise(probe):
     print("ALL LINUX NATIVE PARITY CHECKS PASSED", flush=True)
 
 
+
+def exercise_large(probe):
+    root = probe.start("large-edit")
+    # Non-aligned binary file spans many 64 KiB chunks with a short tail.
+    payload = bytes(range(256)) * (8 * 1024 * 1024 // 256) + b"final writ bytes!"
+    temporary = root / "large-save.tmp"
+    temporary.write_bytes(payload)
+    os.replace(temporary, root / "hello.txt")
+    probe.synced(root, payload)
+    check(probe.recovery_contains(root, payload), "large edit is independently recoverable")
+    probe.stop(root)
+    probe.fresh_read("large-reopen", payload)
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--package", type=Path, required=True)
@@ -209,5 +222,6 @@ if __name__ == "__main__":
     probe = Probe(args.package, args.base)
     try:
         exercise(probe)
+        exercise_large(probe)
     finally:
         probe.close()

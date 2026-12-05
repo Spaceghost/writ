@@ -90,8 +90,10 @@ static void unmount_owned(const fs::path& root, const Store& store) {
 }
 static void owned_registration(const fs::path& root, const Store& store) {
     auto fd = open_file(state_path(store, root) / "identity", O_RDONLY);
-    auto bytes = read_bytes(fd); auto expected = identity(store, root);
-    if (std::string(bytes.begin(), bytes.end()) != expected) throw Error("foreign root registration", EACCES);
+    auto expected = identity(store, root);
+    if (file_size(fd) != expected.size()) throw Error("foreign root registration", EACCES);
+    std::string actual(expected.size(), '\0'); read_exact(fd, actual.data(), actual.size());
+    if (actual != expected) throw Error("foreign root registration", EACCES);
 }
 static void owned_directory(const fs::path& path) {
     struct stat s{};
@@ -124,11 +126,11 @@ static void materialize(const fs::path& root, const fs::path& cache) {
     for (const auto& path : entries(cache)) {
         auto fd = open_file(path, O_RDONLY); Meta stub;
         if (attribute(fd, stub_attribute, stub)) continue;
-        auto bytes = read_bytes(fd); auto destination = root / path.filename();
+        auto size = file_size(fd); auto destination = root / path.filename();
         if (fs::exists(destination)) {
             auto existing = open_file(destination, O_RDONLY);
-            if (read_bytes(existing) != bytes) throw Error("different materialized user file retained", EEXIST);
-        } else atomic_file(destination, bytes.data(), bytes.size());
+            if (!same_bytes(fd, existing, 0, size)) throw Error("different materialized user file retained", EEXIST);
+        } else atomic_copy(destination, fd, size);
     }
 }
 static Fd connect_control(const fs::path& root) {
@@ -161,9 +163,9 @@ public:
         if (writ_policy_start(&pipe, node, bridge, module)) throw Error("start Bend monitor", EIO);
     }
     ~Monitor() { writ_policy_stop(&pipe); }
-    struct writ_reply call(const char* op, uint32_t a = 0, uint32_t b = 0, const std::string& body = "-") {
+    struct writ_reply call(const char* op, uint32_t a = 0, uint32_t b = 0, const std::string& body = "-", uint32_t size = 0) {
         struct writ_reply reply{};
-        if (writ_policy_call(&pipe, op, a, b, 0, 0, body.c_str(), &reply)) throw Error("Bend transport stopped", EPIPE);
+        if (writ_policy_call(&pipe, op, a, b, size, 0, body.c_str(), &reply)) throw Error("Bend transport stopped", EPIPE);
         return reply;
     }
     struct writ_reply require(const char* op, uint32_t a = 0, uint32_t b = 0, const std::string& body = "-") {
@@ -171,6 +173,24 @@ public:
         if (reply.status != writ_reply::WRIT_OK) throw Error((std::string("Bend: ") + reply.detail).c_str(), EACCES);
         return reply;
     }
+    struct writ_reply finish(int fd, off_t start, uint32_t size, int target = -1) {
+        try {
+            chunks(fd, start, size, [&](const unsigned char* bytes, size_t count, uint32_t offset) {
+                auto reply = require("CHUNK", offset, 0, hex(bytes, count));
+                if (reply.value != offset + count) throw Error("Bend chunk offset", EIO);
+                if (target >= 0) write_all(target, bytes, count);
+            });
+            return call("STREAM_END");
+        } catch (const Error& problem) {
+            if (problem.code != EPIPE) call("STREAM_ABORT");
+            throw;
+        }
+    }
+    bool read(int fd, off_t start, const Meta& expected, int target = -1) {
+        require("READ_BEGIN", expected.version, expected.size);
+        return finish(fd, start, expected.size, target).status == writ_reply::WRIT_OK;
+    }
+
 };
 struct Provider {
     Store store;
@@ -209,16 +229,16 @@ struct Provider {
         // Offline edits in the materialized root are imported without replacing
         // a different retained cache blindly. The old cache remains recoverable.
         for (const auto& path : entries(root)) {
-            auto source = open_file(path, O_RDONLY); auto bytes = read_bytes(source);
+            auto source = open_file(path, O_RDONLY); auto size = file_size(source);
             auto target = cache / path.filename(); bool equal = false;
             if (fs::exists(target)) {
                 auto previous = open_file(target, O_RDONLY); Meta stub;
-                if (!attribute(previous, stub_attribute, stub)) equal = read_bytes(previous) == bytes;
+                if (!attribute(previous, stub_attribute, stub)) equal = same_bytes(source, previous, 0, size);
                 if (!equal && path.filename() == "hello.txt" && !attribute(previous, stub_attribute, stub)) {
-                    auto old = read_bytes(previous); recovery(old);
+                    recovery(previous, file_size(previous));
                 }
             }
-            if (!equal) atomic_file(target, bytes.data(), bytes.size());
+            if (!equal) atomic_copy(target, source, size);
             check(::unlink(path.c_str()) == 0, "import offline user file"); sync_directory(root);
         }
         monitor.require("INIT", base.version, base.size, hash(base));
@@ -233,19 +253,19 @@ struct Provider {
         auto fd = open_file(hello, O_RDONLY); Meta receipt, stub;
         in_sync = attribute(fd, sync_attribute, receipt) && same(receipt, base);
         if (in_sync && !attribute(fd, stub_attribute, stub)) {
-            auto bytes = read_bytes(fd);
-            in_sync = same(metadata(base.version, bytes), base);
-            if (in_sync) monitor.require("READ", base.version, 0, hex(bytes));
+            in_sync = file_size(fd) == base.size && monitor.read(fd, 0, base);
         }
     }
     void hydrate(int fd) {
         Meta stub; if (!attribute(fd, stub_attribute, stub)) return;
-        auto bytes = store.read(stub); monitor.require("READ", stub.version, 0, hex(bytes));
-        fetched += bytes.size();
-        check(::ftruncate(fd, 0) == 0 && ::lseek(fd, 0, SEEK_SET) == 0, "hydrate position");
-        write_all(fd, bytes.data(), bytes.size()); check(::fsync(fd) == 0, "flush hydrated payload");
+        auto version = store.open_version(stub);
+        check(::lseek(fd, 0, SEEK_SET) == 0, "hydrate position");
+        // Keep the stub marker until Bend verifies every byte written to the cache.
+        if (!monitor.read(version, sizeof(Meta), stub, fd)) throw Error("backing version checksum", EIO);
+        check(::fsync(fd) == 0, "flush hydrated payload");
         clear_attribute(fd, stub_attribute); check(::fsync(fd) == 0, "flush hydration state");
-        event("FETCH bytes=" + std::to_string(bytes.size()) + " version=" + std::to_string(stub.version));
+        fetched += stub.size;
+        event("FETCH bytes=" + std::to_string(stub.size) + " version=" + std::to_string(stub.version));
     }
     bool current_file(int fd) {
         struct stat current{}; auto actual = file_stat(fd);
@@ -255,10 +275,12 @@ struct Provider {
         clear_attribute(fd, sync_attribute);
         if (current_file(fd)) { in_sync = false; last_attempt.clear(); }
     }
-    void recovery(const Bytes& bytes) {
+    Fd recovery(int source, uint32_t size) {
         if (recoveries >= 256) throw Error("recovery capacity; edits retained", ENOSPC);
-        auto name = nonce(); durable_file(state / "recovery" / (name + ".bin"), bytes.data(), bytes.size());
+        auto name = nonce(); auto payload = state / "recovery" / (name + ".bin");
+        durable_copy(payload, source, size);
         ++recoveries; durable_file(state / "recovery" / (name + ".base"), &base, sizeof(base)); event("RECOVERY " + name + ".bin");
+        return open_file(payload, O_RDONLY);
     }
     static std::string fingerprint(int fd) {
         auto s = file_stat(fd);
@@ -273,20 +295,23 @@ struct Provider {
         auto fd = open_file(cache / "hello.txt", O_RDWR); Meta stub;
         if (attribute(fd, stub_attribute, stub)) return;
         auto before = fingerprint(fd); if (before == last_attempt) return;
-        auto bytes = read_bytes(fd); bool attempted = false;
+        auto size = file_size(fd); bool attempted = false;
         try {
-            auto lock = store.lock(); recovery(bytes);
-            auto observed = store.head(); auto proposal = monitor.call("PREPARE", base.version, observed.version, hex(bytes));
+            auto lock = store.lock(); auto snapshot = recovery(fd, size);
+            auto observed = store.head();
+            auto proposal = monitor.call("PREPARE_BEGIN", base.version, observed.version, "-", size);
+            if (proposal.status == writ_reply::WRIT_OK) proposal = monitor.finish(snapshot, 0, size);
             if (proposal.status != writ_reply::WRIT_OK) {
                 last_attempt = before; event(std::string("WRITEBACK_FAILED ") + proposal.detail + " local_edit_retained"); return;
             }
-            attempted = true; auto replacement = metadata(proposal.value, bytes);
-            if (hash(replacement) != proposal.detail) throw Error("candidate checksum", EIO);
+            attempted = true; auto replacement = metadata(proposal.value, size, proposal.detail);
             if (fail_writeback) throw Error("injected writeback failure", EIO);
-            store.publish(replacement, bytes);
+            store.publish(replacement, snapshot);
             monitor.require("PERSISTED", replacement.version, replacement.size, hash(replacement));
             atomic_file(state / "base", &replacement, sizeof(replacement)); base = replacement;
-            monitor.require("MATCH", base.version, 0, hex(read_bytes(fd)));
+            monitor.require("MATCH_BEGIN", base.version, file_size(fd));
+            if (monitor.finish(fd, 0, base.size).status != writ_reply::WRIT_OK)
+                throw Error("local content changed during writeback", ESTALE);
             if (!current_file(fd) || fingerprint(fd) != before) throw Error("local identity changed during writeback", ESTALE);
             set_attribute(fd, sync_attribute, base); check(::fsync(fd) == 0, "flush native in-sync receipt");
             in_sync = true; last_attempt.clear(); event("COMMIT version=" + std::to_string(base.version) + " sha256=" + hash(base));
@@ -417,7 +442,7 @@ static struct fuse_operations operations() {
     ops.unlink = [](const char* path) {
         return callback([&](Provider& p) {
             auto name = entry_name(path); auto fd = open_file(p.cache / name, O_RDWR);
-            if (name == "hello.txt") { p.hydrate(fd); p.recovery(read_bytes(fd)); p.in_sync = false; }
+            if (name == "hello.txt") { p.hydrate(fd); p.recovery(fd, file_size(fd)); p.in_sync = false; }
             check(::unlink((p.cache / name).c_str()) == 0, "unlink local file"); sync_directory(p.cache); return 0;
         });
     };
@@ -545,7 +570,12 @@ static void seed(const Store& store) {
     local_store(store.path); private_directory(store.path); auto lock = store.lock();
     if (fs::exists(store.path / "head")) { valid(store.head()); event("SEEDED existing_store"); return; }
     const char text[] = "Hello from Writ!\r\nThis is public fixture data. Edit and save me in Notepad.\r\n";
-    Bytes bytes(text, text + sizeof(text) - 1); store.publish(metadata(1, bytes), bytes); event("SEEDED public_hello");
+    auto path = store.path / ("seed-" + nonce());
+    auto source = open_file(path, O_RDWR | O_CREAT | O_EXCL);
+    check(::unlink(path.c_str()) == 0, "retire private seed name");
+    constexpr uint32_t size = sizeof(text) - 1;
+    write_all(source, text, size);
+    store.publish(metadata(1, size, digest(text, size)), source); event("SEEDED public_hello");
 }
 static fs::path default_root() {
     const char* home = ::getenv("HOME"); return writ::canonical((home && *home ? fs::path(home) : account_home()) / "Writ");
