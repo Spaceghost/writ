@@ -55,3 +55,7 @@ $(OUT)/supervisor-channel-test: supervisor-channel-test.c supervisor_channel.c s
 # The test (not the driver) links libcrypto to sign its SYNTHETIC records.
 $(OUT)/supervisor-owner-test: supervisor-owner-test.c supervisor_owner.c supervisor_owner.h worker_identity.h supervisor_channel.c supervisor_channel.h policy_pipe.c policy_pipe.h sha256.c sha256.h | $(OUT)
 	$(CC) $(CPPFLAGS) -DWRIT_OWNER_TESTING $(CFLAGS) $(shell $(PKG_CONFIG) --cflags libcrypto) supervisor-owner-test.c supervisor_owner.c supervisor_channel.c policy_pipe.c sha256.c -pthread -Wl,--wrap=poll,--wrap=clock_gettime,--wrap=timerfd_settime,--wrap=sendmsg $(shell $(PKG_CONFIG) --libs libcrypto) -o "$@"
+
+# Uses private files and owned children to inject outbox process crashes.
+$(OUT)/publication-outbox-test: publication-outbox-test.c publication-outbox.c publication-outbox.h sha256.c sha256.h | $(OUT)
+	$(CC) $(CPPFLAGS) $(CFLAGS) publication-outbox-test.c publication-outbox.c sha256.c -Wl,--wrap=renameat,--wrap=fsync -o "$@"

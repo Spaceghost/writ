@@ -17,6 +17,29 @@ is not qualified on a native host. The shared protocol in
 | DP-007 Rollback resistance | Stale, missing, inconsistent or newer independent witness blocks local recovery; same revision/different digest refused; unknown cannot become fresh authorization | Independent current witness custody, authenticated hash chain, backup restoration, witness loss and compromise tests |
 | DP-008 Unsupported sinks | Unsupported contract, wrong backend or unregistered receiver refused | Versioned, administrator-owned registration and verification of each real receiver contract |
 
+The Linux outbox implements the private file operations for DP-001, DP-002,
+DP-004 and DP-006. Its fixture writes an opaque record and **8 MiB plus 17 bytes** of
+sealed payload to one file. It kills an owned process before and after
+rename, injects file and directory sync failures, and races two independent
+processes using the same prior cookie. A concurrent loser receives a
+comparison failure. An ambiguous sync requires a fresh synced observation.
+The recovery fixture verifies that the recorded digest governs which bytes
+can be copied into a new sealed artifact, including corruption after open.
+[Implementation](../../contrib/native-hosts/linux/publication-outbox.c)
+
+The fixture passed on Btrfs with Debian 12 userspace and Linux 7.1.10, and
+on ZFS with Alpine userspace and Linux 6.18.54. It also passed under
+AddressSanitizer and UndefinedBehaviorSanitizer on the Btrfs host.
+Build the Linux Makefile's `$(OUT)/publication-outbox-test` target and
+run it with `TMPDIR` on the filesystem under test.
+
+The fixture uses opaque record bytes and native process loss. It covers
+neither a power cut nor authentication of a Bend publication record.
+The file layer's cookie supports local comparison and includes both
+record and artifact bytes. Authority still depends on the canonical record
+codec, independent witness, end-to-end monitor serialization, and a verified
+receiver contract. No task box is promoted by the file-layer evidence.
+
 Five ordinary laws cover the actual resolve/prepare/retry/restore entry points:
 `durable_unknown_emits_nothing`, `durable_unknown_preserves_current`,
 `durable_uncertain_blocks_preparation`, and
