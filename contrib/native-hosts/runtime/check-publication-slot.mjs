@@ -9,9 +9,10 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { deliverToSlot, restoreFromSlot } from './publication-slot.mjs';
 import { resumePublication } from './publication-recovery.mjs';
-import { commitPublication } from './publication-commit.mjs';
+import { commitPublication, commitSupervisorPublication } from './publication-commit.mjs';
 
-const [receiverPath, recoveryPath, commitPath, authorityPath, modelPath, slotHelper, witnessHelper, artifactArgument] = process.argv.slice(2);
+const [receiverPath, recoveryPath, commitPath, authorityPath, modelPath, slotHelper, witnessHelper,
+  artifactArgument, supervisorPath] = process.argv.slice(2);
 const artifact = Number(artifactArgument);
 const [receiver, recovery, commitModule, authority, model] = await Promise.all([receiverPath, recoveryPath, commitPath, authorityPath, modelPath]
   .map(async path => (await import(pathToFileURL(path).href)).default));
@@ -54,6 +55,11 @@ function prepare(digest) {
   return { step, current, input };
 }
 
+function headBytes(head) {
+  return buffer(model['PublicationRecordCodec:bytes_of'](model['PublicationRecordCodec:write_head'](
+    head, { $: 'Written', words: nil, room: 12 })));
+}
+
 const size = fstatSync(artifact).size;
 assert.ok(size >= 8 * 1024 * 1024 && size % 65536);
 const sha = digestFile(artifact);
@@ -61,8 +67,7 @@ const { step: pending, current: liveSnapshot, input: liveInput } =
   prepare(authority.parse_code(list(Buffer.from(sha).swap32())).value);
 const prepared = pending.effects.head.record;
 const record = buffer(model['PublicationRecordCodec:encode'](prepared));
-const genesis = buffer(model['PublicationRecordCodec:bytes_of'](model['PublicationRecordCodec:write_head'](
-  prepared.parent, { $: 'Written', words: nil, room: 12 })));
+const genesis = headBytes(prepared.parent);
 const workspace = mkdtempSync(join(process.env.TMPDIR, 'writ-receiver-'));
 const paths = ['outbox', 'witness', 'receiver'].map(name => join(workspace, name));
 for (const path of paths) mkdirSync(path, { mode: 0o700 });
@@ -165,6 +170,72 @@ function checkLiveCommit() {
   }
 }
 
+async function checkSupervisorCommit(path) {
+  const { default: supervisor } = await import(pathToFileURL(path).href);
+  const fixture = supervisor.process_fixture(authority.parse_code(list(Buffer.from(sha).swap32())).value);
+  const finish = supervisor['SupervisorPublication:finish'];
+  const policy = {
+    begin: supervisor['SupervisorPublication:begin'],
+    finish(attempt, acknowledged) {
+      assert.equal(finish(attempt, attempt.stage.state).$, 'None');
+      const current = acknowledged.current;
+      assert.equal(finish(attempt, {
+        ...acknowledged,
+        current: { ...current, head: { ...current.head, digest: fixture.resources.head.digest } },
+      }).$, 'None');
+      return finish(attempt, acknowledged);
+    },
+  };
+  const folders = ['owner-outbox', 'owner-witness', 'owner-receiver'].map(name => join(workspace, name));
+  for (const folder of folders) mkdirSync(folder, { mode: 0o700 });
+  const [sender, signer, recipient] = folders.map(folder => openSync(folder, 'r'));
+  const output = openSync(join(workspace, 'owner-readback'), 'wx+', 0o600);
+  const store = randomBytes(32);
+  const invoke = (operation, bytes) => witness(operation, bytes, signer, store);
+  const anchor = { ...cold.witness.anchor, store: authority.parse_code(list(store)).value };
+  const sink = fixture.resources.policy.sink;
+  const live = {
+    ...cold, commit: commitModule, outbox: { ...binding, directory: sender },
+    witness: { anchor, observe: bytes => invoke('observe', bytes), advance: bytes => invoke('advance', bytes) },
+    slotFor: key => ({ directory: recipient, sink, key }),
+  };
+  try {
+    invoke('initialize', headBytes(fixture.resources.head));
+    const attempt = { ...fixture, sampleClock: supervisor.publication_sample,
+      before: { $: 'Genesis', head: fixture.resources.head }, artifact };
+    const wrongReader = { ...fixture.resources.reader, session: fixture.file.session };
+    const refused = commitSupervisorPublication(live, policy, {
+      ...attempt, resources: { ...fixture.resources, reader: wrongReader },
+    });
+    assert.equal(refused.status, 'denied');
+    assert.equal(spawnSync(slotHelper, ['snapshot'], { stdio: ['ignore', 'pipe', 'pipe', sender] }).status, 3);
+
+    const result = commitSupervisorPublication(live, policy, { ...attempt, owner: refused.owner });
+    assert.equal(result.status, 'committed');
+    assert.equal(result.state.$, 'Acknowledged');
+    assert.equal(supervisor.trial_retired(result.owner), true);
+    assert.deepEqual(result.owner.owner.state.portable, result.state.current.host);
+    const stored = run(slotHelper, ['observe'], Buffer.alloc(0), sender).subarray(32);
+    const challenge = randomBytes(32);
+    assert.equal(restoreFromSlot({ ...binding, directory: recipient }, {
+      request: { $: 'Awaiting', anchor, challenge: authority.parse_code(list(challenge)).value },
+      response: invoke('observe', challenge), receiver, record: stored, sink,
+      key: result.delivery.key, delivery: result.delivery,
+    }, output), true);
+    assert.equal(fstatSync(output).size, size);
+    assert.deepEqual(digestFile(output), sha);
+    const replay = commitSupervisorPublication(live, policy, { ...attempt, owner: result.owner });
+    assert.equal(replay.status, 'contain');
+    const drain = supervisor.drain_trial(result.owner);
+    assert.equal(drain.outcome, 'DRAIN_STEP');
+    assert.equal(drain.detail, 'S1');
+    assert.equal(supervisor.drain_trial(drain.state).outcome, 'DRAIN_COMPLETE');
+    console.log(`PASS: supervisor owner acknowledged, retired and read back its exact ${size}-byte sealed result`);
+  } finally {
+    for (const fd of [sender, signer, recipient, output]) closeSync(fd);
+  }
+}
+
 function query() {
   const challenge = randomBytes(32);
   return {
@@ -175,6 +246,7 @@ function query() {
 
 try {
   checkLiveCommit();
+  if (supervisorPath) await checkSupervisorCommit(supervisorPath);
   witness('initialize', genesis);
   run(slotHelper, ['install'], Buffer.concat([sha, record]), outboxFd, artifact);
   const stored = run(slotHelper, ['observe'], Buffer.alloc(0), outboxFd);

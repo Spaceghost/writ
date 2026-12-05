@@ -290,6 +290,10 @@ Build `$(OUT)/writ-publication-slot` and `$(OUT)/writ-witness-store`. Generate
 `python3 contrib/native-hosts/runtime/check-publication-slot.py` from the
 repository root with the five absolute module paths in that order, then the
 slot and witness executables. Set `TMPDIR` on the filesystem under test.
+To exercise the retained supervisor owner through acknowledgement, generate
+`SupervisorPublicationTests.bend` from `hosts/linux/monitor` as a sixth
+module and pass its absolute path after the two executables. The optional
+probe also checks the completed trial's drain.
 [Slot binding](../runtime/publication-slot.mjs) ·
 [Commit binding](../runtime/publication-commit.mjs) ·
 [Recovery binding](../runtime/publication-recovery.mjs) ·
@@ -300,8 +304,9 @@ executable publication probe after its input driver module. The executable
 receives the inherited artifact descriptor number as its only argument.
 To test the live handoff, have it invoke `check-publication-slot.mjs` with
 the same five modules and two executables, followed by that descriptor
-number. The identity harness supplies the real confined worker output
-in place of the Python probe's synthetic file. The commit uses synthetic
+number and, optionally, the supervisor test module. The identity harness
+supplies the real confined worker output in place of the Python probe's
+synthetic file. The commit uses synthetic
 authority in both cases. [Identity harness](../ci/check-supervisor-identity.sh)
 
 ### Host events and profile limits

@@ -2,6 +2,7 @@ import Base
 import ./SupervisorPublication.bend as SP
 import ./SupervisorWire.bend as SW
 import ./SupervisorWireTests.bend as WT
+import ./SupervisorOwner.bend as O
 import ./LinuxJointOwnerTests.bend as JO
 import ./LinuxHost.bend as LH
 import ./LinuxJointAuthority.bend as JA
@@ -9,6 +10,7 @@ import ../../../AuditEvent.bend as A
 import ../../../AuditTests.bend as AT
 import ../../../Backplane.bend as B
 import ../../../BackplaneTests.bend as BT
+import ../../../Core.bend as C
 import ../../../DataOS.bend as OS
 import ../../../Dlm.bend as Dlm
 import ../../../DurablePublication.bend as D
@@ -36,14 +38,17 @@ def exact_file() -> SP.ResultFile:
 def reader_ref() -> HW.Ref:
   HW.Ref{60, 1, 2, 1}
 
-def binding() -> B.Binding:
+def binding(digest: T.CodeId) -> B.Binding:
   B.Binding{RT.two_request(), BT.graph(), BT.sink(), Dlm.secret_untrusted(), Dlm.secret_untrusted(),
-    B.Storage{}, B.ArtifactId{DT.digest(1)}}
+    B.Storage{}, B.ArtifactId{digest}}
+
+def resources_for(ledger: L.State, frontend: F.State, digest: T.CodeId) -> SP.Resources:
+  SP.Resources{W.expected_head(), ledger, SP.Reader{2n, reader_ref(), frontend},
+    SP.Policy{BT.stamp(), Dlm.fixture(3n), B.Bindings{binding(digest), B.NoBindings{}},
+      AT.commit_labels(), DT.sink()}}
 
 def resources(ledger: L.State, frontend: F.State) -> SP.Resources:
-  SP.Resources{W.expected_head(), ledger, SP.Reader{2n, reader_ref(), frontend},
-    SP.Policy{BT.stamp(), Dlm.fixture(3n), B.Bindings{binding(), B.NoBindings{}},
-      AT.commit_labels(), DT.sink()}}
+  resources_for(ledger, frontend, DT.digest(1))
 
 def clock_at(state: SW.State, now: Nat) -> Bool:
   LH.clock_current(LH.clock(SW.owner_state(state)), now)
@@ -158,3 +163,42 @@ def scenario(+stages: JO.Stages) -> IO(Unit):
 
 def main() -> IO(Unit):
   scenario(JO.owner_stages())
+
+# Private process-probe inputs. The result is sealed through the same owner
+# transition as the supervisor. The probe supplies the actual file digest.
+type ProcessFixture is Data:
+  ProcessFixture{owner: SW.State, file: SP.ResultFile, candidate: C.Candidate, resources: SP.Resources}
+
+def process_seal(+delivered: SW.State, digest: T.CodeId) -> SW.State:
+  SW.next(SW.seal_checked(delivered, 1n, 1n, WT.delivery_ref(), digest,
+    O.checked_clock(SW.owner_state(delivered), LH.Sample{112n})))
+
+def process_inputs(+delivered: SW.State, +issuer: Iss.State, ledger: L.State, +digest: T.CodeId) -> ProcessFixture:
+  +sealed = process_seal(delivered, digest)
+  ProcessFixture{SW.with_owner_state(sealed, with_reader(SW.owner_state(sealed), issuer)),
+    SP.ResultFile{1n, 1n, WT.delivery_ref(), digest}, BT.candidate(),
+    resources_for(ledger, descriptor(Iss.registry(issuer, IT.subject_principal(), 110n)), digest)}
+
+def process_fixture_from(+stages: JO.Stages, digest: T.CodeId) -> ProcessFixture:
+  +world = JO.stage_world(stages)
+  process_inputs(WT.delivered_wire(stages),
+    RT.sc_grant_rights(RT.sc_issuer(world), IT.subject_principal(), 5n, 7, 119n, reader_token()),
+    RT.sc_ledger(world), digest)
+
+def process_fixture(digest: T.CodeId) -> ProcessFixture:
+  process_fixture_from(JO.owner_stages(), digest)
+
+def publication_sample() -> LH.ClockSample:
+  LH.Sample{113n}
+
+def retired_trial(state: LH.State) -> Bool:
+  match state:
+    case LH.State{_, _, _, JA.Joint{_, _, _, _, session, _, _, JA.JointFailed{[]}, JA.NoJoint{}}}:
+      N.Session.is(session, N.Committed{})
+    case _: False{}
+
+def trial_retired(state: SW.State) -> Bool:
+  retired_trial(SW.owner_state(state))
+
+def drain_trial(state: SW.State) -> SW.Step:
+  SW.dispatch(state, WT.drain())

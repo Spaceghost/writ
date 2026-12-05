@@ -21,13 +21,12 @@ function recordBytes(value) {
 // The caller retains the result as the previous acknowledged state for the
 // next transaction. Any storage or witness error requires reconciliation
 // before the monitor admits new work.
-export function commitPublication(binding, current, publicationInput, before, artifact, caller = { $: 'WorkerOwner' }) {
+function performPublication(binding, artifact, prepare) {
   const { commit, outbox, witness } = binding;
   const existing = readOutboxSnapshot(outbox);
   const stored = existing ? { $: 'Some', value: list(existing.record) } : { $: 'None' };
   const first = observePublication(witness, outbox.parseCode);
-  const pending = commit.begin_for(current, publicationInput, before, stored,
-    first.request, list(first.response), caller);
+  const pending = prepare(stored, first.request, list(first.response));
   if (pending.$ === 'Refused') return null;
   if (pending.$ !== 'Persist') throw Error('publication authority requires reconciliation');
 
@@ -41,4 +40,31 @@ export function commitPublication(binding, current, publicationInput, before, ar
   const result = finishPublication(binding, confirmed, record);
   if (!result) throw Error('publication delivery requires reconciliation');
   return result;
+}
+
+export function commitPublication(binding, current, publicationInput, before, artifact, caller = { $: 'WorkerOwner' }) {
+  return performPublication(binding, artifact, (stored, request, response) =>
+    binding.commit.begin_for(current, publicationInput, before, stored, request, response, caller));
+}
+
+// Call synchronously in the owner loop. file and artifact describe the same
+// borrowed sealed result. sampleClock reads the same clock as supervisor
+// control handling, after the witness reply. A thrown error stops the owner
+// until cold recovery. A committed joint trial must be drained before reuse.
+export function commitSupervisorPublication(binding, policy, {
+  owner, sampleClock, file, candidate, resources, before, artifact,
+}) {
+  let authorization;
+  const committed = performPublication(binding, artifact, (stored, request, response) => {
+    authorization = policy.begin(owner, sampleClock(), file, candidate, resources, before, stored, request, response);
+    if (authorization.$ === 'MustContain') return { $: 'Refused' };
+    if (authorization.$ !== 'PublicationChecked') throw Error('invalid supervisor publication stage');
+    return authorization.stage;
+  });
+  if (authorization.$ === 'MustContain') return { status: 'contain', owner: authorization.owner };
+  if (!committed) return { status: 'denied', owner: authorization.owner };
+
+  const retired = policy.finish(authorization, committed.state);
+  if (retired.$ !== 'Some') throw Error('supervisor publication acknowledgement requires reconciliation');
+  return { status: 'committed', owner: retired.value, ...committed };
 }

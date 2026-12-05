@@ -154,3 +154,41 @@ def authorize(projection: Projection, before: PC.Before, bytes: Maybe<&2, +List<
 def begin(owner: SW.State, sample: LH.ClockSample, file: ResultFile, candidate: C.Candidate, resources: Resources,
     before: PC.Before, bytes: Maybe<&2, +List<U32>>, request: W.Request, response: +List<U32>) -> Authorization:
   authorize(project(owner, sample, file, candidate, resources), before, bytes, request, response)
+
+# One joint owner runs one dispatched negotiation. Keep the recorded
+# publication and committed session, then close admission and let the
+# native owner drain the remaining worker roots.
+def retire_trial(current: LH.State, portable: P.State, negotiation: N.Session) -> Maybe<&2, LH.State>:
+  match current:
+    case LH.State{_, credentials, clock, JA.Joint{issuer, selected, front, transfer, _, raw, lineage,
+        JA.JointActive{}, JA.NoJoint{}}}:
+      Some{LH.State{portable, credentials, clock,
+        JA.Joint{issuer, selected, front, transfer, negotiation, raw, lineage, JA.JointFailed{[]}, JA.NoJoint{}}}}
+    case _: None{}
+
+def retired(owner: SW.State, current: Maybe<&2, LH.State>) -> Maybe<&2, SW.State>:
+  match current:
+    case Some{next}: Some{SW.next(SW.delivery_contained(owner, next))}
+    case None{}: None{}
+
+def install_checked(+owner: SW.State, +proposed: P.State, +record: R.Record, stored: D.StoreFact) -> Maybe<&2, SW.State>:
+  match stored:
+    case D.Stored{stored_record, _}:
+      run = Bool.pick(Unit -> Maybe<&2, SW.State>, R.Record.equal(record, stored_record),
+        x => retired(owner, retire_trial(SW.owner_state(owner), proposed, R.Record.session(record))),
+        x => None{})
+      run(Unit{})
+    case _: None{}
+
+# The acknowledgement must come from the authenticated receipt path in the
+# same serialized transaction. Check the exact pending record and its head,
+# and install portable state only from this owner's own preparation.
+def finish(authorization: Authorization, acknowledged: D.State) -> Maybe<&2, SW.State>:
+  match authorization acknowledged:
+    case PublicationChecked{owner, PC.Persist{D.Waiting{D.Idle{_}, +record, proposed}, bytes, _}}
+         D.Acknowledged{current, +received}:
+      run = Bool.pick(Unit -> Maybe<&2, SW.State>, R.Record.equal(record, received),
+        x => install_checked(owner, proposed, record, W.authenticate_store(D.Observed{D.Snapshot.head(current)}, bytes)),
+        x => None{})
+      run(Unit{})
+    case _ _: None{}

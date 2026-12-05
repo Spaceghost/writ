@@ -8,8 +8,9 @@ import sys
 
 
 def main():
-    if len(sys.argv) != 8:
-        raise SystemExit("usage: check-publication-slot.py RECEIVER RECOVERY COMMIT AUTHORITY TESTS SLOT_HELPER WITNESS_HELPER")
+    if len(sys.argv) not in (8, 9):
+        raise SystemExit("usage: check-publication-slot.py RECEIVER RECOVERY COMMIT AUTHORITY TESTS "
+                         "SLOT_HELPER WITNESS_HELPER [SUPERVISOR_TESTS]")
     noexec_seal = getattr(os, "MFD_NOEXEC_SEAL", 0x0008)
     fd = os.memfd_create("writ-receiver-probe", os.MFD_ALLOW_SEALING | noexec_seal)
     with os.fdopen(fd, "wb") as artifact:
@@ -21,7 +22,7 @@ def main():
         seals = fcntl.F_SEAL_SEAL | fcntl.F_SEAL_WRITE | fcntl.F_SEAL_GROW | fcntl.F_SEAL_SHRINK
         fcntl.fcntl(fd, fcntl.F_ADD_SEALS, seals)
         test = Path(__file__).with_suffix(".mjs")
-        subprocess.run(["node", str(test), *sys.argv[1:], str(fd)], pass_fds=(fd,), check=True)
+        subprocess.run(["node", str(test), *sys.argv[1:8], str(fd), *sys.argv[8:]], pass_fds=(fd,), check=True)
 
 
 if __name__ == "__main__":

@@ -156,11 +156,18 @@ current dispatch approvals, reader grants and the reader registry from the
 retained joint owner and uses them with the protected ledger and graph to
 stage the durable record. The owner fixture exercises a separately bound
 reader, a signed head, seal and session mismatches, reader revocation after
-sealing, and clock regression and expiry. Production integration still
-needs the native owner loop to call this entry point with an independently
-authenticated reader and retain the transaction through acknowledgement.
+sealing, and clock regression and expiry. The synchronous runtime binding
+now carries this owner's preparation through the native outbox, witness
+and receiver. Acknowledgement installs only the prospective host state
+from the matching preparation and retires the completed joint trial for
+drain. The process probe verifies the read-back digest of the same 8 MiB
+plus 17 byte sealed result, a denied reader with an empty outbox, and
+rejection of a pending state or substituted head at installation.
+Production wiring still needs to connect the live supervisor's borrowed
+descriptor and authenticated reader to this binding in the serialized loop.
 [Owner entry point](../../hosts/linux/monitor/SupervisorPublication.bend) ·
-[Owner cases](../../hosts/linux/monitor/SupervisorPublicationTests.bend)
+[Owner cases](../../hosts/linux/monitor/SupervisorPublicationTests.bend) ·
+[Runtime binding](../../contrib/native-hosts/runtime/publication-commit.mjs)
 
 Five ordinary laws cover the actual resolve/prepare/retry/restore entry points:
 `durable_unknown_emits_nothing`, `durable_unknown_preserves_current`,
