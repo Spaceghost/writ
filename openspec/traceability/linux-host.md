@@ -458,10 +458,12 @@ directory and attaches a real controlling terminal. After exec, the worker
 observes `/` as its working directory, its own session and process group,
 and `ENXIO` from opening `/dev/tty`. Pin mismatch, symlink, FIFO and
 missing pin are refused before worker launch.
-`worker_identity_refuses_writable_ancestor` separately makes the shared
-ancestor's process and thread migration controls writable, with protected
-leaf groups. In both cases launch returns `EACCES` and reaps the tentative
-child. `worker_identity_reports_start_failure` also checks exec failure,
+The identity fixture's cgroup configuration checks separately make each
+shared ancestor migration control writable, with protected leaf groups.
+Both launches return `EACCES` and reap the tentative child. The same check
+rejects a missing, unlimited, or worker-writable `pids.max` before sampling
+the clock or exchanging a worker admission request. For a one-task limit,
+the executed probe's attempt to fork returns `EAGAIN`. `worker_identity_reports_start_failure` also checks exec failure,
 death before the readiness marker and timeout. Each failure enters
 fail-stop. The host remains responsible for the worker identity's
 delegation and any additional confinement.

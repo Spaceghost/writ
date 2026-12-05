@@ -338,6 +338,9 @@ starts in its filesystem root and a new session without a controlling
 terminal. It closes inherited descriptors on exec. Before execution it checks `cgroup.procs` and `cgroup.threads`
 on the supplied group and each ancestor in the same mount under the final
 worker credentials, and exits if write denial cannot be confirmed.
+The host sets a finite positive `pids.max` in the worker cgroup. The
+prelude verifies that limit using the worker's final credentials and
+requires read access and write denial before reporting readiness.
 The dedicated launch waits on a close-on-exec socket. After the trusted
 prelude reports readiness, the supervisor samples the clock and sends
 `WORKER` over the private pipe with the measured digest of the sealed image.
@@ -359,8 +362,9 @@ a mismatched worker number requires containment with no effects. The driver
 reaps the tentative child and preserves the interpreter for drain on a
 valid containment reply. A refused prelude, failed exec, unconfirmed startup
 or inconsistent policy reply instead enters fail-stop.
-The host must reserve the UID, preserve those permissions after launch,
-and account for any other mounted view of the hierarchy.
+The host must reserve the UID, preserve the task limit and control
+permissions after launch, and account for any other mounted view of the
+hierarchy.
 The host also owns other I/O restrictions and session binding.
 See the [kernel's cgroup delegation rules](https://docs.kernel.org/admin-guide/cgroup-v2.html#delegation-containment).
 

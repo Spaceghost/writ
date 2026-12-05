@@ -1179,6 +1179,14 @@ static _Noreturn void identity_worker(const char *target, const char *receipt)
     if (openat(group, "cgroup.procs", O_WRONLY | O_CLOEXEC) >= 0 || errno != EACCES ||
         openat(group, "cgroup.threads", O_WRONLY | O_CLOEXEC) >= 0 || errno != EACCES) _exit(25);
     if (close(group)) _exit(26);
+    /* The group's one-task limit includes this process. */
+    pid_t unexpected = fork();
+    if (!unexpected) _exit(0);
+    if (unexpected > 0) {
+        while (waitpid(unexpected, NULL, 0) < 0 && errno == EINTR) {}
+        _exit(29);
+    }
+    if (errno != EAGAIN) _exit(30);
     raise(SIGSTOP);
     for (;;) pause();
 }
@@ -1326,12 +1334,15 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
         check(denied, "worker_activation_denied_before_exec", detail);
     } else if (start_error) {
         int bounded = !stalled_policy || (s.clock.next == 1 && start_policy_wait_ms > 0 && start_policy_wait_ms <= 5000);
+        int denied_prelude = start_error == EACCES || start_error == ENOENT || start_error == ERANGE;
+        const char *check_name = denied_prelude ? "worker_identity_refuses_cgroup_configuration" :
+                                                 "worker_identity_reports_start_failure";
+        int checked_before_admission = !denied_prelude || (s.sup.sequence == before && s.clock.next == 0);
         if (stalled_policy) printf("INFO worker admission pipe wait %d milliseconds\n", start_policy_wait_ms);
         check(pidfd == -1 && saved == start_error && pid == -1 && s.sup.workers == 0 &&
               s.sup.contained && s.sup.failed && group_members(group) == 0 && group_members(target) == 0 &&
-              !fstat(receipt_fd, &ran) && ran.st_size == 0 && bounded,
-              start_error == EACCES ? "worker_identity_refuses_writable_ancestor" : "worker_identity_reports_start_failure",
-              detail);
+              !fstat(receipt_fd, &ran) && ran.st_size == 0 && bounded && checked_before_admission,
+              check_name, detail);
     } else {
         if (pidfd < 0) { errno = saved; die("launch isolated worker"); }
         siginfo_t info;
@@ -1339,7 +1350,7 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
         check(info.si_code == CLD_STOPPED && s.clock.next == sample_count && s.sup.sequence == sample_count &&
               group_members(group) == 1 && group_members(target) == 0 && !fstat(receipt_fd, &ran) && ran.st_size == 1,
               sample_count == 2 ? "worker_identity_denies_cgroup_controls" : "worker_activation_rechecks_current_clock",
-              detail ? detail : "worker executes the sealed image with no inherited handles, working directory, or tty");
+              detail ? detail : "worker runs the sealed image and the cgroup denies a second task");
         if (info.si_code != CLD_STOPPED) fprintf(stderr, "isolated worker probe exit %d\n", info.si_status);
     }
     end(&s);
@@ -2128,6 +2139,12 @@ int main(int argc, char **argv)
     if (argc == 8 && !strcmp(argv[1], "--identity-owner")) return identity_at(argv + 2, 1, 111, 0, NULL);
     if (argc == 9 && !strcmp(argv[1], "--identity-owner-refuses-migration"))
         return identity_at(argv + 2, 1, 111, EACCES, argv[8]);
+    if (argc == 8 && !strcmp(argv[1], "--identity-owner-missing-task-limit"))
+        return identity_at(argv + 2, 1, 111, ENOENT, "worker cgroup has no pids.max control");
+    if (argc == 8 && !strcmp(argv[1], "--identity-owner-unlimited-tasks"))
+        return identity_at(argv + 2, 1, 111, ERANGE, "worker cgroup pids.max is unlimited");
+    if (argc == 8 && !strcmp(argv[1], "--identity-owner-writable-task-limit"))
+        return identity_at(argv + 2, 1, 111, EACCES, "worker cgroup pids.max is writable by the worker");
     if (argc == 8 && !strcmp(argv[1], "--identity-owner-missing-image-pin"))
         return identity_unapproved_image(argv + 2, "canary", "version 4 provisioned the roles without a worker image pin");
     if (argc == 8 && !strcmp(argv[1], "--identity-owner-different-image-pin"))

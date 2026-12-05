@@ -399,3 +399,17 @@ from `/dev/tty`. All 19 dedicated launch checks passed in a disposable
 Fedora guest.
 Removing the working-directory reset or the session creation separately
 made the worker probe fail at the corresponding assertion.
+
+## Dedicated worker task limit
+
+The host supplies a finite positive `pids.max` on the worker cgroup. The
+prelude verifies the value and checks that the worker UID cannot write the
+control before asking Bend to admit the worker. The identity fixture
+denies a missing control, the default unlimited value, and a control
+owned by the worker. Each refusal precedes the first clock sample and
+leaves the execution receipt empty.
+
+With `pids.max=1`, the authorized image runs and the worker's single fork
+attempt returns `EAGAIN`. The launcher confirms a matching event in the
+worker cgroup's `pids.events`. The host configures and maintains the limit.
+See the [kernel PID controller documentation](https://docs.kernel.org/admin-guide/cgroup-v2.html#pid).

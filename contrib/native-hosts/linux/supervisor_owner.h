@@ -158,7 +158,9 @@ int writ_supervisor_set_worker_cgroup(struct writ_supervisor *s, int dirfd);
 /* A root host may configure a dedicated nonzero UID and GID once, after
    supplying the worker cgroup and before launching workers. The host must
    reserve the identity for the worker and keep cgroup migration controls
-   unwritable by it. The child clears supplementary groups and capabilities,
+   unwritable by it. Dedicated launch requires a finite, positive pids.max
+   in the worker cgroup that the worker can read and cannot write. The host
+   sets and maintains that limit. The child clears supplementary groups and capabilities,
    enables no_new_privs, restores its parent-death signal and checks the
    original launch thread through a thread pidfd. It also rejects writable
    migration controls on its cgroup and ancestors in the supplied mount.
