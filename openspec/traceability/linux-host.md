@@ -463,6 +463,9 @@ drain after expiry, and fail-stop on an inconsistent admission reply.
 The same fixture moves or loses the clock between the first admission
 and handoff. A later current second requires a second admission. Expiry
 and clock loss prevent the worker's first write and preserve drain.
+The activation fixture also kills a registered worker or the interpreter
+after the first admission. The child stays behind the gate in both cases.
+Worker loss preserves exact drain, while interpreter loss enters fail-stop.
 
 `worker_cgroup_empties_on_release` verifies that terminal release confirms
 the exit of an orphan whose registered parent was already reaped.

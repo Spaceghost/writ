@@ -330,6 +330,14 @@ The handoff checks a trusted clock sample immediately before releasing the
 child. Bend owns the retained clock and authorization decision. All 12
 dedicated launch cases passed in a fresh Fedora 44 guest.
 
+The handoff also checks retained pidfds. The fixture kills a registered
+process after Bend admits a prepared worker and before it can receive
+permission to execute. With worker loss, the driver empties the cgroup,
+reports `SESSION_LOST`, returns `ESTALE` and retains Bend for the exact
+`S1` drain. With interpreter loss, it returns `EPIPE` and fails closed.
+In both scenarios the worker's first-write receipt stays empty. All 14
+dedicated launch cases passed in a fresh Fedora 44 guest.
+
 ## Worker lifetime loss
 
 The wait loop observes a reaped worker's retained pidfd. In the ungrouped

@@ -350,7 +350,7 @@ static int reject_worker_start(struct writ_supervisor *s, int pidfd, pid_t child
 {
     /* The tentative child is tracked during containment. A valid Bend denial
        leaves the interpreter available for drain. */
-    if (!policy_contained || contain_workers(s)) (void)fail_stop(s);
+    if (!policy_contained || (!s->worker_shutdown_confirmed && contain_workers(s))) (void)fail_stop(s);
     siginfo_t info = {0};
     int waited;
     do waited = waitid(P_PIDFD, (id_t)pidfd, &info, WEXITED | WNOHANG); while (waited < 0 && errno == EINTR);
@@ -917,6 +917,15 @@ static int worker_lost(struct writ_supervisor *s, struct writ_owner_reply *reply
     return 3;
 }
 
+static int fill_worker_watches(const struct writ_supervisor *s, struct pollfd *watches, size_t count)
+{
+    for (size_t i = 0; i < count; ++i) {
+        if (s->worker[i].pidfd < 0) { errno = EBADF; return -1; }
+        watches[i] = (struct pollfd){ .fd = s->worker[i].pidfd, .events = POLLIN };
+    }
+    return 0;
+}
+
 int writ_supervisor_wait_one(struct writ_supervisor *s, int fd, int timeout_ms,
                              struct writ_owner_reply *reply)
 {
@@ -930,10 +939,7 @@ int writ_supervisor_wait_one(struct writ_supervisor *s, int fd, int timeout_ms,
         { .fd = watched ? s->clock_timer : -1, .events = POLLIN },
         { .fd = fd, .events = POLLIN },
     };
-    for (size_t i = 0; i < watched; ++i) {
-        if (s->worker[i].pidfd < 0) { errno = EBADF; return fail_stop(s); }
-        ready[3 + i] = (struct pollfd){ .fd = s->worker[i].pidfd, .events = POLLIN };
-    }
+    if (fill_worker_watches(s, &ready[3], watched)) return fail_stop(s);
     int count = poll(ready, 3 + watched, timeout_ms);
     if (count == 0) return 0;
     if (count < 0) return errno == EINTR ? -1 : fail_stop(s);
@@ -1005,6 +1011,23 @@ static int check_worker_sample(struct writ_supervisor *s, uint32_t worker, struc
     return sample.kind == WRIT_CLOCK_READING ? 0 : EPROTO;
 }
 
+/* A serialized launch can spend time in Bend while the wait loop is idle.
+   Observe any retained lifetime loss before releasing the prepared child. */
+static int check_activation_lifetimes(struct writ_supervisor *s, int *policy_contained)
+{
+    if (s->policy_pidfd < 0) return EBADF;
+    struct pollfd live[1 + WRIT_OWNER_WORKERS] = { { .fd = s->policy_pidfd, .events = POLLIN } };
+    if (fill_worker_watches(s, &live[1], s->workers)) return errno;
+    int ready = poll(live, 1 + s->workers, 0);
+    if (ready <= 0) return ready < 0 ? errno : 0;
+    if (live[0].revents) return EPIPE;
+
+    struct writ_owner_reply reply;
+    if (worker_lost(s, &reply) < 0) return EIO;
+    *policy_contained = 1;
+    return ESTALE;
+}
+
 static int worker_startup(struct writ_supervisor *s, uint32_t worker, int fd, int *policy_contained)
 {
     int64_t started = stop_clock_ms();
@@ -1020,6 +1043,8 @@ static int worker_startup(struct writ_supervisor *s, uint32_t worker, int fd, in
         if (current.kind == WRIT_CLOCK_READING && current.now == sample.now) {
             /* Authorize against a sample that still matches at handoff.
                Clock changes, including faults, must go back to Bend. */
+            error = check_activation_lifetimes(s, policy_contained);
+            if (error) return error;
             if (!stop_wait_remaining(started)) return ETIMEDOUT;
             if (send(fd, "G", 1, MSG_NOSIGNAL | MSG_DONTWAIT) != 1) return EIO;
             return worker_exec_status(fd, started, 1);

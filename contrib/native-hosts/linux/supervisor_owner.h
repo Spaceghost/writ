@@ -182,7 +182,9 @@ int writ_supervisor_set_worker_identity(struct writ_supervisor *s, uid_t uid, gi
    A clock change before permission is sent requires a new Bend decision.
    The native startup deadline is five seconds, and the policy exchange
    has its own bound. A valid denial returns EPERM after containment and
-   preserves the interpreter for drain. Setup or exec failure enters
+   preserves the interpreter for drain. Observed worker loss at handoff
+   contains and reports SESSION_LOST, then returns ESTALE. Interpreter loss
+   at handoff returns EPIPE. Setup or exec failure enters
    fail-stop and returns -1 with the error. If the tentative child cannot be
    reaped, the supervisor retains its pidfd for release and sets `*pid`
    for the caller to reap. Bend still decides the recorded stop effects. */

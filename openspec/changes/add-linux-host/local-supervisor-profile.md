@@ -335,7 +335,10 @@ prelude reports readiness, the supervisor samples the clock and sends
 a number that names exactly one running worker. The child executes its
 program only after an admission within the native startup window and a
 matching clock reading at handoff. An advanced or failed clock read goes
-back to Bend while the child waits. Expiry or
+back to Bend while the child waits. At handoff the driver checks the
+interpreter and registered worker pidfds. Observed worker loss contains
+the instance and reports `SESSION_LOST` while the child is still gated.
+Observed interpreter loss enters fail-stop. Expiry or
 a mismatched worker number requires containment with no effects. The driver
 reaps the tentative child and preserves the interpreter for drain on a
 valid containment reply. A refused prelude, failed exec, unconfirmed startup

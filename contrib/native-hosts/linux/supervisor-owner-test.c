@@ -1111,6 +1111,19 @@ static _Noreturn void identity_worker(const char *target, const char *receipt)
     for (;;) pause();
 }
 
+struct activation_exit { struct script *clock; int pidfd; };
+
+static struct writ_clock_sample lose_lifetime_after_admission(void *context)
+{
+    struct activation_exit *loss = context;
+    if (loss->clock->next == 1) {
+        if (syscall(SYS_pidfd_send_signal, loss->pidfd, SIGKILL, NULL, 0)) die("lose owned process at activation");
+        struct pollfd exited = { .fd = loss->pidfd, .events = POLLIN };
+        if (poll(&exited, 1, 5000) != 1 || !(exited.revents & POLLIN)) die("observe owned process exit at activation");
+    }
+    return scripted(loss->clock);
+}
+
 static int identity_owner(char **args, uint32_t worker, const struct writ_clock_sample *samples,
                           size_t sample_count, int start_error, const char *detail)
 {
@@ -1125,6 +1138,18 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
     if (group < 0 || target < 0) die("open owned identity fixture groups");
     if (writ_supervisor_set_worker_cgroup(&s.sup, group) ||
         writ_supervisor_set_worker_identity(&s.sup, TEST_WORKER_ID, TEST_WORKER_ID)) die("configure worker identity");
+
+    struct child existing = { -1, -1, 0 };
+    struct activation_exit loss = { .clock = &s.clock, .pidfd = s.sup.policy_pidfd };
+    if (start_error == ESTALE) {
+        existing = spawn(s.channel);
+        if (writ_supervisor_add_worker(&s.sup, 7, existing.pidfd)) die("register owned lifetime probe");
+        loss.pidfd = existing.pidfd;
+    }
+    if (start_error == ESTALE || start_error == EPIPE) {
+        s.sup.clock = lose_lifetime_after_admission;
+        s.sup.clock_context = &loss;
+    }
 
     char receipt[4096];
     const char *tmp = getenv("TMPDIR");
@@ -1148,10 +1173,11 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
     if (dup2(stdin_copy, STDIN_FILENO) < 0 || close(stdin_copy) || close(control)) die("restore supervisor stdin");
     if (pidfd >= 0) s.w = (struct child){ pidfd, -1, 1 };
     struct stat ran;
-    if (start_error == EPERM) {
-        int denied = pidfd == -1 && saved == EPERM && pid == -1 && s.sup.contained && !s.sup.failed &&
+    if (start_error == EPERM || start_error == ESTALE) {
+        size_t registered = start_error == ESTALE ? 2u : 1u;
+        int denied = pidfd == -1 && saved == start_error && pid == -1 && s.sup.contained && !s.sup.failed &&
                      s.policy.live && s.clock.next == sample_count && s.sup.sequence == sample_count + 1 &&
-                     s.sup.workers == 1 &&
+                     s.sup.workers == registered &&
                      group_members(group) == 0 && group_members(target) == 0 &&
                      !fstat(receipt_fd, &ran) && ran.st_size == 0;
         if (denied && worker == 1)
@@ -1175,6 +1201,7 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
         if (info.si_code != CLD_STOPPED) fprintf(stderr, "isolated worker probe exit %d\n", info.si_status);
     }
     end(&s);
+    retire(&existing);
     if (close(receipt_fd) || unlink(receipt)) die("remove worker execution receipt");
     close(group);
     close(target);
@@ -1956,6 +1983,10 @@ int main(int argc, char **argv)
     if (argc == 8 && !strcmp(argv[1], "--identity-owner-clock-unavailable"))
         return identity_clock_changes(argv + 2, (struct writ_clock_sample){ WRIT_CLOCK_UNAVAILABLE, 0 },
                                       EPERM, "the clock became unavailable after the first admission");
+    if (argc == 8 && !strcmp(argv[1], "--identity-owner-worker-exit"))
+        return identity_at(argv + 2, 1, 111, ESTALE, "a registered worker exited after admission");
+    if (argc == 8 && !strcmp(argv[1], "--identity-owner-interpreter-exit"))
+        return identity_at(argv + 2, 1, 111, EPIPE, "the interpreter exited after admission");
     setvbuf(stdout, NULL, _IOLBF, 0);
     alarm(TIMEOUT_SECONDS);
     if (argc < 5 || argc > 9 || argv[1][0] != '/' || argv[2][0] != '/' ||
