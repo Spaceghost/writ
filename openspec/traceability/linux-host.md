@@ -468,6 +468,9 @@ drain after expiry, and fail-stop on an inconsistent admission reply.
 The same fixture moves or loses the clock between the first admission
 and handoff. A later current second requires a second admission. Expiry
 and clock loss prevent the worker's first write and preserve drain.
+The fixture also holds a valid admission reply past the startup deadline.
+It verifies the shorter pipe wait, an `ETIMEDOUT` return and containment
+before the prepared worker runs.
 The activation fixture also kills a registered worker or the interpreter
 after the first admission. The child stays behind the gate in both cases.
 Worker loss preserves exact drain, while interpreter loss enters fail-stop.

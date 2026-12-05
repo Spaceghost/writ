@@ -180,8 +180,8 @@ int writ_supervisor_set_worker_identity(struct writ_supervisor *s, uid_t uid, gi
    child exiting with status 127 in ordinary mode. A dedicated child waits
    for the supervisor to receive WORKER_ADMITTED from Bend before exec.
    A clock change before permission is sent requires a new Bend decision.
-   The native startup deadline is five seconds, and the policy exchange
-   has its own bound. A valid denial returns EPERM after containment and
+   The five-second startup deadline also bounds the admission exchange.
+   A valid denial returns EPERM after containment and
    preserves the interpreter for drain. Observed worker or role loss at handoff
    contains and reports SESSION_LOST, then returns ESTALE. Interpreter loss
    at handoff returns EPIPE. Setup or exec failure enters

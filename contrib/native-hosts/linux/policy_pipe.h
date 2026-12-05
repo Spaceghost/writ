@@ -32,6 +32,11 @@ int writ_policy_call(struct writ_policy *, const char *operation,
    dead; there is no restart or replay. Returns 0 or -1. */
 int writ_policy_exchange(struct writ_policy *, const char *frame, size_t length,
                          char line[256]);
+/* Also caps pipe I/O by an absolute CLOCK_MONOTONIC millisecond deadline.
+   On expiration returns -1 with ETIMEDOUT and abandons the interpreter.
+   A negative deadline uses the ordinary transport limit. */
+int writ_policy_exchange_until(struct writ_policy *, const char *frame, size_t length,
+                               char line[256], int64_t until_ms);
 /* Marks the pipe dead and kills the interpreter without reaping it (that is
    writ_policy_stop's job). Used when a caller rejects a reply. */
 void writ_policy_abandon(struct writ_policy *);

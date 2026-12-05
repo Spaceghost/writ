@@ -31,12 +31,15 @@ static int ready(int fd, short events, int64_t deadline)
     struct pollfd p = { .fd = fd, .events = events };
     for (;;) {
         int64_t now = milliseconds();
-        if (now < 0 || now >= deadline) return -1;
+        if (now < 0) return -1;
+        if (now >= deadline) { errno = ETIMEDOUT; return -1; }
         int n = poll(&p, 1, (int)(deadline - now));
         if (n < 0 && errno == EINTR) continue;
-        if (n <= 0 || (p.revents & (POLLERR | POLLNVAL))) return -1;
+        if (n < 0) return -1;
+        if (!n) { errno = ETIMEDOUT; return -1; }
+        if (p.revents & (POLLERR | POLLNVAL)) { errno = EPIPE; return -1; }
         if (p.revents & events) return 0;
-        if (p.revents & POLLHUP) return -1;
+        if (p.revents & POLLHUP) { errno = EPIPE; return -1; }
     }
 }
 
@@ -46,7 +49,8 @@ static int send_frame(int fd, const char *frame, size_t size, int64_t deadline)
         if (ready(fd, POLLOUT, deadline)) return -1;
         ssize_t n = write(fd, frame, size);
         if (n < 0 && (errno == EINTR || errno == EAGAIN)) continue;
-        if (n <= 0) return -1;
+        if (n < 0) return -1;
+        if (!n) { errno = EIO; return -1; }
         frame += n;
         size -= (size_t)n;
     }
@@ -60,19 +64,21 @@ static int receive_line(int fd, char line[REPLY_MAX], int64_t deadline)
         if (ready(fd, POLLIN, deadline)) return -1;
         ssize_t n = read(fd, line + used, REPLY_MAX - used);
         if (n < 0 && (errno == EINTR || errno == EAGAIN)) continue;
-        if (n <= 0) return -1;
+        if (n < 0) return -1;
+        if (!n) { errno = EPIPE; return -1; }
         size_t end = used + (size_t)n;
         for (size_t i = used; i < end; ++i) {
             unsigned char c = (unsigned char)line[i];
             if (c == '\n') {
-                if (i + 1 != end) return -1;
+                if (i + 1 != end) { errno = EPROTO; return -1; }
                 line[i] = 0;
                 return 0;
             }
-            if (c != '\t' && (c < 32 || c > 126)) return -1;
+            if (c != '\t' && (c < 32 || c > 126)) { errno = EPROTO; return -1; }
         }
         used = end;
     }
+    errno = EPROTO;
     return -1;
 }
 
@@ -190,28 +196,40 @@ done:
     return result;
 }
 
-int writ_policy_exchange(struct writ_policy *p, const char *frame, size_t length,
-                         char line[REPLY_MAX])
+int writ_policy_exchange_until(struct writ_policy *p, const char *frame, size_t length,
+                               char line[REPLY_MAX], int64_t until_ms)
 {
-    if (pthread_mutex_lock(&p->lock)) return -1;
+    int locked = pthread_mutex_lock(&p->lock);
+    if (locked) { errno = locked; return -1; }
     int result = -1;
-    if (!p->live) goto done;
+    if (!p->live) { errno = EPIPE; goto done; }
     if (!length || length > FRAME_MAX + 1 || frame[length - 1] != '\n' ||
-        memchr(frame, '\n', length - 1)) goto broken;
+        memchr(frame, '\n', length - 1)) { errno = EPROTO; goto broken; }
     int64_t now = milliseconds();
     if (now < 0) goto broken;
     int64_t deadline = now + CALL_MILLISECONDS;
+    if (until_ms >= 0 && until_ms < deadline) deadline = until_ms;
     if (send_frame(p->input, frame, length, deadline) ||
         receive_line(p->output, line, deadline)) goto broken;
     result = 0;
     goto done;
 broken:
     /* No restart or replay: the interpreter may have accepted the last frame. */
-    p->live = 0;
-    if (p->pid > 0) kill(p->pid, SIGKILL);
+    {
+        int saved = errno;
+        p->live = 0;
+        if (p->pid > 0) kill(p->pid, SIGKILL);
+        errno = saved;
+    }
 done:
     pthread_mutex_unlock(&p->lock);
     return result;
+}
+
+int writ_policy_exchange(struct writ_policy *p, const char *frame, size_t length,
+                         char line[REPLY_MAX])
+{
+    return writ_policy_exchange_until(p, frame, length, line, -1);
 }
 
 void writ_policy_abandon(struct writ_policy *p)

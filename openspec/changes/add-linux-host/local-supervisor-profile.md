@@ -337,7 +337,11 @@ prelude reports readiness, the supervisor samples the clock and sends
 a number that names exactly one running worker. The child executes its
 program only after an admission within the native startup window and a
 matching clock reading at handoff. An advanced or failed clock read goes
-back to Bend while the child waits. At handoff the driver checks the
+back to Bend while the child waits. The same five-second monotonic startup
+deadline bounds each admission exchange and the child status waits. If
+the policy pipe times out, the supervisor abandons the exchange, closes
+worker intake and shuts down the tentative child and registered workers.
+At handoff the driver checks the
 interpreter, registered worker and admitted role pidfds. Observed worker
 or role loss contains the instance and reports `SESSION_LOST` while the
 child is still gated.

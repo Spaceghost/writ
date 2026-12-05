@@ -330,6 +330,17 @@ The handoff checks a trusted clock sample immediately before releasing the
 child. Bend owns the retained clock and authorization decision. All 12
 dedicated launch cases passed in a fresh Fedora 44 guest.
 
+## Admission exchange deadline
+
+The prepared worker waits behind the execution gate while the test peer
+holds a well-formed admission reply for 12 seconds. The driver gives the
+policy pipe the remaining five-second startup budget. It returns
+`ETIMEDOUT`, abandons the interpreter and reaps the tentative child. The
+fixture checks the actual timeout passed to the pipe poll and the empty
+first-write receipt. All 16 dedicated launch cases passed in a Fedora 44
+guest. The prior driver armed a 15,000 ms pipe wait and failed the deadline
+check. The current driver armed a 5,000 ms wait and passed.
+
 The handoff also checks retained pidfds. The fixture kills a registered
 process after Bend admits a prepared worker and before it can receive
 permission to execute. With worker loss, the driver empties the cgroup,

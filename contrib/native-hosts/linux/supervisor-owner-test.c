@@ -1121,6 +1121,7 @@ static _Noreturn void crash_owner(char **args)
 /* Disposable host fixture identity. It has no delegation under the service. */
 #define TEST_WORKER_ID 1001
 static int injected_start_error;
+static int watch_start_policy_wait, start_policy_wait_ms;
 
 static _Noreturn void identity_worker(const char *target, const char *receipt)
 {
@@ -1167,7 +1168,8 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
     node = args[0]; bridge = args[1]; module = args[2]; fake = args[3];
     make_records();
     struct scenario s;
-    begin_raw(&s, samples, sample_count, start_error == EPROTO, NULL);
+    int stalled_policy = worker == 3 && start_error == ETIMEDOUT;
+    begin_raw(&s, samples, sample_count, start_error == EPROTO || stalled_policy, NULL);
     struct writ_owner_reply reply;
     if (writ_supervisor_provision(&s.sup, records, "canary", &reply)) die("provision identity fixture");
     int group = open(args[4], O_PATH | O_DIRECTORY | O_CLOEXEC);
@@ -1208,11 +1210,13 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
     char *argv[] = { "supervisor-owner-worker", "--identity-worker", args[5], receipt, NULL };
     char *envp[] = { NULL };
     const char *path = start_error == ENOENT ? "/proc/self/fd/not-a-program" : "/proc/self/exe";
-    if (start_error == EIO || start_error == ETIMEDOUT) injected_start_error = start_error;
+    if (start_error == EIO || (start_error == ETIMEDOUT && !stalled_policy)) injected_start_error = start_error;
+    watch_start_policy_wait = stalled_policy;
     uint32_t before = s.sup.sequence;
     int pidfd = writ_supervisor_launch_worker(&s.sup, worker, path, argv, envp, &pid);
     int saved = errno;
     injected_start_error = 0;
+    watch_start_policy_wait = 0;
     if (dup2(stdin_copy, STDIN_FILENO) < 0 || close(stdin_copy) || close(control)) die("restore supervisor stdin");
     if (pidfd >= 0) s.w = (struct child){ pidfd, -1, 1 };
     struct stat ran;
@@ -1228,9 +1232,11 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
                      reply.stop[0] == worker;
         check(denied, "worker_activation_denied_before_exec", detail);
     } else if (start_error) {
+        int bounded = !stalled_policy || (s.clock.next == 1 && start_policy_wait_ms > 0 && start_policy_wait_ms <= 5000);
+        if (stalled_policy) printf("INFO worker admission pipe wait %d milliseconds\n", start_policy_wait_ms);
         check(pidfd == -1 && saved == start_error && pid == -1 && s.sup.workers == 0 &&
               s.sup.contained && s.sup.failed && group_members(group) == 0 && group_members(target) == 0 &&
-              !fstat(receipt_fd, &ran) && ran.st_size == 0,
+              !fstat(receipt_fd, &ran) && ran.st_size == 0 && bounded,
               start_error == EACCES ? "worker_identity_refuses_writable_ancestor" : "worker_identity_reports_start_failure",
               detail);
     } else {
@@ -1928,6 +1934,10 @@ static void clock_timer_failure(int clock_error)
 int __real_poll(struct pollfd *fds, nfds_t count, int timeout);
 int __wrap_poll(struct pollfd *fds, nfds_t count, int timeout)
 {
+    if (watch_start_policy_wait && !start_policy_wait_ms && count == 1 && fds[0].events == POLLIN) {
+        struct stat st;
+        if (!fstat(fds[0].fd, &st) && S_ISFIFO(st.st_mode)) start_policy_wait_ms = timeout;
+    }
     if (injected_start_error && count == 1 && fds[0].events == POLLIN) {
         struct stat st;
         if (!fstat(fds[0].fd, &st)) {
@@ -2019,6 +2029,8 @@ int main(int argc, char **argv)
         return identity_at(argv + 2, 1, 111, EIO, "child died before readiness");
     if (argc == 8 && !strcmp(argv[1], "--identity-owner-timeout"))
         return identity_at(argv + 2, 1, 111, ETIMEDOUT, "startup confirmation timed out");
+    if (argc == 8 && !strcmp(argv[1], "--identity-owner-policy-timeout"))
+        return identity_at(argv + 2, 3, 111, ETIMEDOUT, "startup deadline bounds a stalled policy reply");
     if (argc == 8 && !strcmp(argv[1], "--identity-owner-expired"))
         return identity_at(argv + 2, 1, 120, EPERM, "running worker lease expired at activation");
     if (argc == 8 && !strcmp(argv[1], "--identity-owner-unknown-worker"))

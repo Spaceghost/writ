@@ -515,17 +515,25 @@ static int drain_outcome(enum writ_owner_outcome o)
    out-of-sequence reply, or an outcome outside `expected` (which includes the
    interpreter-side ERROR, STOPPED and EXHAUSTED) is fail-stop. `reply` is
    filled whenever the reply was well formed. */
+static int call_until(struct writ_supervisor *s, const char *frame, size_t length,
+                      struct writ_owner_reply *reply, int (*expected)(enum writ_owner_outcome), int64_t deadline)
+{
+    if (s->failed || s->sequence == UINT32_MAX) { errno = EPROTO; return fail_stop(s); }
+    char line[256];
+    int exchanged = deadline < 0 ? writ_policy_exchange(s->policy, frame, length, line) :
+                                  writ_policy_exchange_until(s->policy, frame, length, line, deadline);
+    if (exchanged) return fail_stop(s);
+    if (writ_owner_decode(line, s->sequence + 1, reply)) { errno = EPROTO; return fail_stop(s); }
+    ++s->sequence;
+    if (reply->contain) s->contained = 1;
+    if (!expected(reply->outcome)) { errno = EPROTO; return fail_stop(s); }
+    return 0;
+}
+
 static int call(struct writ_supervisor *s, const char *frame, size_t length,
                 struct writ_owner_reply *reply, int (*expected)(enum writ_owner_outcome))
 {
-    if (s->failed || s->sequence == UINT32_MAX) return fail_stop(s);
-    char line[256];
-    if (writ_policy_exchange(s->policy, frame, length, line) ||
-        writ_owner_decode(line, s->sequence + 1, reply)) return fail_stop(s);
-    ++s->sequence;
-    if (reply->contain) s->contained = 1;
-    if (!expected(reply->outcome)) return fail_stop(s);
-    return 0;
+    return call_until(s, frame, length, reply, expected, -1);
 }
 
 #ifndef WRIT_OWNER_TESTING
@@ -1003,7 +1011,7 @@ static int worker_admission_outcome(enum writ_owner_outcome outcome)
 }
 
 static int check_worker_sample(struct writ_supervisor *s, uint32_t worker, struct writ_clock_sample sample,
-                               int *policy_contained)
+                               int64_t deadline, int *policy_contained)
 {
     if ((unsigned int)sample.kind > WRIT_CLOCK_OVERFLOW) return EPROTO;
     uint32_t now = sample.kind == WRIT_CLOCK_READING ? sample.now : 0;
@@ -1012,7 +1020,7 @@ static int check_worker_sample(struct writ_supervisor *s, uint32_t worker, struc
                           worker, (unsigned int)sample.kind, now);
     if (length < 0 || (size_t)length >= sizeof frame) return EPROTO;
     struct writ_owner_reply reply;
-    if (call(s, frame, (size_t)length, &reply, worker_admission_outcome)) return EPROTO;
+    if (call_until(s, frame, (size_t)length, &reply, worker_admission_outcome, deadline)) return errno;
     if (reply.stops || reply.contain != (reply.outcome == WRIT_OWNER_CONTAINED)) return EPROTO;
     if (reply.contain) { *policy_contained = 1; return EPERM; }
     return sample.kind == WRIT_CLOCK_READING ? 0 : EPROTO;
@@ -1044,7 +1052,7 @@ static int worker_startup(struct writ_supervisor *s, uint32_t worker, int fd, in
 
     struct writ_clock_sample sample = s->clock(s->clock_context);
     while (stop_wait_remaining(started)) {
-        error = check_worker_sample(s, worker, sample, policy_contained);
+        error = check_worker_sample(s, worker, sample, started + STOP_WAIT_MILLISECONDS, policy_contained);
         if (error) return error;
         struct writ_clock_sample current = s->clock(s->clock_context);
         if (current.kind == WRIT_CLOCK_READING && current.now == sample.now) {
