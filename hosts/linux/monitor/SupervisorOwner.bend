@@ -282,7 +282,7 @@ type OwnerResult is Data:
   Control{handled: Handled}
   Monitor{served: LH.Served}
   CheckedClock{check: ClockCheck}
-  CheckedWorker{state: LH.State, admitted: Bool}
+  CheckedWorker{state: LH.State, admitted: Maybe<&2, P.Worker>}
   Cleanup{drain: LH.JointDrain}
 
 def drain_state(drain: LH.JointDrain) -> LH.State:
@@ -332,7 +332,7 @@ def requires_containment(result: OwnerResult) -> Bool:
     case Control{RevokeApplied{_}}: True{}
     case Control{Contained{_}}: True{}
     case CheckedClock{ClockContained{_}}: True{}
-    case CheckedWorker{_, False{}}: True{}
+    case CheckedWorker{_, None{}}: True{}
     case Monitor{LH.Served{LH.ContainmentRequired{_}}}: True{}
     case Cleanup{_}: True{}
     case _: False{}
@@ -407,10 +407,11 @@ def checked_clock(state: LH.State, sample: LH.ClockSample) -> ClockCheck:
     case _ _:
       ClockContained{LH.Outcome.state(LH.clock_fault(state))}
 
-def running_worker(found: P.WorkerLookup) -> Bool:
-  match found:
-    case P.OneWorker{P.Worker{_, _, _, _, P.Running{}, _, _}}: True{}
-    case _: False{}
+def bound_worker(+state: LH.State, ready: Bool, found: P.WorkerLookup) -> OwnerResult:
+  match ready found:
+    case True{} P.OneWorker{P.Worker{id, session, input, profile, P.Running{}, limit, used}}:
+      CheckedWorker{state, Some{P.Worker{id, session, input, profile, P.Running{}, limit, used}}}
+    case _ _: CheckedWorker{LH.contain_state(state), None{}}
 
 # The prepared host child is waiting before exec. Its number must name
 # one existing running worker in a current joint instance, and Bend must
@@ -418,10 +419,9 @@ def running_worker(found: P.WorkerLookup) -> Bool:
 def worker_start(check: ClockCheck, id: Nat, image_current: Bool) -> OwnerResult:
   match check:
     case Current{+state, _}:
-      Bool.pick(OwnerResult, image_current && Bool.not(LH.standalone(state)) &&
-        running_worker(P.worker_at(P.workers(LH.portable(state)), id)),
-        CheckedWorker{state, True{}}, CheckedWorker{LH.contain_state(state), False{}})
-    case ClockContained{state}: CheckedWorker{state, False{}}
+      bound_worker(state, image_current && Bool.not(LH.standalone(state)),
+        P.worker_at(P.workers(LH.portable(state)), id))
+    case ClockContained{state}: CheckedWorker{state, None{}}
 
 def handle_checked(+roles: C.RoleMap, check: ClockCheck, +fact: C.ChannelFact, +bytes: +List<U32>) -> Handled:
   match check:

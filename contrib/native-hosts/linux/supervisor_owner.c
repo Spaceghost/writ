@@ -184,12 +184,14 @@ static void register_worker(struct writ_supervisor *s, uint32_t worker, int pidf
     s->worker[s->workers].worker = worker;
     s->worker[s->workers].pidfd = pidfd;
     s->worker[s->workers].owned = owned;
+    s->worker[s->workers].activation = (struct writ_worker_activation){0};
     ++s->workers;
 }
 
 static int contain_workers(struct writ_supervisor *s);
 static int fail_stop(struct writ_supervisor *s);
-static int worker_startup(struct writ_supervisor *s, uint32_t worker, pid_t child, int fd, int *policy_contained);
+static int worker_startup(struct writ_supervisor *s, uint32_t worker, pid_t child, int fd,
+                          int *policy_contained, struct writ_worker_activation *activation);
 
 int writ_supervisor_release(struct writ_supervisor *s)
 {
@@ -679,10 +681,13 @@ int writ_supervisor_launch_worker(struct writ_supervisor *s, uint32_t worker, co
         close(status[1]);
         if (child >= 0) register_worker(s, worker, pidfd, 1);
         int policy_contained = 0;
-        int error = child < 0 ? saved : worker_startup(s, worker, (pid_t)child, status[0], &policy_contained);
+        struct writ_worker_activation activation = {0};
+        int error = child < 0 ? saved :
+            worker_startup(s, worker, (pid_t)child, status[0], &policy_contained, &activation);
         close(status[0]);
         if (child < 0) { errno = error; return -1; }
         if (error) return reject_worker_start(s, pidfd, (pid_t)child, pid, error, policy_contained);
+        s->worker[s->workers - 1].activation = activation;
     } else {
         if (child < 0) { errno = saved; return -1; }
         register_worker(s, worker, pidfd, 1);
@@ -721,6 +726,22 @@ static int decode_effects(const char *field, struct writ_owner_reply *reply)
     }
 }
 
+static int decode_activation(const char *field, struct writ_worker_activation *activation)
+{
+    if (*field++ != 'A') return -1;
+    uint32_t *fields[] = { &activation->worker, &activation->session, &activation->host,
+                           &activation->incarnation, &activation->slot, &activation->generation };
+    const size_t count = sizeof fields / sizeof fields[0];
+    for (size_t i = 0; i < count; ++i) {
+        size_t length = strcspn(field, ":");
+        if (canonical_u32(field, length, fields[i])) return -1;
+        field += length;
+        if (i + 1 == count) return !*field && activation->worker && activation->session ? 0 : -1;
+        if (*field++ != ':') return -1;
+    }
+    return -1;
+}
+
 #ifndef WRIT_OWNER_TESTING
 static
 #endif
@@ -745,6 +766,11 @@ int writ_owner_decode(char *line, uint32_t sequence, struct writ_owner_reply *re
     if (!strcmp(field[3], "0")) reply->contain = 0;
     else if (!strcmp(field[3], "1")) reply->contain = 1;
     else return -1;
+    reply->activation = (struct writ_worker_activation){0};
+    if (reply->outcome == WRIT_OWNER_WORKER_ADMITTED) {
+        reply->stops = 0;
+        return reply->contain ? -1 : decode_activation(field[4], &reply->activation);
+    }
     return decode_effects(field[4], reply);
 }
 
@@ -1373,7 +1399,7 @@ static int worker_admission_outcome(enum writ_owner_outcome outcome)
 }
 
 static int check_worker_sample(struct writ_supervisor *s, uint32_t worker, struct writ_clock_sample sample,
-                               int64_t deadline, int *policy_contained)
+                               int64_t deadline, int *policy_contained, struct writ_worker_activation *activation)
 {
     if ((unsigned int)sample.kind > WRIT_CLOCK_OVERFLOW) return EPROTO;
     uint32_t now = sample.kind == WRIT_CLOCK_READING ? sample.now : 0;
@@ -1388,7 +1414,13 @@ static int check_worker_sample(struct writ_supervisor *s, uint32_t worker, struc
     if (call_until(s, frame, length, &reply, worker_admission_outcome, deadline)) return errno;
     if (reply.stops || reply.contain != (reply.outcome == WRIT_OWNER_CONTAINED)) return EPROTO;
     if (reply.contain) { *policy_contained = 1; return EPERM; }
-    return sample.kind == WRIT_CLOCK_READING ? 0 : EPROTO;
+    const struct writ_worker_activation current = reply.activation;
+    if (sample.kind != WRIT_CLOCK_READING || current.worker != worker) return EPROTO;
+    if (activation->worker && (activation->session != current.session || activation->host != current.host ||
+        activation->incarnation != current.incarnation || activation->slot != current.slot ||
+        activation->generation != current.generation)) return EPROTO;
+    *activation = current;
+    return 0;
 }
 
 /* A serialized launch can spend time in Bend while the wait loop is idle.
@@ -1409,11 +1441,11 @@ static int check_activation_lifetimes(struct writ_supervisor *s, int *policy_con
 }
 
 static int release_worker_exec(struct writ_supervisor *s, uint32_t worker, int listener, uint64_t request,
-                               int64_t started, int *policy_contained)
+                               int64_t started, int *policy_contained, struct writ_worker_activation *activation)
 {
     struct writ_clock_sample sample = s->clock(s->clock_context);
     while (stop_wait_remaining(started)) {
-        int error = check_worker_sample(s, worker, sample, started + STOP_WAIT_MILLISECONDS, policy_contained);
+        int error = check_worker_sample(s, worker, sample, started + STOP_WAIT_MILLISECONDS, policy_contained, activation);
         if (error) return error;
         struct writ_clock_sample current = s->clock(s->clock_context);
         if (current.kind == WRIT_CLOCK_READING && current.now == sample.now) {
@@ -1430,7 +1462,8 @@ static int release_worker_exec(struct writ_supervisor *s, uint32_t worker, int l
     return ETIMEDOUT;
 }
 
-static int worker_startup(struct writ_supervisor *s, uint32_t worker, pid_t child, int fd, int *policy_contained)
+static int worker_startup(struct writ_supervisor *s, uint32_t worker, pid_t child, int fd,
+                          int *policy_contained, struct writ_worker_activation *activation)
 {
     int64_t started = stop_clock_ms();
     if (started < 0) return EIO;
@@ -1443,7 +1476,7 @@ static int worker_startup(struct writ_supervisor *s, uint32_t worker, pid_t chil
                    request.data.nr != SYS_execveat || request.data.args[0] != (uint64_t)s->worker_program ||
                    request.data.args[1] != (uintptr_t)worker_exec_path || request.data.args[4] != AT_EMPTY_PATH))
         error = EPROTO;
-    if (!error) error = release_worker_exec(s, worker, listener, request.id, started, policy_contained);
+    if (!error) error = release_worker_exec(s, worker, listener, request.id, started, policy_contained, activation);
     if (listener >= 0) close(listener);
     return error ? error : worker_exec_status(fd, started, 1, NULL);
 }

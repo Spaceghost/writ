@@ -95,11 +95,17 @@ enum writ_owner_outcome {
     WRIT_OWNER_WORKER_ADMITTED
 };
 
+struct writ_worker_activation {
+    uint32_t worker, session;
+    uint32_t host, incarnation, slot, generation;
+};
+
 struct writ_owner_reply {
     enum writ_owner_outcome outcome;
     int contain;                       /* the interpreter requires containment */
     size_t stops;                      /* StopEffects returned, in order */
     uint32_t stop[WRIT_OWNER_STOPS];
+    struct writ_worker_activation activation; /* only WORKER_ADMITTED */
 };
 
 struct writ_supervisor {
@@ -115,7 +121,11 @@ struct writ_supervisor {
     writ_clock_source clock;
     void *clock_context;
     size_t workers;
-    struct { uint32_t worker; int pidfd; int owned; } worker[WRIT_OWNER_WORKERS];
+    struct {
+        uint32_t worker;
+        int pidfd, owned;
+        struct writ_worker_activation activation; /* retained after dedicated startup confirmation */
+    } worker[WRIT_OWNER_WORKERS];
     struct writ_roles roles;           /* role processes this supervisor launched */
     size_t role_pidfds;
     int role_pidfd[WRIT_CHANNEL_ROLES];
@@ -212,7 +222,9 @@ int writ_supervisor_set_worker_program(struct writ_supervisor *s, int dirfd, con
    a NULL path. The trusted child parks its pinned execveat in seccomp.
    The supervisor continues that one request after WORKER_ADMITTED
    from Bend and closes the listener. A clock change before continuation
-   requires a new Bend decision. The five-second startup deadline
+   requires a new Bend decision for the same worker, session and input.
+   Startup confirmation binds that receipt to the registered pidfd.
+   The five-second startup deadline
    also bounds the notification and admission exchange.
    A valid denial returns EPERM after containment and
    preserves the interpreter for drain. Observed worker or role loss at handoff

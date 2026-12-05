@@ -45,7 +45,7 @@ for control in protected cgroup.procs cgroup.threads missing-task-limit unlimite
                missing-memory-limit unlimited-memory-limit writable-memory-limit unlimited-swap-limit writable-swap-limit memory-exhaustion \
                missing-cpu-limit unlimited-cpu-limit writable-cpu-limit writable-cpu-burst cpu-scheduler-unavailable cpu-throttle \
                namespace-denied root-denied landlock-unavailable exec-listener-unavailable seccomp-unavailable missing-image-pin different-image-pin invalid-program early-exit timeout \
-               policy-timeout expired unknown-worker malformed-admission \
+               policy-timeout expired unknown-worker malformed-admission wrong-worker-receipt changed-input-receipt \
                clock-advances clock-crosses-expiry clock-unavailable worker-exit interpreter-exit role-exit; do
   parent="$root/writ-$control"
   worker="$parent/worker"

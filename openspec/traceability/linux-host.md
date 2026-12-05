@@ -523,9 +523,10 @@ The trusted prelude parks exactly one `execveat` for the sealed worker at
 the seccomp listener before the private `WORKER_ADMITTED` reply. The
 supervisor verifies the request, continues it after admission, and closes
 the listener. Subsequent descriptor and pathname exec probes receive
-`ENOSYS`. The Bend wire checks cover the exact running worker number, expiry
-at the lease boundary, rejection of channel-supplied worker requests, and
-the SHA-256 of the sealed image against the version 5 signed record.
+`ENOSYS`. The Bend wire checks cover the exact running worker number,
+session and input reference, expiry at the lease boundary, rejection of
+channel-supplied worker requests, and the SHA-256 of the sealed image
+against the version 5 signed record.
 The native suite also rejects a worker pin changed after signing.
 The identity fixture proves that a valid local pin alone cannot authorize
 execution. It tests a version 4 record with no worker pin and a version 5
@@ -536,6 +537,9 @@ drain after expiry, and fail-stop on an inconsistent admission reply.
 The same fixture moves or loses the clock between the first admission
 and handoff. A later current second requires a second admission. Expiry
 and clock loss prevent the worker's first write and preserve drain.
+The successful launch fixture verifies the receipt on the actual pidfd. A peer reply
+naming another worker or changing the input generation on the second
+admission fails before the parked syscall can proceed.
 The fixture also holds a valid admission reply past the startup deadline.
 It verifies the shorter pipe wait, an `ETIMEDOUT` return and containment
 before the prepared worker runs.

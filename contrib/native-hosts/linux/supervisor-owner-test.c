@@ -1627,8 +1627,12 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
     } else {
         siginfo_t info;
         if (waitid(P_PIDFD, (id_t)pidfd, &info, WSTOPPED | WEXITED | WNOWAIT)) die("wait isolated worker probe");
+        struct writ_worker_activation activation = s.sup.worker[0].activation;
+        int bound = s.sup.workers == 1 && s.sup.worker[0].pidfd == pidfd && activation.worker == worker &&
+                    activation.session == 1 && activation.host == 60 && activation.incarnation == 1 &&
+                    activation.slot == 1 && activation.generation == 1;
         check(info.si_code == CLD_STOPPED && s.clock.next == sample_count && s.sup.sequence == sample_count &&
-              group_members(group) == 1 && group_members(target) == 0,
+              group_members(group) == 1 && group_members(target) == 0 && bound,
               probe == IDENTITY_CPU_LIMIT ? "worker_identity_respects_cpu_quota" :
               sample_count == 2 ? "worker_identity_denies_cgroup_controls" : "worker_activation_rechecks_current_clock",
               detail ? detail : "worker cannot signal a same-UID process outside its Landlock domain");
@@ -2273,6 +2277,20 @@ static void reply_decoding(void)
     char reconcile[] = "LINUXSUP1\t3\tSERVED\t0\tC1:1:2:3:4:5:6:7:8:2:3";
     check(writ_owner_decode(deliver, 3, &r) && writ_owner_decode(reconcile, 3, &r),
           "decode_refuses_unimplemented_effects", "input delivery and reconciliation require a native consumer");
+    char activation[] = "LINUXSUP1\t3\tWORKER_ADMITTED\t0\tA7:9:60:2:3:4";
+    check(writ_owner_decode(activation, 3, &r) == 0 && is(&r, WRIT_OWNER_WORKER_ADMITTED, 0, 0) &&
+          r.activation.worker == 7 && r.activation.session == 9 && r.activation.host == 60 &&
+          r.activation.incarnation == 2 && r.activation.slot == 3 && r.activation.generation == 4,
+          "decode_activation", "worker receipt retains all six identity fields");
+    char missing[] = "LINUXSUP1\t3\tWORKER_ADMITTED\t0\t-";
+    char truncated[] = "LINUXSUP1\t3\tWORKER_ADMITTED\t0\tA7:9:60:2:3";
+    char overflow[] = "LINUXSUP1\t3\tWORKER_ADMITTED\t0\tA7:9:60:2:3:4294967296";
+    char wrong_outcome[] = "LINUXSUP1\t3\tDRAIN_STEP\t1\tA7:9:60:2:3:4";
+    char mixed[] = "LINUXSUP1\t3\tWORKER_ADMITTED\t0\tA7:9:60:2:3:4,S1";
+    check(writ_owner_decode(missing, 3, &r) && writ_owner_decode(truncated, 3, &r) &&
+          writ_owner_decode(overflow, 3, &r) && writ_owner_decode(wrong_outcome, 3, &r) &&
+          writ_owner_decode(mixed, 3, &r),
+          "decode_refuses_bad_activation", "missing, truncated, out-of-range, misplaced and mixed receipts refused");
 }
 
 /* Interpose only inside these cases. Later driver round trips use real pidfds. */
@@ -2512,6 +2530,13 @@ int main(int argc, char **argv)
         return identity_at(argv + 2, 2, 111, EPERM, "worker number has no matching running record");
     if (argc == 9 && !strcmp(argv[1], "--identity-owner-malformed-admission"))
         return identity_at(argv + 2, 1, 111, EPROTO, "peer returned inconsistent activation success");
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-wrong-worker-receipt"))
+        return identity_at(argv + 2, 5, 111, EPROTO, "peer named another worker in the activation receipt");
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-changed-input-receipt")) {
+        const struct writ_clock_sample samples[] = { at(111), at(112) };
+        return identity_owner(argv + 2, 4, samples, 2, EPROTO, "peer changed the admitted input generation",
+                              0, NULL, IDENTITY_NORMAL);
+    }
     if (argc == 9 && !strcmp(argv[1], "--identity-owner-clock-advances"))
         return identity_clock_changes(argv + 2, at(112), 0, "a later current sample needs a second admission");
     if (argc == 9 && !strcmp(argv[1], "--identity-owner-clock-crosses-expiry"))

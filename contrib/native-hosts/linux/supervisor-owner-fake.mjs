@@ -10,8 +10,9 @@
 // one/two clean control replies; to PROVISION: PROVISIONED, with an effect
 // for the group-writable fixture or containment for the linked fixture;
 // to SESSION_LOST: SERVED without its required containment;
-// to WORKER: WORKER_ADMITTED with an inconsistent containment flag, or a
-// slow well-formed reply for worker 3;
+// to WORKER: an inconsistent containment flag, a slow well-formed reply
+// for worker 3, a changed input generation for worker 4 after a clock
+// advance, or another worker's receipt for worker 5;
 // and to ROLE: SERVED for index 7, ROLE_ADMITTED carrying
 // S1 for index 8, ROLE_ADMITTED requiring containment for index 9, otherwise
 // ROLE_ADMITTED, so the test's role processes start and the malformed replies
@@ -32,10 +33,14 @@ function provisionReply(mode, links) {
   return 'PROVISIONED\t0\t-';
 }
 
-function workerReply(worker) {
-  if (worker !== '3') return 'WORKER_ADMITTED\t1\t-';
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 12000);
-  return 'WORKER_ADMITTED\t0\t-';
+function workerReply(worker, now) {
+  if (worker === '3') {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 12000);
+    return 'WORKER_ADMITTED\t0\tA3:1:60:1:1:1';
+  }
+  if (worker === '4') return `WORKER_ADMITTED\t0\tA4:1:60:1:1:${now === '111' ? '1' : '2'}`;
+  if (worker === '5') return 'WORKER_ADMITTED\t0\tA1:1:60:1:1:1';
+  return 'WORKER_ADMITTED\t1\tA1:1:60:1:1:1';
 }
 
 export default {
@@ -45,7 +50,7 @@ export default {
     const body = field[1] === 'PROVISION' ? provisionReply(field[2], field[3])
       : field[1] === 'DRAIN' ? (drains[sequence] ?? 'REVOKE_APPLIED\t1\t-')
       : field[1] === 'SESSION_LOST' ? 'SERVED\t0\t-'
-      : field[1] === 'WORKER' ? workerReply(field[2])
+      : field[1] === 'WORKER' ? workerReply(field[2], field[5])
       : field[1] === 'ROLE' ? (roles[field[2]] ?? 'ROLE_ADMITTED\t0\t-')
       : (replies[field[3]] ?? 'ERROR\t1\t-');
     return [sequence + 1, `LINUXSUP1\t${sequence + 1}\t${body}\n`];

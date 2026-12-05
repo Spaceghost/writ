@@ -373,8 +373,13 @@ the prepared child and the exact native exec arguments. It samples the
 clock and sends `WORKER` over the private pipe with the measured digest
 of the sealed image.
 Bend checks the current joint owner, the exact running worker number and the
-signed image pin. A missing or different digest pin contains the instance and
-keeps drain available. The supervisor continues the parked syscall only
+signed image pin. It returns the worker number, session and full input
+reference from the retained running worker. The supervisor checks that the
+receipt names the prepared worker. If the clock forces another admission,
+every field must agree with the first receipt. The driver retains the receipt
+with the worker's pidfd after startup confirmation. A missing or different
+digest pin contains the instance and keeps drain available.
+The supervisor continues the parked syscall only
 after an admission within the native startup window and a matching
 clock reading at handoff. It closes the listener immediately after
 continuation. A later `execveat` from the worker or a descendant fails

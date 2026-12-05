@@ -227,7 +227,7 @@ def worker_start(id: String, now: String) -> String:
 
 def worker_start_checks_registration(+s: JO.Stages) -> Bool:
   String.eq(run(worker_wire(s), [worker_start("1", "111"), worker_start("2", "112"), drain()]),
-    line("1", "WORKER_ADMITTED", "0", "-") ++ line("2", "CONTAINED", "1", "-") ++ line("3", "DRAIN_STEP", "1", "S1"))
+    line("1", "WORKER_ADMITTED", "0", "A1:1:60:1:1:1") ++ line("2", "CONTAINED", "1", "-") ++ line("3", "DRAIN_STEP", "1", "S1"))
 
 def worker_start_checks_expiry(+s: JO.Stages) -> Bool:
   String.eq(run(worker_wire(s), [worker_start("1", "120"), drain()]),
@@ -276,7 +276,7 @@ def wire_checks(+s: JO.Stages) -> IO(Unit):
     Test.check(tick_invalid(s), "SupervisorWire clock tick refuses channel identity and payload")
     Test.check(lost_session_drains(s), "SupervisorWire trusted session loss contains and preserves exact drain effects")
     Test.check(lost_session_is_private(s), "SupervisorWire session loss rejects bad framing and cannot come from a channel payload")
-    Test.check(worker_start_checks_registration(s), "SupervisorWire admits only a matching running worker and preserves drain on mismatch")
+    Test.check(worker_start_checks_registration(s), "SupervisorWire returns the running worker's exact session and input and preserves drain on mismatch")
     Test.check(worker_start_checks_expiry(s), "SupervisorWire refuses worker activation at the grant boundary")
     Test.check(worker_start_requires_pin(s), "SupervisorWire contains a worker launch without a provisioned image pin")
     Test.check(worker_start_matches_pin(s), "SupervisorWire contains when the measured worker image differs from the pin")

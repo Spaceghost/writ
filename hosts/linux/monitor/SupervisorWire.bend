@@ -30,9 +30,9 @@ import ../../../contrib/rclone/bend/Wire.bend as Wire
 # datagram's bytes. Every decision (attribution, decoding, issuer checks, clock
 # ordering, containment, which workers stop) is `SupervisorOwner.step`'s. The
 # reply names an outcome, whether whole-instance containment is required, and
-# the effects the driver may execute, nothing else. No frame can install an
-# issuer or name a principal, and only the first frame of an unprovisioned
-# interpreter can install the role map (see Provisioning).
+# the effect list or the activation receipt for a prepared worker. No frame
+# can install an issuer or name a principal, and only the first frame of an
+# unprovisioned interpreter can install the role map (see Provisioning).
 #
 #
 # Request: seven TAB-separated ASCII fields, LF excluded, at most 8300 bytes:
@@ -52,8 +52,8 @@ import ../../../contrib/rclone/bend/Wire.bend as Wire
 # by the trusted timer over this private pipe, never decoded from a datagram.
 # WORKER carries the sealed image SHA-256 in the same word order as ROLE.
 # It returns WORKER_ADMITTED for a current running worker whose image matches
-# the signed worker pin, or CONTAINED, with no effect list. Only the trusted
-# supervisor sends this request.
+# the signed worker pin, or CONTAINED. Only the trusted supervisor sends this
+# request. WORKER_ADMITTED carries the worker binding described below.
 # SESSION_LOST reports SERVED with containment in the joint owner and no
 # effects. It takes no clock sample and is never decoded from a datagram.
 # For PROVISION the four numeric fields are the configuration file's
@@ -70,7 +70,11 @@ import ../../../contrib/rclone/bend/Wire.bend as Wire
 # Payload hex is lowercase, at most `max_payload()` bytes (the receiver's
 # maximum record), and may be empty.
 #
-# Reply: `LINUXSUP1 <sequence> <outcome> <contain> <effects>` and LF.
+# Reply: `LINUXSUP1 <sequence> <outcome> <contain> <detail>` and LF.
+# For WORKER_ADMITTED the detail is one activation receipt,
+# `A<worker>:<session>:<host>:<incarnation>:<slot>:<generation>`, copied
+# from Bend's running worker. The receipt identifies the session and input
+# associated with the requested launch. Other replies carry the effect list below.
 # `contain` is 1 when the host must contain the whole instance. `effects` is
 # `-` or a comma-separated list of `S<worker>` (StopEffects), `R<worker>`
 # (Reclaim), `D<worker>:<host>:<incarnation>:<slot>:<generation>`
@@ -98,7 +102,7 @@ type Request is Data:
   Request{operation: String, verdict: U32, role: U32, clock: U32, now: U32, argument: String}
 
 type Step is Data:
-  Step{state: State, outcome: String, contain: Bool, effects: String}
+  Step{state: State, outcome: String, contain: Bool, detail: String}
 
 def max_payload() -> U32:
   4096
@@ -141,8 +145,8 @@ def contain_digit(contain: Bool) -> String:
 
 def reply(step: Step) -> String:
   match step:
-    case Step{state, outcome, contain, effects}:
-      String.join(["LINUXSUP1", U32.show(sequence(state)), outcome, contain_digit(contain), effects], "\t") ++ "\n"
+    case Step{state, outcome, contain, detail}:
+      String.join(["LINUXSUP1", U32.show(sequence(state)), outcome, contain_digit(contain), detail], "\t") ++ "\n"
 
 def stop(state: State) -> State:
   match state:
@@ -310,8 +314,15 @@ def outcome_name(result: O.OwnerResult) -> String:
     case O.Cleanup{drain}: drain_name(drain)
     case O.CheckedClock{O.Current{_, _}}: "CLOCK_CURRENT"
     case O.CheckedClock{O.ClockContained{_}}: "CONTAINED"
-    case O.CheckedWorker{_, True{}}: "WORKER_ADMITTED"
-    case O.CheckedWorker{_, False{}}: "CONTAINED"
+    case O.CheckedWorker{_, Some{_}}: "WORKER_ADMITTED"
+    case O.CheckedWorker{_, None{}}: "CONTAINED"
+
+def reply_detail(+result: O.OwnerResult) -> String:
+  match result:
+    case O.CheckedWorker{_, Some{P.Worker{id, session, HW.Ref{host, incarnation, slot, generation}, _, _, _, _}}}:
+      String.join(["A" ++ Nat.show(id), Nat.show(session), U32.show(host), U32.show(incarnation),
+        U32.show(slot), U32.show(generation)], ":")
+    case _: render_effects(O.effects(result))
 
 # --- Dispatch ----------------------------------------------------------------------
 
@@ -319,7 +330,7 @@ def stepped(state: State, +owned: O.OwnerStep) -> Step:
   match state owned:
     case State{_, authority, sequence, stopped, ready, bound, anchor} O.OwnerStep{owner, +result}:
       Step{State{owner, authority, sequence, stopped, ready, bound, anchor}, outcome_name(result),
-        O.requires_containment(result), render_effects(O.effects(result))}
+        O.requires_containment(result), reply_detail(result)}
 
 def owner_of(+state: State) -> O.Owner:
   match state:
