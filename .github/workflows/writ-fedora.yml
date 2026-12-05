@@ -58,11 +58,18 @@ jobs:
       - name: Run Bend tests and native CPU backend
         run: |
           set -euo pipefail
-          bend Tests.bend 2>&1 | tee "$RUNNER_TEMP/writ-fedora-logs/tests.log"
-          bend Tests.bend -o "$RUNNER_TEMP/writ-fedora-build/tests-native" \
-            2>&1 | tee "$RUNNER_TEMP/writ-fedora-logs/native-compile.log"
-          "$RUNNER_TEMP/writ-fedora-build/tests-native" +RTS --threads 4 --gpu off \
-            2>&1 | tee "$RUNNER_TEMP/writ-fedora-logs/tests-native.log"
+          build="$RUNNER_TEMP/writ-fedora-build"
+          logs="$RUNNER_TEMP/writ-fedora-logs"
+          bend Tests.bend 2>"$logs/tests-stderr.log" | tee "$logs/tests.log"
+          python3 utils/verification/check_core.py "$logs/tests.log"
+          {
+            bend Tests.bend -o "$build/tests-native.c"
+            # Match the Fedora native CPU parity run within the guest's memory limit.
+            "$CC" -std=c11 -O0 -w "$build/tests-native.c" -lpthread -lm -o "$build/tests-native"
+          } 2>&1 | tee "$logs/native-compile.log"
+          "$build/tests-native" +RTS --threads 4 --gpu off 2>"$logs/tests-native-stderr.log" | tee "$logs/tests-native.log"
+          python3 utils/verification/check_core.py "$logs/tests-native.log"
+          cmp "$logs/tests.log" "$logs/tests-native.log"
 
       - name: Run shared mount tests and native transport
         run: |

@@ -4,7 +4,11 @@ set -euo pipefail
 readonly repo=Spaceghost/writ
 readonly remote=fedora
 readonly base=writ-runner-base
-readonly instance=writ-runner-job
+readonly instance=${WRIT_RUNNER_INSTANCE:-writ-runner-job}
+if [[ ! $instance =~ ^writ-runner-job(-[a-z0-9]+)*$ ]]; then
+  echo "Invalid Writ runner instance name." >&2
+  exit 2
+fi
 runner_id=
 owned=0
 

@@ -85,8 +85,17 @@ Each completed or failed job retires its guest. The next job starts from the
 stopped base, so caches, generated backends and workspaces cannot accumulate
 across jobs. Logs are uploaded before retirement with 14-day GitHub retention.
 An interrupted supervisor attempts cleanup. If a guest survives a controller
-crash, startup refuses to reuse or delete it automatically: inspect the instance
-and the matching GitHub runner before removing these owned disposable resources.
+crash, startup refuses to reuse or delete it automatically. Inspect the instance
+and matching GitHub runner first. If the guest has no live runner and you need
+to keep its files, set `WRIT_RUNNER_INSTANCE=writ-runner-job-<name>` in a
+user service drop-in and restart the supervisor. Both names use the same
+controller lock. The supervisor manages the selected guest and leaves the
+previous guest available for inspection.
+
+The native CPU check generates C and compiles it at `-O0`, matching the
+[Fedora parity run](../../../verification/linux-supervisor-containment-launch/fedora-cpu.txt).
+It checks the reviewed core assertion count and requires identical output
+from the Bend and native CPU runs.
 
 ## Operate and inspect
 
