@@ -441,6 +441,5 @@ the Landlock syscall unavailable with a fixture-only seccomp filter.
 The supervisor returns the kernel error and retires the child before
 sampling the clock, requesting admission or executing the sealed image.
 All 24 dedicated launch checks passed in a disposable Fedora guest.
-Skipping the Landlock restriction made the pathname connection succeed
-and the worker probe fail.
+Skipping the Landlock restriction made the pathname socket probe fail.
 See [Linux Landlock pathname Unix sockets](https://docs.kernel.org/userspace-api/landlock.html#pathname-unix-sockets-abi-9).
