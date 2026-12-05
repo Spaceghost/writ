@@ -444,6 +444,11 @@ the exit of an orphan whose registered parent was already reaped.
 retry against a live worker. Release keeps the handles until exit is
 confirmed and makes no policy exchange.
 
+`supervisor_service_crash_empties_subtree` observes an orphan in a delegated
+worker cgroup, sends SIGKILL only to the supervisor service's main process,
+and checks that the service manager empties the worker subtree. See the
+[crash evidence](../../verification/linux-supervisor-containment-launch/README.md#supervisor-service-crash).
+
 ### Worker exit deadline
 
 An individual drain stop uses a five-second exit wait. Poll interruptions

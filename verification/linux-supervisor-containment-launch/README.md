@@ -252,3 +252,17 @@ contract. A test peer sending `S1` with either outcome causes a protocol
 failure and shuts down the registered worker via the native fail-stop path.
 All 98 native cases passed in the delegated service. Compiling the same
 tests against the previous driver reproduced exactly the three regressions.
+
+## Supervisor service crash
+
+The Fedora harness starts a separate delegated service with the supervisor
+as its main process and the worker cgroup beneath the service's cgroup.
+The supervisor launches a worker tree and reaps its leader. The observer
+outside the service confirms that the worker cgroup remains populated,
+sends SIGKILL only to the main process, and checks that the unit failed
+with that signal and the worker cgroup is empty or gone. The service
+manager performs cleanup with `KillMode=control-group`. The test uses
+owned processes and exercises one abrupt shutdown under systemd.
+The local suite passed all 100 driver checks and the service crash check.
+Selecting `KillMode=process` reproduced a populated worker cgroup after
+the same supervisor crash.

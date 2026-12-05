@@ -319,6 +319,15 @@ and optional cgroup emptiness before disposing of the retained handles.
 If confirmation fails, release returns an error and keeps the handles so
 the caller can retry. The caller still handles role shutdown, child reaping
 and interpreter transport disposal. Local release reports no policy effect.
+
+For abrupt supervisor death, a systemd deployment runs the supervisor as
+the main process of a service with `Delegate=yes` and
+`KillMode=control-group`. Keep the dedicated worker cgroup below that
+service's cgroup. The service manager owns cleanup of the whole subtree
+when the main process dies, including descendants of already reaped
+workers. The host still owns migration controls and restart reconciliation.
+See [systemd's service termination options](https://www.freedesktop.org/software/systemd/man/latest/systemd.kill.html).
+
 Joint-mode `LINUXMON1` replies redact ordinary details and all session tables;
 FAILSTOP remains visible. The line does not carry stop identities, so a
 line-only consumer cannot operate this variant. When the serialized

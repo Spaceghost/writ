@@ -1020,6 +1020,25 @@ static void cgroup_release(const char *path)
     close(group);
 }
 
+/* The enclosing service owns crash cleanup. Leave a real worker descendant
+   in its delegated child group after reaping the registered leader. */
+static _Noreturn void crash_owner(char **args)
+{
+    node = args[0]; bridge = args[1]; module = args[2]; fake = args[3];
+    make_records();
+    int group = open(args[4], O_PATH | O_DIRECTORY | O_CLOEXEC);
+    if (group < 0) die("open crash test cgroup");
+    test_worker_cgroup = group;
+    struct scenario s;
+    begin(&s, NULL, 0);
+    if (!s.worker_clean || group_members(group) != 2) die("verify crash test worker tree");
+    if (syscall(SYS_pidfd_send_signal, s.w.pidfd, SIGKILL, NULL, 0) || !reaped_by_kill(&s.w) ||
+        group_members(group) != 1) die("verify orphan before supervisor crash");
+    puts("READY supervisor crash with an orphaned worker descendant");
+    if (fflush(stdout)) die("report supervisor ready for crash");
+    for (;;) pause();
+}
+
 static void release_retries_unconfirmed_exit(void)
 {
     struct scenario s;
@@ -1729,6 +1748,7 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--worker")) worker_main(0);
     if (argc == 2 && !strcmp(argv[1], "--worker-tree")) worker_main(1);
     if (argc == 2 && !strcmp(argv[1], "--role")) role_main();
+    if (argc == 7 && !strcmp(argv[1], "--crash-owner")) crash_owner(argv + 2);
     setvbuf(stdout, NULL, _IOLBF, 0);
     alarm(TIMEOUT_SECONDS);
     if (argc < 5 || argc > 8 || argv[1][0] != '/' || argv[2][0] != '/' ||
