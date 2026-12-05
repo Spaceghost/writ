@@ -209,9 +209,11 @@ int writ_supervisor_set_worker_program(struct writ_supervisor *s, int dirfd, con
    EINVAL (worker 0 or already registered) or ENOSPC before anything is
    started, or with a kernel launch error. A failed execve shows as the
    child exiting with status 127 in ordinary mode. Dedicated mode requires
-   a NULL path and executes the pinned copy after WORKER_ADMITTED from Bend.
-   A clock change before permission is sent requires a new Bend decision.
-   The five-second startup deadline also bounds the admission exchange.
+   a NULL path. The trusted child parks its pinned execveat in seccomp.
+   The supervisor continues that one request after WORKER_ADMITTED
+   from Bend and closes the listener. A clock change before continuation
+   requires a new Bend decision. The five-second startup deadline
+   also bounds the notification and admission exchange.
    A valid denial returns EPERM after containment and
    preserves the interpreter for drain. Observed worker or role loss at handoff
    contains and reports SESSION_LOST, then returns ESTALE. Interpreter loss

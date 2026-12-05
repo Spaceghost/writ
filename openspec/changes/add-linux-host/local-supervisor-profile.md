@@ -360,16 +360,19 @@ within its own domain or a nested domain. The supervisor still signals
 workers through its retained pidfds. The prelude installs an x86-64
 seccomp allowlist before reporting readiness. The filter covers the
 loader and validated worker operations and denies unlisted syscalls.
-The allowlist permits `execveat` for the sealed launch, and any later
-image in the curated runtime inherits the filter.
-The dedicated launch waits on a close-on-exec socket. After the trusted
-prelude reports readiness, the supervisor samples the clock and sends
-`WORKER` over the private pipe with the measured digest of the sealed image.
+The prelude transfers a seccomp listener over the private close-on-exec
+socket, installs the syscall allowlist and parks its sealed-image
+`execveat` as a notification. The supervisor checks the request against
+the prepared child and the exact native exec arguments. It samples the
+clock and sends `WORKER` over the private pipe with the measured digest
+of the sealed image.
 Bend checks the current joint owner, the exact running worker number and the
 signed image pin. A missing or different digest pin contains the instance and
-keeps drain available. The child executes its
-program only after an admission within the native startup window and a
-matching clock reading at handoff. An advanced or failed clock read goes
+keeps drain available. The supervisor continues the parked syscall only
+after an admission within the native startup window and a matching
+clock reading at handoff. It closes the listener immediately after
+continuation. A later `execveat` from the worker or a descendant fails
+with `ENOSYS`. An advanced or failed clock read goes
 back to Bend while the child waits. The same five-second monotonic startup
 deadline bounds each admission exchange and the child status waits. If
 the policy pipe times out, the supervisor abandons the exchange, closes

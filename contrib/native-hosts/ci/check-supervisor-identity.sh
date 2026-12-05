@@ -44,7 +44,7 @@ done < <(awk '$2 == "=>" && $3 ~ /^\// { print $3 } $1 ~ /^\// { print $1 }' <<<
 for control in protected cgroup.procs cgroup.threads missing-task-limit unlimited-tasks writable-task-limit \
                missing-memory-limit unlimited-memory-limit writable-memory-limit unlimited-swap-limit writable-swap-limit memory-exhaustion \
                missing-cpu-limit unlimited-cpu-limit writable-cpu-limit writable-cpu-burst cpu-scheduler-unavailable cpu-throttle \
-               namespace-denied root-denied landlock-unavailable seccomp-unavailable missing-image-pin different-image-pin invalid-program early-exit timeout \
+               namespace-denied root-denied landlock-unavailable exec-listener-unavailable seccomp-unavailable missing-image-pin different-image-pin invalid-program early-exit timeout \
                policy-timeout expired unknown-worker malformed-admission \
                clock-advances clock-crosses-expiry clock-unavailable worker-exit interpreter-exit role-exit; do
   parent="$root/writ-$control"

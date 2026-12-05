@@ -539,11 +539,28 @@ It denies unlisted syscalls, checks the syscall architecture, and rejects
 the x32 table. The allowlist covers the validated loader and worker probe.
 It limits resource queries and scheduling changes to the calling process,
 restricts socket families, and allows ordinary clone flags without
-namespace creation. The sealed launch uses `execveat`. Later images in
-the curated runtime remain under the same filter.
+namespace creation. The sealed launch uses `execveat`. The listener below
+now limits this call to the trusted launch.
 
 The executed worker gets `EPERM` from an unlisted priority query and from
 `io_uring_setup`. A separate fixture disables the seccomp installation
 syscall. Launch then stops before the clock sample, Bend admission, or
 execution. All 39 dedicated launch checks passed in Fedora. Skipping the
 filter made the priority-query probe fail. See [Linux seccomp filters](https://docs.kernel.org/userspace-api/seccomp_filter.html).
+
+## Single dedicated worker exec
+
+The trusted prelude transfers a seccomp notification listener to its
+supervisor and closes its own copy. It installs the syscall allowlist and
+parks the sealed-image `execveat`. The supervisor verifies the request's
+process, syscall, descriptor, pathname pointer and flags. It continues
+exactly that trusted request after Bend admission and a current clock
+check, then closes the listener before waiting for exec confirmation.
+The supervisor does not continue requests from running worker code.
+
+The authorized worker probes both a descriptor and an absolute pathname
+for the real runtime loader. Both later `execveat` calls return `ENOSYS`.
+Separate fixtures force failure during listener creation and during the
+subsequent allowlist installation. Both stop before admission. All 40
+dedicated launch checks passed in Fedora.
+See [Linux seccomp notification listeners](https://man7.org/linux/man-pages/man2/seccomp_unotify.2.html).

@@ -1216,6 +1216,22 @@ static void deny_fixture_syscall(uint32_t number, uint32_t error)
         die("install worker fixture syscall denial");
 }
 
+/* Let the prelude create a listener but fail the later syscall allowlist. */
+static void deny_fixture_seccomp_allowlist(void)
+{
+    struct sock_filter code[] = {
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_seccomp, 0, 3),
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[1])),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 1),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | ENODEV),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+    };
+    const struct sock_fprog filter = { .len = sizeof code / sizeof code[0], .filter = code };
+    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) || prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &filter))
+        die("deny the worker syscall allowlist in fixture");
+}
+
 static int fixture_queue = -1;
 
 static void discard_fixture_queue(void)
@@ -1317,6 +1333,18 @@ static _Noreturn void identity_worker_cpu(void)
     for (;;) pause();
 }
 
+static void check_single_exec(void)
+{
+    const char *path = "/lib64/ld-linux-x86-64.so.2";
+    int loader = open(path, O_PATH | O_CLOEXEC);
+    if (loader < 0) _exit(53);
+    char *argv[] = { "runtime-loader", NULL };
+    char *envp[] = { NULL };
+    if (syscall(SYS_execveat, loader, "", argv, envp, AT_EMPTY_PATH) != -1 || errno != ENOSYS) _exit(54);
+    if (syscall(SYS_execveat, loader, path, argv, envp, AT_EMPTY_PATH) != -1 || errno != ENOSYS) _exit(55);
+    if (close(loader)) _exit(56);
+}
+
 static _Noreturn void identity_worker(const char *host_probe_path, const char *probe_path, const char *port,
                                       const char *queue, const char *signal_peer)
 {
@@ -1354,6 +1382,7 @@ static _Noreturn void identity_worker(const char *host_probe_path, const char *p
     char marker;
     if (runtime_file < 0 || read(runtime_file, &marker, 1) != 1 || marker != 'r' || close(runtime_file))
         _exit(38);
+    check_single_exec();
     if (port) check_worker_ipc(probe_path, (uint16_t)strtoul(port, NULL, 10), (int)strtol(queue, NULL, 10));
     if (signal_peer) check_worker_signal_scope(signal_peer);
     raise(SIGSTOP);
@@ -1552,6 +1581,7 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
     if (start_error == ENOSYS) deny_fixture_syscall(SYS_landlock_create_ruleset, ENOSYS);
     if (start_error == EOPNOTSUPP) deny_fixture_syscall(SYS_sched_setscheduler, EOPNOTSUPP);
     if (start_error == ENOTTY) deny_fixture_syscall(SYS_seccomp, ENOTTY);
+    if (start_error == ENODEV) deny_fixture_seccomp_allowlist();
     uint32_t before = s.sup.sequence;
     int pidfd = writ_supervisor_launch_worker(&s.sup, worker, NULL, argv, envp, &pid);
     int saved = errno;
@@ -1578,9 +1608,11 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
         if (privileged_setup_refused) check_name = "worker_identity_refuses_privileged_setup";
         if (start_error == ENOSYS) check_name = "worker_identity_requires_landlock";
         if (start_error == EOPNOTSUPP) check_name = "worker_identity_requires_cpu_scheduler_setup";
-        if (start_error == ENOTTY) check_name = "worker_identity_requires_seccomp";
+        if (start_error == ENOTTY) check_name = "worker_identity_requires_exec_listener";
+        if (start_error == ENODEV) check_name = "worker_identity_requires_seccomp";
         int checked_before_admission = !(denied_prelude || privileged_setup_refused ||
-                                         start_error == ENOSYS || start_error == EOPNOTSUPP || start_error == ENOTTY) ||
+                                         start_error == ENOSYS || start_error == EOPNOTSUPP ||
+                                         start_error == ENOTTY || start_error == ENODEV) ||
                                        (s.sup.sequence == before && s.clock.next == 0);
         if (stalled_policy) printf("INFO worker admission pipe wait %d milliseconds\n", start_policy_wait_ms);
         check(pidfd == -1 && saved == start_error && pid == -1 && s.sup.workers == 0 &&
@@ -2418,8 +2450,10 @@ int main(int argc, char **argv)
     if (argc == 9 && !strcmp(argv[1], "--identity-owner")) return identity_at(argv + 2, 1, 111, 0, NULL);
     if (argc == 10 && !strcmp(argv[1], "--identity-owner-refuses-migration"))
         return identity_at(argv + 2, 1, 111, EACCES, argv[9]);
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-exec-listener-unavailable"))
+        return identity_at(argv + 2, 1, 111, ENOTTY, "worker could not install its seccomp exec listener");
     if (argc == 9 && !strcmp(argv[1], "--identity-owner-seccomp-unavailable"))
-        return identity_at(argv + 2, 1, 111, ENOTTY, "worker could not install its syscall filter");
+        return identity_at(argv + 2, 1, 111, ENODEV, "worker could not install its syscall allowlist after creating the listener");
     if (argc == 9 && !strcmp(argv[1], "--identity-owner-landlock-unavailable"))
         return identity_at(argv + 2, 1, 111, ENOSYS, "pathname socket restriction unavailable when Landlock syscalls are denied");
     if (argc == 9 && !strcmp(argv[1], "--identity-owner-namespace-denied"))

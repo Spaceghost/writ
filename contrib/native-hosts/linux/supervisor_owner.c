@@ -19,6 +19,7 @@
 #include <signal.h>
 #include <stddef.h>
 #include <stdio.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
@@ -188,7 +189,7 @@ static void register_worker(struct writ_supervisor *s, uint32_t worker, int pidf
 
 static int contain_workers(struct writ_supervisor *s);
 static int fail_stop(struct writ_supervisor *s);
-static int worker_startup(struct writ_supervisor *s, uint32_t worker, int fd, int *policy_contained);
+static int worker_startup(struct writ_supervisor *s, uint32_t worker, pid_t child, int fd, int *policy_contained);
 
 int writ_supervisor_release(struct writ_supervisor *s)
 {
@@ -250,6 +251,24 @@ static int write_exec_status(int fd, int status)
     ssize_t written;
     do written = write(fd, &status, sizeof status); while (written < 0 && errno == EINTR);
     return written == (ssize_t)sizeof status ? 0 : -1;
+}
+
+static int send_worker_listener(int fd, int listener)
+{
+    int ready = 0;
+    struct iovec payload = { .iov_base = &ready, .iov_len = sizeof ready };
+    union { struct cmsghdr align; unsigned char data[CMSG_SPACE(sizeof(int))]; } control = {0};
+    struct msghdr msg = { .msg_iov = &payload, .msg_iovlen = 1,
+                          .msg_control = control.data, .msg_controllen = sizeof control.data };
+    struct cmsghdr *rights = CMSG_FIRSTHDR(&msg);
+    rights->cmsg_level = SOL_SOCKET;
+    rights->cmsg_type = SCM_RIGHTS;
+    rights->cmsg_len = CMSG_LEN(sizeof listener);
+    memcpy(CMSG_DATA(rights), &listener, sizeof listener);
+    ssize_t sent = sendmsg(fd, &msg, MSG_DONTWAIT | MSG_NOSIGNAL);
+    if (sent == (ssize_t)sizeof ready) return 0;
+    if (sent >= 0) errno = EIO;
+    return -1;
 }
 
 static _Noreturn void child_failed(int status)
@@ -381,6 +400,23 @@ static int enter_worker_root(int dirfd)
     close(tree);
     if (bad) { errno = saved; return -1; }
     return 0;
+}
+
+static const char worker_exec_path[] = "";
+
+/* The listener has one owner after the trusted child transfers it.
+   The second filter keeps ancillary-descriptor operations out of the
+   executed worker's syscall allowlist. */
+static int install_worker_exec_listener(void)
+{
+    struct sock_filter filter[] = {
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_execveat, 0, 1),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_USER_NOTIF),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW)
+    };
+    const struct sock_fprog program = { .len = sizeof filter / sizeof filter[0], .filter = filter };
+    return (int)syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, SECCOMP_FILTER_FLAG_NEW_LISTENER, &program);
 }
 
 #define WORKER_ALLOW(n) \
@@ -546,14 +582,12 @@ static _Noreturn void exec_child(pid_t parent, const char *path, char *const arg
     /* An isolated worker must not inherit a supervisor-opened control file,
        even if a caller placed it in a standard descriptor slot. */
     if (isolated) {
-        if (syscall(SYS_close_range, 0u, ~0u, CLOSE_RANGE_CLOEXEC) || install_worker_filter())
-            child_failed(status);
+        if (syscall(SYS_close_range, 0u, ~0u, CLOSE_RANGE_CLOEXEC)) child_failed(status);
+        int listener = install_worker_exec_listener();
+        if (listener < 0 || send_worker_listener(status, listener)) child_failed(status);
+        if (close(listener) || install_worker_filter()) child_failed(status);
         if (write_exec_status(status, 0)) _exit(127);
-        char permit;
-        ssize_t got;
-        do got = read(status, &permit, 1); while (got < 0 && errno == EINTR);
-        if (got != 1 || permit != 'G') _exit(127);
-        syscall(SYS_execveat, worker->program, "", argv, envp, AT_EMPTY_PATH);
+        syscall(SYS_execveat, (long)worker->program, worker_exec_path, argv, envp, (long)AT_EMPTY_PATH);
         child_failed(status);
     }
     if (syscall(SYS_close_range, 3u, ~0u, 0u)) _exit(127);
@@ -645,7 +679,7 @@ int writ_supervisor_launch_worker(struct writ_supervisor *s, uint32_t worker, co
         close(status[1]);
         if (child >= 0) register_worker(s, worker, pidfd, 1);
         int policy_contained = 0;
-        int error = child < 0 ? saved : worker_startup(s, worker, status[0], &policy_contained);
+        int error = child < 0 ? saved : worker_startup(s, worker, (pid_t)child, status[0], &policy_contained);
         close(status[0]);
         if (child < 0) { errno = error; return -1; }
         if (error) return reject_worker_start(s, pidfd, (pid_t)child, pid, error, policy_contained);
@@ -1252,9 +1286,51 @@ static int stop_wait_remaining(int64_t started)
     return STOP_WAIT_MILLISECONDS - (int)(now - started);
 }
 
-/* The child reports readiness before waiting for permission. After permission
-   it reports an exec error or closes the descriptor on exec. */
-static int worker_exec_status(int fd, int64_t started, int permitted)
+/* The child may send one listener before reporting readiness. Only the
+   listener packet accepts ancillary data. Close all other received fds. */
+static int worker_status_packet(int fd, int permitted, int *listener)
+{
+    int status = 0;
+    struct iovec payload = { .iov_base = &status, .iov_len = sizeof status };
+    union { struct cmsghdr align; unsigned char data[CMSG_SPACE(sizeof(int))]; } control = {0};
+    struct msghdr msg = { .msg_iov = &payload, .msg_iovlen = 1,
+                          .msg_control = control.data, .msg_controllen = sizeof control.data };
+    ssize_t got = recvmsg(fd, &msg, MSG_DONTWAIT | MSG_TRUNC | MSG_CMSG_CLOEXEC);
+    if (got < 0) return errno == EINTR || errno == EAGAIN ? -1 : errno;
+
+    int received = -1, malformed = !!(msg.msg_flags & (MSG_TRUNC | MSG_CTRUNC));
+    const unsigned char *control_end = control.data + msg.msg_controllen;
+    for (struct cmsghdr *c = CMSG_FIRSTHDR(&msg); c; c = CMSG_NXTHDR(&msg, c)) {
+        if (c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS || c->cmsg_len < CMSG_LEN(0)) {
+            malformed = 1;
+            continue;
+        }
+        const unsigned char *data = CMSG_DATA(c);
+        size_t size = c->cmsg_len - CMSG_LEN(0);
+        size_t available = data <= control_end ? (size_t)(control_end - data) : 0;
+        if (size > available) { size = available; malformed = 1; }
+        if (size != sizeof(int)) malformed = 1;
+        for (size_t i = 0; i < size / sizeof(int); ++i) {
+            int candidate;
+            memcpy(&candidate, data + i * sizeof candidate, sizeof candidate);
+            if (received < 0) received = candidate;
+            else { close(candidate); malformed = 1; }
+        }
+    }
+
+    if (!malformed && received >= 0 && listener && got == (ssize_t)sizeof status && !status) {
+        *listener = received;
+        return 0;
+    }
+    if (received >= 0) { close(received); return EPROTO; }
+    if (malformed) return EPROTO;
+    if (!got) return permitted ? 0 : EIO;
+    if (got != (ssize_t)sizeof status || status < 0) return EPROTO;
+    if (status) return status;
+    return permitted || listener ? EPROTO : 0;
+}
+
+static int worker_exec_status(int fd, int64_t started, int permitted, int *listener)
 {
     struct pollfd p = { .fd = fd, .events = POLLIN };
     int remaining;
@@ -1263,14 +1339,30 @@ static int worker_exec_status(int fd, int64_t started, int permitted)
         if (ready < 0 && errno == EINTR) continue;
         if (ready < 0) return errno;
         if (!ready) return ETIMEDOUT;
-        int status;
-        ssize_t got = recv(fd, &status, sizeof status, MSG_DONTWAIT | MSG_TRUNC);
-        if (got < 0 && (errno == EINTR || errno == EAGAIN)) continue;
-        if (got < 0) return errno;
-        if (!got) return permitted ? 0 : EIO;
-        if (got != (ssize_t)sizeof status || status < 0) return EPROTO;
-        if (status) return status;
-        return permitted ? EPROTO : 0;
+        int error = worker_status_packet(fd, permitted, listener);
+        if (error >= 0) return error;
+    }
+    return ETIMEDOUT;
+}
+
+static int worker_exec_request(int listener, int fd, int64_t started, struct seccomp_notif *request)
+{
+    struct pollfd waiters[] = { { .fd = listener, .events = POLLIN }, { .fd = fd, .events = POLLIN } };
+    int remaining;
+    while ((remaining = stop_wait_remaining(started)) > 0) {
+        int ready = poll(waiters, 2, remaining);
+        if (ready < 0 && errno == EINTR) continue;
+        if (ready < 0) return errno;
+        if (!ready) return ETIMEDOUT;
+        if (waiters[1].revents) {
+            int error = worker_status_packet(fd, 0, NULL);
+            if (error < 0) continue;
+            return error ? error : EPROTO;
+        }
+        if (!(waiters[0].revents & POLLIN)) return EIO;
+        *request = (struct seccomp_notif){0};
+        if (!ioctl(listener, SECCOMP_IOCTL_NOTIF_RECV, request)) return 0;
+        if (errno != EINTR) return errno;
     }
     return ETIMEDOUT;
 }
@@ -1316,30 +1408,44 @@ static int check_activation_lifetimes(struct writ_supervisor *s, int *policy_con
     return ESTALE;
 }
 
-static int worker_startup(struct writ_supervisor *s, uint32_t worker, int fd, int *policy_contained)
+static int release_worker_exec(struct writ_supervisor *s, uint32_t worker, int listener, uint64_t request,
+                               int64_t started, int *policy_contained)
 {
-    int64_t started = stop_clock_ms();
-    if (started < 0) return EIO;
-    int error = worker_exec_status(fd, started, 0);
-    if (error) return error;
-
     struct writ_clock_sample sample = s->clock(s->clock_context);
     while (stop_wait_remaining(started)) {
-        error = check_worker_sample(s, worker, sample, started + STOP_WAIT_MILLISECONDS, policy_contained);
+        int error = check_worker_sample(s, worker, sample, started + STOP_WAIT_MILLISECONDS, policy_contained);
         if (error) return error;
         struct writ_clock_sample current = s->clock(s->clock_context);
         if (current.kind == WRIT_CLOCK_READING && current.now == sample.now) {
-            /* Authorize against a sample that still matches at handoff.
-               Clock changes, including faults, must go back to Bend. */
+            /* The verified request is still parked in the trusted prelude.
+               Authorize exactly that syscall against the current sample. */
             error = check_activation_lifetimes(s, policy_contained);
             if (error) return error;
             if (!stop_wait_remaining(started)) return ETIMEDOUT;
-            if (send(fd, "G", 1, MSG_NOSIGNAL | MSG_DONTWAIT) != 1) return EIO;
-            return worker_exec_status(fd, started, 1);
+            struct seccomp_notif_resp response = { .id = request, .flags = SECCOMP_USER_NOTIF_FLAG_CONTINUE };
+            return ioctl(listener, SECCOMP_IOCTL_NOTIF_SEND, &response) < 0 ? errno : 0;
         }
         sample = current;
     }
     return ETIMEDOUT;
+}
+
+static int worker_startup(struct writ_supervisor *s, uint32_t worker, pid_t child, int fd, int *policy_contained)
+{
+    int64_t started = stop_clock_ms();
+    if (started < 0) return EIO;
+    int listener = -1;
+    struct seccomp_notif request;
+    int error = worker_exec_status(fd, started, 0, &listener);
+    if (!error) error = worker_exec_status(fd, started, 0, NULL);
+    if (!error) error = worker_exec_request(listener, fd, started, &request);
+    if (!error && (request.pid != (uint32_t)child || request.flags || request.data.arch != AUDIT_ARCH_X86_64 ||
+                   request.data.nr != SYS_execveat || request.data.args[0] != (uint64_t)s->worker_program ||
+                   request.data.args[1] != (uintptr_t)worker_exec_path || request.data.args[4] != AT_EMPTY_PATH))
+        error = EPROTO;
+    if (!error) error = release_worker_exec(s, worker, listener, request.id, started, policy_contained);
+    if (listener >= 0) close(listener);
+    return error ? error : worker_exec_status(fd, started, 1, NULL);
 }
 
 static int wait_worker_exit(int pidfd, int64_t started)
