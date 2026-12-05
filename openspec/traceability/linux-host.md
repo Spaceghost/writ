@@ -389,6 +389,11 @@ checks that the same event empties an orphaned subtree. A malformed reply
 test checks that missing containment fails closed. The wire tests exercise
 the private `SESSION_LOST` frame and deny the same bytes as a datagram.
 
+The same event applies to a lost admitted role. Native cases cover role
+exit ahead of queued control alongside a live worker, role exit with no
+registered workers or timer, and role exit after a dedicated child's
+admission before its execution gate opens.
+
 ### Interpreter lifetime during an idle wait
 
 `writ_supervisor_wait_one` waits on the interpreter pidfd alongside the

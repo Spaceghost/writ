@@ -1062,6 +1062,43 @@ static void worker_loss(const char *path)
     if (group >= 0) close(group);
 }
 
+static void role_loss(int with_worker)
+{
+    const struct writ_clock_sample sample = at(111);
+    struct scenario s;
+    struct writ_owner_reply r;
+    if (with_worker) {
+        begin(&s, &sample, 1);
+        command(&s.b, 'r', "queue control alongside role exit");
+    } else {
+        begin_raw(&s, &sample, 1, 0, NULL);
+        if (writ_supervisor_provision(&s.sup, records, "canary", &r)) die("provision idle role fixture");
+        retire(&s.a);
+        s.a = launch_role(&s.sup, 1, s.channel, &r, NULL);
+        if (s.a.pidfd < 0) die("launch idle role");
+    }
+    if (syscall(SYS_pidfd_send_signal, s.a.pidfd, SIGKILL, NULL, 0) || !reaped_by_kill(&s.a))
+        die("reap lost administrative role");
+    settle(&s.a, 1);
+
+    uint32_t sequence = s.sup.sequence;
+    int contained = writ_supervisor_wait_one(&s.sup, s.channel, 0, &r) == 3 && is(&r, WRIT_OWNER_SERVED, 1, 0);
+    struct pollfd channel = { .fd = s.channel, .events = POLLIN };
+    int ready = poll(&channel, 1, 0);
+    int observed = contained && !s.clock.next && s.sup.sequence == sequence + 1 && s.policy.live &&
+                   contained_worker_launch_refused(&s) && alive(&s.b) && alive(&s.c);
+    if (with_worker) {
+        check(observed && !alive(&s.w) && ready == 1 && (channel.revents & POLLIN) &&
+              writ_supervisor_drain(&s.sup, &r) == 0 && is(&r, WRIT_OWNER_DRAIN_STEP, 1, 1) && r.stop[0] == 1 &&
+              writ_supervisor_wait_one(&s.sup, s.channel, 0, &r) == 1 && is(&r, WRIT_OWNER_CONTAINED, 1, 0),
+              "role_loss_precedes_control_and_drains", "role exit stops the worker before queued control and preserves Bend drain");
+    } else {
+        check(observed && ready == 0 && s.sup.workers == 0 && s.sup.clock_timer < 0,
+              "idle_role_loss_closes_worker_intake", "role exit is observed without channel traffic, workers or a timer");
+    }
+    end(&s);
+}
+
 /* The enclosing service owns crash cleanup. Leave a real worker descendant
    in its delegated child group after reaping the registered leader. */
 static _Noreturn void crash_owner(char **args)
@@ -1125,7 +1162,7 @@ static struct writ_clock_sample lose_lifetime_after_admission(void *context)
 }
 
 static int identity_owner(char **args, uint32_t worker, const struct writ_clock_sample *samples,
-                          size_t sample_count, int start_error, const char *detail)
+                          size_t sample_count, int start_error, const char *detail, int lose_role)
 {
     node = args[0]; bridge = args[1]; module = args[2]; fake = args[3];
     make_records();
@@ -1141,7 +1178,12 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
 
     struct child existing = { -1, -1, 0 };
     struct activation_exit loss = { .clock = &s.clock, .pidfd = s.sup.policy_pidfd };
-    if (start_error == ESTALE) {
+    if (lose_role) {
+        retire(&s.a);
+        s.a = launch_role(&s.sup, 1, s.channel, &reply, NULL);
+        if (s.a.pidfd < 0) die("launch role for activation loss fixture");
+        loss.pidfd = s.a.pidfd;
+    } else if (start_error == ESTALE) {
         existing = spawn(s.channel);
         if (writ_supervisor_add_worker(&s.sup, 7, existing.pidfd)) die("register owned lifetime probe");
         loss.pidfd = existing.pidfd;
@@ -1167,6 +1209,7 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
     char *envp[] = { NULL };
     const char *path = start_error == ENOENT ? "/proc/self/fd/not-a-program" : "/proc/self/exe";
     if (start_error == EIO || start_error == ETIMEDOUT) injected_start_error = start_error;
+    uint32_t before = s.sup.sequence;
     int pidfd = writ_supervisor_launch_worker(&s.sup, worker, path, argv, envp, &pid);
     int saved = errno;
     injected_start_error = 0;
@@ -1174,9 +1217,9 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
     if (pidfd >= 0) s.w = (struct child){ pidfd, -1, 1 };
     struct stat ran;
     if (start_error == EPERM || start_error == ESTALE) {
-        size_t registered = start_error == ESTALE ? 2u : 1u;
+        size_t registered = start_error == ESTALE && !lose_role ? 2u : 1u;
         int denied = pidfd == -1 && saved == start_error && pid == -1 && s.sup.contained && !s.sup.failed &&
-                     s.policy.live && s.clock.next == sample_count && s.sup.sequence == sample_count + 1 &&
+                     s.policy.live && s.clock.next == sample_count && s.sup.sequence == before + sample_count &&
                      s.sup.workers == registered &&
                      group_members(group) == 0 && group_members(target) == 0 &&
                      !fstat(receipt_fd, &ran) && ran.st_size == 0;
@@ -1212,13 +1255,19 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
 static int identity_at(char **args, uint32_t worker, uint32_t now, int error, const char *detail)
 {
     const struct writ_clock_sample samples[] = { at(now), at(now) };
-    return identity_owner(args, worker, samples, error == EPERM ? 1u : 2u, error, detail);
+    return identity_owner(args, worker, samples, error == EPERM ? 1u : 2u, error, detail, 0);
 }
 
 static int identity_clock_changes(char **args, struct writ_clock_sample next, int error, const char *detail)
 {
     const struct writ_clock_sample samples[] = { at(111), next, next };
-    return identity_owner(args, 1, samples, error ? 2u : 3u, error, detail);
+    return identity_owner(args, 1, samples, error ? 2u : 3u, error, detail, 0);
+}
+
+static int identity_role_exits(char **args)
+{
+    const struct writ_clock_sample samples[] = { at(111), at(111) };
+    return identity_owner(args, 1, samples, 2, ESTALE, "an admitted role exited after worker admission", 1);
 }
 
 static void release_retries_unconfirmed_exit(void)
@@ -1987,6 +2036,7 @@ int main(int argc, char **argv)
         return identity_at(argv + 2, 1, 111, ESTALE, "a registered worker exited after admission");
     if (argc == 8 && !strcmp(argv[1], "--identity-owner-interpreter-exit"))
         return identity_at(argv + 2, 1, 111, EPIPE, "the interpreter exited after admission");
+    if (argc == 8 && !strcmp(argv[1], "--identity-owner-role-exit")) return identity_role_exits(argv + 2);
     setvbuf(stdout, NULL, _IOLBF, 0);
     alarm(TIMEOUT_SECONDS);
     if (argc < 5 || argc > 9 || argv[1][0] != '/' || argv[2][0] != '/' ||
@@ -2048,6 +2098,8 @@ int main(int argc, char **argv)
     drain_first_quiesces();
     release_retries_unconfirmed_exit();
     worker_loss(NULL);
+    role_loss(1);
+    role_loss(0);
     if (argc >= 6) cgroup_descendant(argv[5]);
     if (argc >= 7) cgroup_drain_first(argv[6]);
     if (argc >= 8) cgroup_release(argv[7]);

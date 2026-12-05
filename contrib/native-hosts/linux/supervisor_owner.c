@@ -905,7 +905,7 @@ static int session_loss_outcome(enum writ_owner_outcome outcome)
     return outcome == WRIT_OWNER_SERVED;
 }
 
-static int worker_lost(struct writ_supervisor *s, struct writ_owner_reply *reply)
+static int session_lost(struct writ_supervisor *s, struct writ_owner_reply *reply)
 {
     static const char frame[] = "LINUXSUP1\tSESSION_LOST\t0\t0\t0\t0\t-\n";
     /* Close worker intake and contain before waiting for the interpreter.
@@ -917,11 +917,16 @@ static int worker_lost(struct writ_supervisor *s, struct writ_owner_reply *reply
     return 3;
 }
 
-static int fill_worker_watches(const struct writ_supervisor *s, struct pollfd *watches, size_t count)
+static int fill_child_watches(const struct writ_supervisor *s, struct pollfd *watches,
+                              size_t workers, size_t roles)
 {
-    for (size_t i = 0; i < count; ++i) {
+    for (size_t i = 0; i < workers; ++i) {
         if (s->worker[i].pidfd < 0) { errno = EBADF; return -1; }
         watches[i] = (struct pollfd){ .fd = s->worker[i].pidfd, .events = POLLIN };
+    }
+    for (size_t i = 0; i < roles; ++i) {
+        if (s->role_pidfd[i] < 0) { errno = EBADF; return -1; }
+        watches[workers + i] = (struct pollfd){ .fd = s->role_pidfd[i], .events = POLLIN };
     }
     return 0;
 }
@@ -932,22 +937,24 @@ int writ_supervisor_wait_one(struct writ_supervisor *s, int fd, int timeout_ms,
     if (s->failed) return fail_stop(s);
     if (fd < 0 || timeout_ms < 0) { errno = EINVAL; return -1; }
     if (s->policy_pidfd < 0) { errno = EBADF; return fail_stop(s); }
-    size_t watched = s->provisioned && !s->contained ? s->workers : 0;
-    if (watched && s->clock_timer < 0 && arm_clock_timer(s)) return fail_stop(s);
-    struct pollfd ready[3 + WRIT_OWNER_WORKERS] = {
+    int watch_lifetimes = s->provisioned && !s->contained;
+    size_t workers = watch_lifetimes ? s->workers : 0;
+    size_t roles = watch_lifetimes ? s->role_pidfds : 0;
+    if (workers && s->clock_timer < 0 && arm_clock_timer(s)) return fail_stop(s);
+    struct pollfd ready[3 + WRIT_OWNER_WORKERS + WRIT_CHANNEL_ROLES] = {
         { .fd = s->policy_pidfd, .events = POLLIN },
-        { .fd = watched ? s->clock_timer : -1, .events = POLLIN },
+        { .fd = workers ? s->clock_timer : -1, .events = POLLIN },
         { .fd = fd, .events = POLLIN },
     };
-    if (fill_worker_watches(s, &ready[3], watched)) return fail_stop(s);
-    int count = poll(ready, 3 + watched, timeout_ms);
+    if (fill_child_watches(s, &ready[3], workers, roles)) return fail_stop(s);
+    int count = poll(ready, 3 + workers + roles, timeout_ms);
     if (count == 0) return 0;
     if (count < 0) return errno == EINTR ? -1 : fail_stop(s);
     /* In a simultaneous wake, an exited interpreter takes priority over
        queued control traffic. Do not sample the clock or consume a frame. */
     if (ready[0].revents) { errno = EPIPE; return fail_stop(s); }
-    for (size_t i = 0; i < watched; ++i)
-        if (ready[3 + i].revents) return worker_lost(s, reply);
+    for (size_t i = 0; i < workers + roles; ++i)
+        if (ready[3 + i].revents) return session_lost(s, reply);
     if (ready[1].revents) return clock_tick(s, reply) < 0 ? -1 : 2;
     return writ_supervisor_serve_one(s, fd, reply) < 0 ? -1 : 1;
 }
@@ -1016,14 +1023,14 @@ static int check_worker_sample(struct writ_supervisor *s, uint32_t worker, struc
 static int check_activation_lifetimes(struct writ_supervisor *s, int *policy_contained)
 {
     if (s->policy_pidfd < 0) return EBADF;
-    struct pollfd live[1 + WRIT_OWNER_WORKERS] = { { .fd = s->policy_pidfd, .events = POLLIN } };
-    if (fill_worker_watches(s, &live[1], s->workers)) return errno;
-    int ready = poll(live, 1 + s->workers, 0);
+    struct pollfd live[1 + WRIT_OWNER_WORKERS + WRIT_CHANNEL_ROLES] = { { .fd = s->policy_pidfd, .events = POLLIN } };
+    if (fill_child_watches(s, &live[1], s->workers, s->role_pidfds)) return errno;
+    int ready = poll(live, 1 + s->workers + s->role_pidfds, 0);
     if (ready <= 0) return ready < 0 ? errno : 0;
     if (live[0].revents) return EPIPE;
 
     struct writ_owner_reply reply;
-    if (worker_lost(s, &reply) < 0) return EIO;
+    if (session_lost(s, &reply) < 0) return EIO;
     *policy_contained = 1;
     return ESTALE;
 }

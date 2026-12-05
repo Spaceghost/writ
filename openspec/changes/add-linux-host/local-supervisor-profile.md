@@ -300,14 +300,16 @@ an invalid reply, the driver fails the call and independently attempts
 one bounded shutdown of the registered workers. It does not replay the
 failed policy exchange or acknowledge any stop effects from it.
 A serialized caller using `writ_supervisor_wait_one` observes the
-interpreter and registered worker pidfds alongside channel readiness.
+interpreter, registered worker and admitted role pidfds alongside channel
+readiness.
 Interpreter exit takes priority and enters fail-stop without consuming a
-datagram or sampling the policy clock. Before containment, a worker exit
-takes priority over the timer and channel. The driver closes worker
+datagram or sampling the policy clock. Before containment, a worker or
+admitted role exit takes priority over the timer and channel. The driver closes worker
 intake and confirms native quiescence, then reports `SESSION_LOST` over
 the private pipe. The existing Bend session-loss transition retains the
-history and requires containment with an empty effect list. A healthy
-interpreter stays available for drain.
+history and requires containment with an empty effect list. An admitted
+role that exits remains bound for the interpreter's lifetime. Surviving
+roles and a healthy interpreter stay available for cleanup.
 A trusted drain can then retire recorded roots using
 `HostPublication.revoke`, returning only each call's actual new `StopEffects`
 and retaining the history. Every drain reply requires whole-instance worker
@@ -336,8 +338,9 @@ a number that names exactly one running worker. The child executes its
 program only after an admission within the native startup window and a
 matching clock reading at handoff. An advanced or failed clock read goes
 back to Bend while the child waits. At handoff the driver checks the
-interpreter and registered worker pidfds. Observed worker loss contains
-the instance and reports `SESSION_LOST` while the child is still gated.
+interpreter, registered worker and admitted role pidfds. Observed worker
+or role loss contains the instance and reports `SESSION_LOST` while the
+child is still gated.
 Observed interpreter loss enters fail-stop. Expiry or
 a mismatched worker number requires containment with no effects. The driver
 reaps the tentative child and preserves the interpreter for drain on a

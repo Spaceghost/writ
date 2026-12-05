@@ -19,7 +19,7 @@ owner=$1
 shift
 
 for control in protected cgroup.procs cgroup.threads missing-program early-exit timeout expired unknown-worker malformed-admission \
-               clock-advances clock-crosses-expiry clock-unavailable worker-exit interpreter-exit; do
+               clock-advances clock-crosses-expiry clock-unavailable worker-exit interpreter-exit role-exit; do
   parent="$root/writ-$control"
   worker="$parent/worker"
   target="$parent/target"

@@ -338,6 +338,18 @@ reports `SESSION_LOST`, returns `ESTALE` and retains Bend for the exact
 In both scenarios the worker's first-write receipt stays empty. All 14
 dedicated launch cases passed in a fresh Fedora 44 guest.
 
+## Administrative role lifetime loss
+
+A role index remains bound while its owner lives. The wait loop observes
+the admitted role's pidfd before containment, including when no workers
+are registered and the clock timer is idle. With a live worker and a
+queued datagram from the other role, the loss stops the worker first and
+preserves the healthy interpreter and surviving role for drain. The
+dedicated-launch fixture kills an admitted role after worker admission
+and verifies that the waiting child never writes its execution receipt.
+All 15 dedicated launch cases passed in a Fedora 44 guest. The previous
+driver failed both native wait cases and the dedicated handoff case.
+
 ## Worker lifetime loss
 
 The wait loop observes a reaped worker's retained pidfd. In the ungrouped

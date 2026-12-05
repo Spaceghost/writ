@@ -182,7 +182,7 @@ int writ_supervisor_set_worker_identity(struct writ_supervisor *s, uid_t uid, gi
    A clock change before permission is sent requires a new Bend decision.
    The native startup deadline is five seconds, and the policy exchange
    has its own bound. A valid denial returns EPERM after containment and
-   preserves the interpreter for drain. Observed worker loss at handoff
+   preserves the interpreter for drain. Observed worker or role loss at handoff
    contains and reports SESSION_LOST, then returns ESTALE. Interpreter loss
    at handoff returns EPIPE. Setup or exec failure enters
    fail-stop and returns -1 with the error. If the tentative child cannot be
@@ -255,11 +255,11 @@ int writ_supervisor_serve_one(struct writ_supervisor *s, int fd, struct writ_own
 
 /* Waits up to timeout_ms (nonnegative) in the serialized control loop.
    Returns 1 after serving a record, 2 after a timer sample, 3 after
-   containing and reporting worker lifetime loss, 0 on timeout, or -1
-   on failure. Before containment it watches registered worker pidfds and
+   containing and reporting worker or role lifetime loss, 0 on timeout, or -1
+   on failure. Before containment it watches registered worker and role pidfds and
    samples each whole CLOCK_BOOTTIME second while workers are registered.
-   Interpreter exit wins over other events and triggers fail-stop. Worker
-   lifetime loss wins over the timer and channel. A due timer wins over
+   Interpreter exit wins over other events and triggers fail-stop. Worker or
+   role lifetime loss wins over the timer and channel. A due timer wins over
    channel traffic.
    An interrupted wait returns EINTR without resetting the timer. */
 int writ_supervisor_wait_one(struct writ_supervisor *s, int fd, int timeout_ms,
