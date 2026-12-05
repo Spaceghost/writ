@@ -329,6 +329,11 @@ closes inherited descriptors before executing its
 program. Before execution it checks `cgroup.procs` and `cgroup.threads`
 on the supplied group and each ancestor in the same mount under the final
 worker credentials, and exits if write denial cannot be confirmed.
+The dedicated launch waits for startup confirmation over a close-on-exec
+pipe. A refused prelude, failed exec or unconfirmed startup returns a
+launch error and enters fail-stop. The driver reaps a failed tentative
+child where possible and keeps its pidfd for release if exit cannot be
+confirmed.
 The host must reserve the UID, preserve those permissions after launch,
 and account for any other mounted view of the hierarchy.
 The host also owns other I/O restrictions and session binding.

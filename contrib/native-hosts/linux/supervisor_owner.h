@@ -160,7 +160,7 @@ int writ_supervisor_set_worker_cgroup(struct writ_supervisor *s, int dirfd);
    original launch thread through a thread pidfd. It also rejects writable
    migration controls on its cgroup and ancestors in the supplied mount.
    It inherits no descriptors.
-   Setup failure exits the child with status 127 before executing the program. */
+   Setup and exec failures are reported to the caller before launch succeeds. */
 int writ_supervisor_set_worker_identity(struct writ_supervisor *s, uid_t uid, gid_t gid);
 
 /* Starts `path` with `argv` and `envp` as a child of this process (clone3
@@ -168,15 +168,19 @@ int writ_supervisor_set_worker_identity(struct writ_supervisor *s, uid_t uid, gi
    (the Bend worker number). Every signal is blocked in the caller across
    clone3, so no handler of the caller runs in the child; the child then gets
    default dispositions, PR_SET_PDEATHSIG SIGKILL (it dies with this thread),
-   an empty signal mask and only descriptors 0 to 2. On success returns the
+   an empty signal mask and only descriptors 0 to 2, or no inherited
+   descriptors in dedicated-identity mode. On success returns the
    pidfd, which the supervisor owns: the caller may poll and waitid on it but
    must not close it; writ_supervisor_release closes it. Sets `*pid`; the
    caller reaps the child. -1 with EPERM (not provisioned, or contained,
    including fail-stop),
    EINVAL (worker 0 or already registered) or ENOSPC before anything is
-   started, or with the errno of clone3. A failed execve shows as the child
-   exiting with status 127. This says which process a worker number is;
-   Bend decides whether it stops. */
+   started, or with a kernel launch error. A failed execve shows as the
+   child exiting with status 127 in ordinary mode. Dedicated-identity mode
+   waits up to five seconds for startup. On setup or exec failure it fails
+   closed and returns -1 with the error. If the tentative child cannot be
+   reaped, the supervisor retains its pidfd for release and sets `*pid`
+   for the caller to reap. Bend still decides the recorded stop effects. */
 int writ_supervisor_launch_worker(struct writ_supervisor *s, uint32_t worker, const char *path,
                                   char *const argv[], char *const envp[], pid_t *pid);
 

@@ -449,9 +449,11 @@ numeric UID and GID in a disposable Fedora guest. It checks the credential
 drop and that an owned sibling's migration control files deny write opens.
 `worker_identity_refuses_writable_ancestor` separately makes the shared
 ancestor's process and thread migration controls writable, with protected
-leaf groups. In both cases the pre-exec child exits with status 127. The
-host remains responsible for the worker identity's delegation and any
-additional confinement.
+leaf groups. In both cases launch returns `EACCES` and reaps the tentative
+child. `worker_identity_reports_start_failure` also checks exec failure,
+death before the readiness marker and timeout. Each failure enters
+fail-stop. The host remains responsible for the worker identity's
+delegation and any additional confinement.
 
 `worker_cgroup_empties_on_release` verifies that terminal release confirms
 the exit of an orphan whose registered parent was already reaped.

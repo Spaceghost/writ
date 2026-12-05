@@ -1083,6 +1083,7 @@ static _Noreturn void crash_owner(char **args)
 
 /* Disposable host fixture identity. It has no delegation under the service. */
 #define TEST_WORKER_ID 1001
+static int injected_start_error;
 
 static _Noreturn void identity_worker(const char *target)
 {
@@ -1108,7 +1109,7 @@ static _Noreturn void identity_worker(const char *target)
     for (;;) pause();
 }
 
-static int identity_owner(char **args, const char *writable)
+static int identity_owner(char **args, int start_error, const char *detail)
 {
     node = args[0]; bridge = args[1]; module = args[2]; fake = args[3];
     make_records();
@@ -1126,20 +1127,25 @@ static int identity_owner(char **args, const char *writable)
     int control = openat(target, "cgroup.procs", O_WRONLY | O_CLOEXEC);
     int stdin_copy = fcntl(STDIN_FILENO, F_DUPFD_CLOEXEC, 3);
     if (control < 0 || stdin_copy < 0 || dup2(control, STDIN_FILENO) < 0) die("supply worker inheritance fixture");
-    pid_t pid;
+    pid_t pid = -1;
     char *argv[] = { "supervisor-owner-worker", "--identity-worker", args[5], NULL };
     char *envp[] = { NULL };
-    int pidfd = writ_supervisor_launch_worker(&s.sup, 1, "/proc/self/exe", argv, envp, &pid);
+    const char *path = start_error == ENOENT ? "/proc/self/fd/not-a-program" : "/proc/self/exe";
+    if (start_error == EIO || start_error == ETIMEDOUT) injected_start_error = start_error;
+    int pidfd = writ_supervisor_launch_worker(&s.sup, 1, path, argv, envp, &pid);
     int saved = errno;
+    injected_start_error = 0;
     if (dup2(stdin_copy, STDIN_FILENO) < 0 || close(stdin_copy) || close(control)) die("restore supervisor stdin");
-    if (pidfd < 0) { errno = saved; die("launch isolated worker"); }
-    s.w = (struct child){ pidfd, -1, 1 };
-    siginfo_t info;
-    if (waitid(P_PIDFD, (id_t)pidfd, &info, WSTOPPED | WEXITED | WNOWAIT)) die("wait isolated worker probe");
-    if (writable) {
-        check(info.si_code == CLD_EXITED && info.si_status == 127 && group_members(group) == 0 && group_members(target) == 0,
-              "worker_identity_refuses_writable_ancestor", writable);
+    if (pidfd >= 0) s.w = (struct child){ pidfd, -1, 1 };
+    if (start_error) {
+        check(pidfd == -1 && saved == start_error && pid == -1 && s.sup.workers == 0 &&
+              s.sup.contained && s.sup.failed && group_members(group) == 0 && group_members(target) == 0,
+              start_error == EACCES ? "worker_identity_refuses_writable_ancestor" : "worker_identity_reports_start_failure",
+              detail);
     } else {
+        if (pidfd < 0) { errno = saved; die("launch isolated worker"); }
+        siginfo_t info;
+        if (waitid(P_PIDFD, (id_t)pidfd, &info, WSTOPPED | WEXITED | WNOWAIT)) die("wait isolated worker probe");
         check(info.si_code == CLD_STOPPED && group_members(group) == 1 && group_members(target) == 0,
               "worker_identity_denies_cgroup_controls", "dedicated credentials and no inherited handles deny the sibling migration controls");
         if (info.si_code != CLD_STOPPED) fprintf(stderr, "isolated worker probe exit %d\n", info.si_status);
@@ -1809,6 +1815,16 @@ static void clock_timer_failure(int clock_error)
 int __real_poll(struct pollfd *fds, nfds_t count, int timeout);
 int __wrap_poll(struct pollfd *fds, nfds_t count, int timeout)
 {
+    if (injected_start_error && count == 1 && fds[0].events == POLLIN) {
+        struct stat st;
+        if (!fstat(fds[0].fd, &st)) {
+            if (injected_start_error == EIO && !timeout && !S_ISFIFO(st.st_mode)) _exit(102);
+            if (injected_start_error == ETIMEDOUT && timeout > 0 && S_ISFIFO(st.st_mode)) {
+                injected_start_error = 0;
+                return 0;
+            }
+        }
+    }
     if (containment_wait.active && count == 1 && fds[0].events == POLLIN) {
         if (fds[0].fd == containment_wait.first) containment_wait.first_timeout = timeout;
         if (fds[0].fd == containment_wait.second) containment_wait.second_timeout = timeout;
@@ -1881,8 +1897,11 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--role")) role_main();
     if (argc == 7 && !strcmp(argv[1], "--crash-owner")) crash_owner(argv + 2);
     if (argc == 3 && !strcmp(argv[1], "--identity-worker")) identity_worker(argv[2]);
-    if (argc == 8 && !strcmp(argv[1], "--identity-owner")) return identity_owner(argv + 2, NULL);
-    if (argc == 9 && !strcmp(argv[1], "--identity-owner-refuses-migration")) return identity_owner(argv + 2, argv[8]);
+    if (argc == 8 && !strcmp(argv[1], "--identity-owner")) return identity_owner(argv + 2, 0, NULL);
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-refuses-migration")) return identity_owner(argv + 2, EACCES, argv[8]);
+    if (argc == 8 && !strcmp(argv[1], "--identity-owner-missing-program")) return identity_owner(argv + 2, ENOENT, "execve failed");
+    if (argc == 8 && !strcmp(argv[1], "--identity-owner-early-exit")) return identity_owner(argv + 2, EIO, "child died before readiness");
+    if (argc == 8 && !strcmp(argv[1], "--identity-owner-timeout")) return identity_owner(argv + 2, ETIMEDOUT, "startup confirmation timed out");
     setvbuf(stdout, NULL, _IOLBF, 0);
     alarm(TIMEOUT_SECONDS);
     if (argc < 5 || argc > 9 || argv[1][0] != '/' || argv[2][0] != '/' ||

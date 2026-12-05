@@ -159,6 +159,8 @@ static void register_worker(struct writ_supervisor *s, uint32_t worker, int pidf
 }
 
 static int contain_workers(struct writ_supervisor *s);
+static int fail_stop(struct writ_supervisor *s);
+static int worker_exec_status(int fd);
 
 int writ_supervisor_release(struct writ_supervisor *s)
 {
@@ -202,7 +204,7 @@ int writ_supervisor_add_worker(struct writ_supervisor *s, uint32_t worker, int p
 #define PIDFD_THREAD O_EXCL
 #endif
 
-/* The child's descriptors. A worker keeps only 0 to 2. A role process gets
+/* A worker keeps only 0 to 2, or none in dedicated-identity mode. A role process gets
    `input` as descriptor 0 and `channel` (its end of the supervisor channel)
    as descriptor 3, keeps 1 and 2, and nothing else. Both are first copied
    above 3 so that neither dup2 overwrites the other's source. `status` is
@@ -210,12 +212,19 @@ int writ_supervisor_add_worker(struct writ_supervisor *s, uint32_t worker, int p
    execve writes its errno there, and a successful execve closes it.
    `program` is the sealed memory file the role child executes. */
 struct child_fds { int input, channel, status, program; };
-struct worker_launch { int group, parent_thread; uid_t uid; gid_t gid; };
+struct worker_launch { int group, parent_thread, status; uid_t uid; gid_t gid; };
+
+static int write_exec_status(int fd, int status)
+{
+    ssize_t written;
+    do written = write(fd, &status, sizeof status); while (written < 0 && errno == EINTR);
+    return written == (ssize_t)sizeof status ? 0 : -1;
+}
 
 static _Noreturn void child_failed(int status)
 {
     int error = errno;
-    if (status >= 0) (void)write(status, &error, sizeof error);
+    if (status >= 0) (void)write_exec_status(status, error);
     _exit(127);
 }
 
@@ -251,7 +260,7 @@ static int worker_migration_controls_protected(int group)
 static _Noreturn void exec_child(pid_t parent, const char *path, char *const argv[], char *const envp[],
                                  const struct child_fds *fds, const struct worker_launch *worker)
 {
-    int status = -1;
+    int status = worker ? worker->status : -1;
     int program = -1;
     if (fds && (status = fcntl(fds->status, F_DUPFD_CLOEXEC, 4)) < 0) child_failed(fds->status);
     if (fds && (program = fcntl(fds->program, F_DUPFD_CLOEXEC, 4)) < 0) child_failed(status);
@@ -269,8 +278,10 @@ static _Noreturn void exec_child(pid_t parent, const char *path, char *const arg
         /* A credential change clears PDEATHSIG. Check the original thread
            after rearming it, even if another thread has become our parent. */
         struct pollfd launcher = { .fd = worker->parent_thread, .events = POLLIN };
-        if (poll(&launcher, 1, 0) != 0) child_failed(status);
-        if (!worker_migration_controls_protected(worker->group)) child_failed(status);
+        int ready = poll(&launcher, 1, 0);
+        if (ready > 0) errno = ESRCH;
+        if (ready != 0) child_failed(status);
+        if (!worker_migration_controls_protected(worker->group)) { errno = EACCES; child_failed(status); }
     }
     sigset_t none;
     sigemptyset(&none);
@@ -290,9 +301,14 @@ static _Noreturn void exec_child(pid_t parent, const char *path, char *const arg
     }
     /* An isolated worker must not inherit a supervisor-opened control file,
        even if a caller placed it in a standard descriptor slot. */
-    if (syscall(SYS_close_range, isolated ? 0u : 3u, ~0u, 0u)) _exit(127);
+    if (isolated) {
+        if (syscall(SYS_close_range, 0u, ~0u, CLOSE_RANGE_CLOEXEC)) child_failed(status);
+        if (write_exec_status(status, 0)) _exit(127);
+    } else if (syscall(SYS_close_range, 3u, ~0u, 0u)) {
+        _exit(127);
+    }
     execve(path, argv, envp);
-    _exit(127);
+    child_failed(status);
 }
 
 /* clone3 with every signal blocked in the caller across it; returns the
@@ -322,6 +338,29 @@ static long spawn_child(const char *path, char *const argv[], char *const envp[]
     return child;
 }
 
+static int reject_worker_start(struct writ_supervisor *s, uint32_t worker, int pidfd, pid_t child,
+                               pid_t *pid, int error)
+{
+    /* Include the tentative child in the bounded containment and keep its
+       pidfd only if the failed launch cannot be reaped here. */
+    register_worker(s, worker, pidfd, 1);
+    (void)fail_stop(s);
+    siginfo_t info = {0};
+    int waited;
+    do waited = waitid(P_PIDFD, (id_t)pidfd, &info, WEXITED | WNOHANG); while (waited < 0 && errno == EINTR);
+    if ((waited == 0 && info.si_pid) || (waited < 0 && errno == ECHILD)) {
+        close(pidfd);
+        --s->workers;
+    } else {
+        /* An unconfirmed exit remains tracked for release, with a PID the
+           caller can use to reap it after cleanup. */
+        s->worker_shutdown_confirmed = 0;
+        *pid = child;
+    }
+    errno = error;
+    return -1;
+}
+
 int writ_supervisor_launch_worker(struct writ_supervisor *s, uint32_t worker, const char *path,
                                   char *const argv[], char *const envp[], pid_t *pid)
 {
@@ -329,18 +368,34 @@ int writ_supervisor_launch_worker(struct writ_supervisor *s, uint32_t worker, co
        workers stay registered for the owner's drain. */
     if (!s->provisioned || s->contained) { errno = EPERM; return -1; }
     if (worker_room(s, worker)) return -1;
-    struct worker_launch launch = { .group = s->worker_group, .parent_thread = -1,
+    struct worker_launch launch = { .group = s->worker_group, .parent_thread = -1, .status = -1,
                                     .uid = s->worker_uid, .gid = s->worker_gid };
+    int status[2] = { -1, -1 };
     if (launch.uid) {
         launch.parent_thread = (int)syscall(SYS_pidfd_open, syscall(SYS_gettid), PIDFD_THREAD);
         if (launch.parent_thread < 0) return -1;
+        if (pipe2(status, O_CLOEXEC | O_NONBLOCK)) {
+            int saved = errno;
+            close(launch.parent_thread);
+            errno = saved;
+            return -1;
+        }
+        launch.status = status[1];
     }
     int pidfd;
     long child = spawn_child(path, argv, envp, NULL, &launch, &pidfd);
     int saved = errno;
-    if (launch.parent_thread >= 0) close(launch.parent_thread);
-    errno = saved;
-    if (child < 0) return -1;
+    if (launch.uid) {
+        close(launch.parent_thread);
+        close(status[1]);
+        int error = child < 0 ? saved : worker_exec_status(status[0]);
+        close(status[0]);
+        if (child < 0) { errno = error; return -1; }
+        if (error) return reject_worker_start(s, worker, pidfd, (pid_t)child, pid, error);
+    } else if (child < 0) {
+        errno = saved;
+        return -1;
+    }
     register_worker(s, worker, pidfd, 1);
     *pid = (pid_t)child;
     return pidfd;
@@ -893,6 +948,33 @@ static int stop_wait_remaining(int64_t started)
     int64_t now = stop_clock_ms();
     if (now < started || now - started >= STOP_WAIT_MILLISECONDS) return 0;
     return STOP_WAIT_MILLISECONDS - (int)(now - started);
+}
+
+/* The child can write one readiness marker before exec and one errno on
+   failure. Exec closes the pipe, so EOF alone is insufficient. */
+static int worker_exec_status(int fd)
+{
+    int64_t started = stop_clock_ms();
+    if (started < 0) return EIO;
+    struct pollfd p = { .fd = fd, .events = POLLIN };
+    int prepared = 0;
+    int remaining;
+    while ((remaining = stop_wait_remaining(started)) > 0) {
+        int ready = poll(&p, 1, remaining);
+        if (ready < 0 && errno == EINTR) continue;
+        if (ready < 0) return errno;
+        if (!ready) return ETIMEDOUT;
+        int status;
+        ssize_t got = read(fd, &status, sizeof status);
+        if (got < 0 && (errno == EINTR || errno == EAGAIN)) continue;
+        if (got < 0) return errno;
+        if (!got) return prepared ? 0 : EIO;
+        if (got != (ssize_t)sizeof status || status < 0) return EPROTO;
+        if (status) return status;
+        if (prepared) return EPROTO;
+        prepared = 1;
+    }
+    return ETIMEDOUT;
 }
 
 static int wait_worker_exit(int pidfd, int64_t started)

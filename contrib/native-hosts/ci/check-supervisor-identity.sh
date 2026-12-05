@@ -18,17 +18,19 @@ root="/sys/fs/cgroup$relative"
 owner=$1
 shift
 
-for control in protected cgroup.procs cgroup.threads; do
+for control in protected cgroup.procs cgroup.threads missing-program early-exit timeout; do
   parent="$root/writ-$control"
   worker="$parent/worker"
   target="$parent/target"
   mkdir "$parent" "$worker" "$target"
-  if [[ $control == protected ]]; then
-    "$owner" --identity-owner "$@" "$worker" "$target"
-  else
-    chown 1001:1001 "$parent/$control"
-    "$owner" --identity-owner-refuses-migration "$@" "$worker" "$target" "$control"
-  fi
+  case $control in
+    protected) "$owner" --identity-owner "$@" "$worker" "$target" ;;
+    cgroup.*)
+      chown 1001:1001 "$parent/$control"
+      "$owner" --identity-owner-refuses-migration "$@" "$worker" "$target" "$control"
+      ;;
+    *) "$owner" "--identity-owner-$control" "$@" "$worker" "$target" ;;
+  esac
   rmdir "$worker" "$target" "$parent"
 done
 BASH

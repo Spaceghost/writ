@@ -288,11 +288,19 @@ NODE BRIDGE MODULE FAKE` as guest root to reproduce the protected fixture
 and both deliberately misconfigured cases. The harness creates and owns
 the test subtrees. In each negative case the leaf is protected and one
 different migration control on the common ancestor is writable by the
-worker UID. The child exits with status 127 before running the worker
-program. This checks the supplied mount at launch time. Other mounted
+worker UID. The launch call reports `EACCES` and reaps the tentative child
+before returning. This checks the supplied mount at launch time. Other mounted
 views and later permission changes remain host responsibilities.
 The protected case and both refusals passed with the harness in a fresh
 Fedora 44 guest.
+
+The same harness checks a missing executable (`ENOENT`), a child that
+dies before its startup marker (`EIO`), and an injected timeout
+(`ETIMEDOUT`). The caller gets an error, the supervisor enters fail-stop,
+and no worker registration remains after the tentative child is reaped.
+The normal unisolated launch keeps its asynchronous exit-status contract.
+All six dedicated-launch cases passed in a fresh Fedora 44 guest. The
+104 ordinary supervisor and service checks passed locally.
 
 ## Worker lifetime loss
 
