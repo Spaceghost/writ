@@ -547,11 +547,14 @@ The activation fixture also kills a registered worker or the interpreter
 after the first admission. The child stays behind the gate in both cases.
 Worker loss preserves exact drain, while interpreter loss enters fail-stop.
 
-The supervisor wire fixture checks that the admitted Barrier emits exactly
-one effect with the full input reference across replay. A Barrier for another
-generation emits no effect. It also checks all eight code words and the
-destination object version in the reconciliation record. The native reply
-decoder refuses both effect types until it has a consumer for them.
+The supervisor wire fixture starts from a real joint Barrier and verifies that
+the input effect stays pending until worker admission and a matching handoff.
+A repeated Barrier or handoff, missing worker admission, absent Barrier, and
+wrong session or input generation each produce no delivery effect. The expiry
+and revocation fixtures contain before handoff and preserve the worker's drain
+path. The codec also checks all eight code words and the destination object
+version in the reconciliation record. Both effect types still require a native
+consumer.
 
 `worker_cgroup_empties_on_release` verifies that terminal release confirms
 the exit of an orphan whose registered parent was already reaped.

@@ -322,11 +322,21 @@ establish exclusive membership and block migration out. It must also
 correlate lifetimes with sessions and order protected effect handoffs.
 Those host obligations remain open.
 
-On the private supervisor pipe, Bend includes the worker number and full
-input reference (host, incarnation, slot and generation) in a delivery
-effect. A reconciliation effect includes the invocation, all eight words
-of the code digest and the destination object version. The native driver
-currently supports stop effects and enters fail-stop on either record.
+On the private supervisor pipe, a Barrier for worker 1 can retain an input
+delivery for host 60, incarnation 1, slot 1 and generation 1. A matching
+worker admission binds its session. The trusted supervisor then submits
+`DELIVER` with the worker, session and full input reference after startup
+confirmation. Bend rechecks the current clock, worker lease, selected grant,
+issue lineage, Frontend descriptor and transfer. On success it consumes the
+retained delivery before returning the exact effect. A retry returns no effect.
+Containment discards pending delivery and leaves the recorded worker for drain.
+The native driver still needs to connect this exchange to startup confirmation
+and an input handle for the same running worker.
+
+A reconciliation effect includes the invocation, all eight words of the code
+digest and the destination object version. The native driver currently
+supports stop effects and enters fail-stop on a delivery or reconciliation
+record.
 
 A root supervisor can configure a dedicated worker UID and GID through
 `writ_supervisor_set_worker_identity` after configuring the group and

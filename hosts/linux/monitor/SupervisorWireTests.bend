@@ -115,9 +115,9 @@ def frames_share_owner(+s: JO.Stages) -> Bool:
 
 def bounded_and_stopped(+s: JO.Stages) -> Bool:
   +owner = OT.owner_of(JO.stage_running(s))
-  String.eq(SW.reply(SW.dispatch(SW.State{owner, OT.authority(), 100000, False{}, True{}, SR.none(), SP.no_anchor()}, drain())),
+  String.eq(SW.reply(SW.dispatch(SW.State{owner, OT.authority(), 100000, False{}, True{}, SR.none(), SP.no_anchor(), SW.NoDelivery{}}, drain())),
     line("100001", "EXHAUSTED", "1", "-")) &&
-  String.eq(SW.reply(SW.dispatch(SW.State{owner, OT.authority(), 5, True{}, True{}, SR.none(), SP.no_anchor()}, from_role("1", "113", revoke5()))),
+  String.eq(SW.reply(SW.dispatch(SW.State{owner, OT.authority(), 5, True{}, True{}, SR.none(), SP.no_anchor(), SW.NoDelivery{}}, from_role("1", "113", revoke5()))),
     line("6", "STOPPED", "1", "-"))
 
 def effects_render() -> Bool:
@@ -153,15 +153,6 @@ def delivery_frame(input: HW.Ref) -> String:
 
 def delivery_ref() -> HW.Ref:
   HW.Ref{60, 1, 1, 1}
-
-def delivery_preserves_exact_ref(+s: JO.Stages) -> Bool:
-  +barrier = delivery_frame(delivery_ref())
-  String.eq(run(wire_state(JO.stage_issued(s)), [barrier, barrier]),
-    line("1", "SERVED", "0", "D1:60:1:1:1") ++ line("2", "SERVED", "0", "-"))
-
-def delivery_refuses_other_generation(+s: JO.Stages) -> Bool:
-  String.eq(run(wire_state(JO.stage_issued(s)), [delivery_frame(HW.Ref{60, 1, 1, 2})]),
-    line("1", "SERVED", "0", "-"))
 
 def tick(clock: String, now: String) -> String:
   frame("TICK", "0", "0", clock, now, "-")
@@ -215,15 +206,64 @@ def lost_session_clock_refused(+s: JO.Stages) -> Bool:
 def lost_session_is_private(+s: JO.Stages) -> Bool:
   lost_session_payload_denied(s) && lost_session_role_refused(s) && lost_session_clock_refused(s)
 
-def worker_wire(+s: JO.Stages) -> SW.State:
-  SW.provisioned_with(OT.owner_of(JO.stage_running(s)), OT.authority(),
+def pinned_wire(state: LH.State) -> SW.State:
+  SW.provisioned_with(OT.owner_of(state), OT.authority(),
     SR.WorkerProgram{SR.Digest{1, 2, 3, 4, 5, 6, 7, 8}, SR.NoPrograms{}})
+
+def worker_wire(s: JO.Stages) -> SW.State:
+  pinned_wire(JO.stage_running(s))
 
 def worker_digest() -> String:
   "0100000002000000030000000400000005000000060000000700000008000000"
 
 def worker_start(id: String, now: String) -> String:
   frame("WORKER", id, "0", "0", now, worker_digest())
+
+def handoff(now: String, binding: String) -> String:
+  frame("DELIVER", "1", "0", "0", now, binding)
+
+def handoff_ref() -> String:
+  "010000003c000000010000000100000001000000"
+
+def delivery_preserves_exact_ref(s: JO.Stages) -> Bool:
+  +barrier = delivery_frame(delivery_ref())
+  +deliver = handoff("111", handoff_ref())
+  String.eq(run(pinned_wire(JO.stage_issued(s)), [barrier, barrier, worker_start("1", "111"), deliver, deliver]),
+    line("1", "SERVED", "0", "-") ++ line("2", "SERVED", "0", "-") ++
+    line("3", "WORKER_ADMITTED", "0", "A1:1:60:1:1:1") ++ line("4", "INPUT_DELIVERY", "0", "D1:60:1:1:1") ++
+    line("5", "DELIVERY_REFUSED", "0", "-"))
+
+def delivery_waits_for_worker(s: JO.Stages) -> Bool:
+  String.eq(run(pinned_wire(JO.stage_issued(s)), [delivery_frame(delivery_ref()), handoff("111", handoff_ref())]),
+    line("1", "SERVED", "0", "-") ++ line("2", "DELIVERY_REFUSED", "0", "-"))
+
+def delivery_needs_barrier(s: JO.Stages) -> Bool:
+  String.eq(run(worker_wire(s), [worker_start("1", "111"), handoff("111", handoff_ref())]),
+    line("1", "WORKER_ADMITTED", "0", "A1:1:60:1:1:1") ++ line("2", "DELIVERY_REFUSED", "0", "-"))
+
+def delivery_refuses_wrong_binding(s: JO.Stages) -> Bool:
+  String.eq(run(pinned_wire(JO.stage_issued(s)), [delivery_frame(delivery_ref()), worker_start("1", "111"),
+      handoff("111", "010000003c000000010000000100000002000000"),
+      handoff("111", "020000003c000000010000000100000001000000"), handoff("111", handoff_ref())]),
+    line("1", "SERVED", "0", "-") ++ line("2", "WORKER_ADMITTED", "0", "A1:1:60:1:1:1") ++
+    line("3", "DELIVERY_REFUSED", "0", "-") ++ line("4", "DELIVERY_REFUSED", "0", "-") ++
+    line("5", "INPUT_DELIVERY", "0", "D1:60:1:1:1"))
+
+def delivery_refuses_other_generation(s: JO.Stages) -> Bool:
+  String.eq(run(pinned_wire(JO.stage_issued(s)), [delivery_frame(HW.Ref{60, 1, 1, 2}), worker_start("1", "111")]),
+    line("1", "SERVED", "0", "-") ++ line("2", "CONTAINED", "1", "-"))
+
+def delivery_expires(s: JO.Stages) -> Bool:
+  String.eq(run(pinned_wire(JO.stage_issued(s)),
+    [delivery_frame(delivery_ref()), worker_start("1", "111"), handoff("120", handoff_ref()), drain()]),
+    line("1", "SERVED", "0", "-") ++ line("2", "WORKER_ADMITTED", "0", "A1:1:60:1:1:1") ++
+    line("3", "CONTAINED", "1", "-") ++ line("4", "DRAIN_STEP", "1", "S1"))
+
+def delivery_revoked(s: JO.Stages) -> Bool:
+  String.eq(run(pinned_wire(JO.stage_issued(s)),
+    [delivery_frame(delivery_ref()), worker_start("1", "111"), from_role("1", "112", revoke5()), handoff("112", handoff_ref())]),
+    line("1", "SERVED", "0", "-") ++ line("2", "WORKER_ADMITTED", "0", "A1:1:60:1:1:1") ++
+    line("3", "REVOKE_APPLIED", "1", "-") ++ line("4", "CONTAINED", "1", "-"))
 
 def worker_start_checks_registration(+s: JO.Stages) -> Bool:
   String.eq(run(worker_wire(s), [worker_start("1", "111"), worker_start("2", "112"), drain()]),
@@ -265,8 +305,13 @@ def wire_checks(+s: JO.Stages) -> IO(Unit):
     Test.check(bounded_and_stopped(s), "SupervisorWire exhausted and stopped interpreters require containment")
     Test.check(effects_render(), "SupervisorWire renders effects in order")
     Test.check(effects_keep_full_identity(), "SupervisorWire retains full input and recovery effect identities")
-    Test.check(delivery_preserves_exact_ref(s), "SupervisorWire Barrier emits one exact input reference across replay")
+    Test.check(delivery_preserves_exact_ref(s), "SupervisorWire holds the Barrier effect until matching handoff and emits it once across replay")
     Test.check(delivery_refuses_other_generation(s), "SupervisorWire Barrier for another input generation returns no effect")
+    Test.check(delivery_waits_for_worker(s), "SupervisorWire refuses delivery before worker admission")
+    Test.check(delivery_needs_barrier(s), "SupervisorWire worker admission cannot create a delivery effect")
+    Test.check(delivery_refuses_wrong_binding(s), "SupervisorWire refuses a handoff for another session or input generation")
+    Test.check(delivery_expires(s), "SupervisorWire rechecks expiry at handoff and preserves drain")
+    Test.check(delivery_revoked(s), "SupervisorWire revocation discards delivery before handoff")
     Test.check(tick_worker_expiry(s), "SupervisorWire clock tick contains at the running worker lease boundary")
     Test.check(tick_grant_expiry(s), "SupervisorWire clock tick checks joint grant expiry without running workers")
     Test.check(tick_earlier_worker(s), "SupervisorWire checks an older worker lease when the newest remains live")
@@ -281,7 +326,7 @@ def wire_checks(+s: JO.Stages) -> IO(Unit):
     Test.check(worker_start_requires_pin(s), "SupervisorWire contains a worker launch without a provisioned image pin")
     Test.check(worker_start_matches_pin(s), "SupervisorWire contains when the measured worker image differs from the pin")
     Test.check(worker_start_is_private(s), "SupervisorWire worker activation rejects channel claims and extra fields")
-    IO.print("SupervisorWire: 23 checks passed")
+    IO.print("SupervisorWire: 28 checks passed")
 
 def main() -> IO(Unit):
   wire_checks(JO.owner_stages())

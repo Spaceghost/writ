@@ -44,6 +44,7 @@ import ../../../contrib/rclone/bend/Wire.bend as Wire
 #   FRAME   0 0 <clock> <now> <payload hex>                one monitor frame
 #   TICK    0 0 <clock> <now> -                          trusted timer sample
 #   WORKER  <id> 0 <clock> <now> <digest hex>           prepared worker request
+#   DELIVER <id> 0 <clock> <now> <binding hex>          input handoff request
 #   SESSION_LOST 0 0 0 0 -                              trusted lifetime loss
 #   DRAIN   0 0 0 0 -                                      supervisor cleanup
 #   PROVISION <mode> <links> <owner> <euid> <record hex>   protected bootstrap
@@ -54,6 +55,13 @@ import ../../../contrib/rclone/bend/Wire.bend as Wire
 # It returns WORKER_ADMITTED for a current running worker whose image matches
 # the signed worker pin, or CONTAINED. Only the trusted supervisor sends this
 # request. WORKER_ADMITTED carries the worker binding described below.
+# FRAME retains the delivery effect from an admitted Barrier. Matching image
+# admission makes it eligible for a separate DELIVER request after native
+# startup confirmation. The request carries the session and the reference's
+# host, incarnation, slot and generation in five little-endian words.
+# INPUT_DELIVERY returns the retained effect after a fresh authority check
+# and consumes it. Missing or mismatched bindings return DELIVERY_REFUSED.
+# Containment discards the retained effect.
 # SESSION_LOST reports SERVED with containment in the joint owner and no
 # effects. It takes no clock sample and is never decoded from a datagram.
 # For PROVISION the four numeric fields are the configuration file's
@@ -94,9 +102,14 @@ import ../../../contrib/rclone/bend/Wire.bend as Wire
 # provisioning module; today only the test module SupervisorDriverModule.bend
 # supplies one, holding the canary issuer and no role map.
 
+type Delivery is Data:
+  NoDelivery{}
+  WaitingDelivery{worker: Nat, input: HW.Ref}
+  ArmedDelivery{worker: Nat, session: Nat, input: HW.Ref}
+
 type State is Data:
   State{owner: O.Owner, authority: P.AdmissionAuthority, sequence: U32, stopped: Bool, ready: Bool,
-    launches: SR.Launches, anchor: SP.Anchor}
+    launches: SR.Launches, anchor: SP.Anchor, delivery: Delivery}
 
 type Request is Data:
   Request{operation: String, verdict: U32, role: U32, clock: U32, now: U32, argument: String}
@@ -113,18 +126,18 @@ def max_requests() -> U32:
 # Exported for tests: the interpreter state for an owner whose role map is
 # already in place. Constructing it is not authentication.
 def provisioned(owner: O.Owner, authority: P.AdmissionAuthority) -> State:
-  State{owner, authority, 0, False{}, True{}, SR.none(), SP.no_anchor()}
+  State{owner, authority, 0, False{}, True{}, SR.none(), SP.no_anchor(), NoDelivery{}}
 
 # Exported for tests: a provisioned interpreter that can admit role launches
 # for `programs`, as PROVISION would install them.
 def provisioned_with(owner: O.Owner, authority: P.AdmissionAuthority, programs: SR.Programs) -> State:
-  State{owner, authority, 0, False{}, True{}, SR.provisioned(programs), SP.no_anchor()}
+  State{owner, authority, 0, False{}, True{}, SR.provisioned(programs), SP.no_anchor(), NoDelivery{}}
 
 # Public entry point for a provisioning module: an interpreter over `state`
 # with no role map, which accepts only `PROVISION` first, and only a record
 # signed by the operator key `anchor` the module pins.
 def unprovisioned(state: LH.State, authority: P.AdmissionAuthority, anchor: SP.Anchor) -> State:
-  State{O.Owner{C.NoRoles{}, state}, authority, 0, False{}, False{}, SR.none(), anchor}
+  State{O.Owner{C.NoRoles{}, state}, authority, 0, False{}, False{}, SR.none(), anchor, NoDelivery{}}
 
 def next(step: Step) -> State:
   match step:
@@ -132,11 +145,11 @@ def next(step: Step) -> State:
 
 def ready(state: State) -> Bool:
   match state:
-    case State{_, _, _, _, +ready, _, _}: ready
+    case State{_, _, _, _, +ready, _, _, _}: ready
 
 def sequence(state: State) -> U32:
   match state:
-    case State{_, _, +sequence, _, _, _, _}: sequence
+    case State{_, _, +sequence, _, _, _, _, _}: sequence
 
 def contain_digit(contain: Bool) -> String:
   match contain:
@@ -150,17 +163,17 @@ def reply(step: Step) -> String:
 
 def stop(state: State) -> State:
   match state:
-    case State{owner, authority, sequence, _, ready, bound, anchor}:
-      State{owner, authority, sequence, True{}, ready, bound, anchor}
+    case State{owner, authority, sequence, _, ready, bound, anchor, _}:
+      State{owner, authority, sequence, True{}, ready, bound, anchor, NoDelivery{}}
 
 def advance(state: State) -> State:
   match state:
-    case State{owner, authority, sequence, stopped, ready, bound, anchor}:
-      State{owner, authority, (sequence + 1 : U32), stopped, ready, bound, anchor}
+    case State{owner, authority, sequence, stopped, ready, bound, anchor, delivery}:
+      State{owner, authority, (sequence + 1 : U32), stopped, ready, bound, anchor, delivery}
 
 def stopped(state: State) -> Bool:
   match state:
-    case State{_, _, _, +stopped, _, _, _}: stopped
+    case State{_, _, _, +stopped, _, _, _, _}: stopped
 
 def failed(state: State, outcome: String) -> Step:
   Step{stop(state), outcome, True{}, "-"}
@@ -326,19 +339,52 @@ def reply_detail(+result: O.OwnerResult) -> String:
 
 # --- Dispatch ----------------------------------------------------------------------
 
+def with_delivery(state: State, delivery: Delivery) -> State:
+  match state:
+    case State{owner, authority, sequence, stopped, ready, bound, anchor, _}:
+      State{owner, authority, sequence, stopped, ready, bound, anchor, delivery}
+
+def arming(+delivery: Delivery, result: O.OwnerResult) -> Delivery:
+  match delivery result:
+    case WaitingDelivery{+worker, +input} O.CheckedWorker{_, Some{P.Worker{id, session, ref, _, _, _, _}}}:
+      Bool.pick(Delivery, Nat.is_eq(worker, id) && HW.Ref.equal(input, ref),
+        ArmedDelivery{worker, session, input}, delivery)
+    case _ _: delivery
+
+def stage_delivery(state: State, result: O.OwnerResult, delivery: Delivery, worker: Nat, input: HW.Ref) -> Step:
+  match delivery:
+    case NoDelivery{}:
+      Step{with_delivery(state, WaitingDelivery{worker, input}), outcome_name(result), False{}, "-"}
+    case _: failed(state, "ERROR")
+
+# An admitted Barrier returns exactly one DeliverInputs effect.
+def staged(+state: State, +result: O.OwnerResult, +delivery: Delivery, effects: +List<P.Effect>) -> Step:
+  match effects:
+    case [P.DeliverInputs{worker, input}]:
+      stage_delivery(state, result, delivery, worker, input)
+    case _:
+      Step{with_delivery(state, arming(delivery, result)), outcome_name(result), False{}, reply_detail(result)}
+
+def stepped_current(+state: State, +result: O.OwnerResult, delivery: Delivery, contain: Bool) -> Step:
+  match contain:
+    case True{}:
+      Step{with_delivery(state, NoDelivery{}), outcome_name(result), True{}, reply_detail(result)}
+    case False{}:
+      staged(state, result, delivery, O.effects(result))
+
 def stepped(state: State, +owned: O.OwnerStep) -> Step:
   match state owned:
-    case State{_, authority, sequence, stopped, ready, bound, anchor} O.OwnerStep{owner, +result}:
-      Step{State{owner, authority, sequence, stopped, ready, bound, anchor}, outcome_name(result),
-        O.requires_containment(result), reply_detail(result)}
+    case State{_, authority, sequence, stopped, ready, bound, anchor, +delivery} O.OwnerStep{owner, +result}:
+      stepped_current(State{owner, authority, sequence, stopped, ready, bound, anchor, delivery},
+        result, delivery, O.requires_containment(result))
 
 def owner_of(+state: State) -> O.Owner:
   match state:
-    case State{owner, _, _, _, _, _, _}: owner
+    case State{owner, _, _, _, _, _, _, _}: owner
 
 def authority_of(+state: State) -> P.AdmissionAuthority:
   match state:
-    case State{_, authority, _, _, _, _, _}: authority
+    case State{_, authority, _, _, _, _, _, _}: authority
 
 def apply(+state: State, event: O.OwnerInput, sample: LH.ClockSample) -> Step:
   stepped(state, O.step(owner_of(state), event, sample, authority_of(state)))
@@ -366,8 +412,8 @@ def frame(+state: State, clock: U32, now: U32, argument: String) -> Step:
 
 def adopted(+state: State, adoption: SP.Adoption) -> Step:
   match state adoption:
-    case State{_, authority, sequence, stopped, _, _, anchor} SP.Adopted{owner, programs}:
-      Step{State{owner, authority, sequence, stopped, True{}, SR.provisioned(programs), anchor}, "PROVISIONED", False{}, "-"}
+    case State{_, authority, sequence, stopped, _, _, anchor, _} SP.Adopted{owner, programs}:
+      Step{State{owner, authority, sequence, stopped, True{}, SR.provisioned(programs), anchor, NoDelivery{}}, "PROVISIONED", False{}, "-"}
     case _ SP.NotAdopted{_}:
       failed(state, "PROVISION_REFUSED")
 
@@ -376,7 +422,7 @@ def owner_state(+state: State) -> LH.State:
 
 def anchor_of(+state: State) -> SP.Anchor:
   match state:
-    case State{_, _, _, _, _, _, anchor}: anchor
+    case State{_, _, _, _, _, _, anchor, _}: anchor
 
 def provision_read(+state: State, facts: SP.ConfigFacts, bytes: Maybe<&2, +List<U32>>) -> Step:
   match bytes:
@@ -388,14 +434,14 @@ def provision(+state: State, mode: U32, links: U32, owner: U32, euid: U32, argum
 
 def role_admitted(+state: State, admission: SR.Admission) -> Step:
   match state admission:
-    case State{owner, authority, sequence, stopped, ready, _, anchor} SR.RoleAdmitted{launches}:
-      Step{State{owner, authority, sequence, stopped, ready, launches, anchor}, "ROLE_ADMITTED", False{}, "-"}
+    case State{owner, authority, sequence, stopped, ready, _, anchor, delivery} SR.RoleAdmitted{launches}:
+      Step{State{owner, authority, sequence, stopped, ready, launches, anchor, delivery}, "ROLE_ADMITTED", False{}, "-"}
     case _ SR.RoleRefused{_}:
       Step{state, "ROLE_REFUSED", False{}, "-"}
 
 def launches_of(+state: State) -> SR.Launches:
   match state:
-    case State{_, _, _, _, _, launches, _}: launches
+    case State{_, _, _, _, _, launches, _, _}: launches
 
 def role_facts(+state: State, +index: U32, facts: Maybe<&2, SR.ProgramFacts>) -> Step:
   match facts:
@@ -448,6 +494,46 @@ def worker(+state: State, id: U32, read: Maybe<&2, LH.ClockSample>, bytes: Maybe
     case Some{+found}: worker_packed(state, id, read, LH.pack(found))
     case None{}: failed(state, "ERROR")
 
+def with_owner_state(state: State, current: LH.State) -> State:
+  match state:
+    case State{O.Owner{roles, _}, authority, sequence, stopped, ready, bound, anchor, delivery}:
+      State{O.Owner{roles, current}, authority, sequence, stopped, ready, bound, anchor, delivery}
+
+def delivery_matches(state: State, worker: Nat, session: Nat, input: HW.Ref) -> Bool:
+  match state:
+    case State{_, _, _, _, _, _, _, ArmedDelivery{id, bound, ref}}:
+      Nat.is_eq(id, worker) && Nat.is_eq(bound, session) && HW.Ref.equal(ref, input)
+    case _: False{}
+
+def delivery_contained(state: State, current: LH.State) -> Step:
+  Step{with_delivery(with_owner_state(state, current), NoDelivery{}), "CONTAINED", True{}, "-"}
+
+def deliver_current(+state: State, +current: LH.State, +worker: Nat, +session: Nat, +input: HW.Ref, now: Nat) -> Step:
+  run = Bool.pick(Unit -> Step, delivery_matches(state, worker, session, input),
+    x => Bool.pick(Step, O.delivery_current(current, worker, session, input, now, authority_of(state)),
+      Step{with_delivery(with_owner_state(state, current), NoDelivery{}), "INPUT_DELIVERY", False{},
+        effect_token(P.DeliverInputs{worker, input})},
+      delivery_contained(state, LH.contain_state(current))),
+    x => Step{with_owner_state(state, current), "DELIVERY_REFUSED", False{}, "-"})
+  run(Unit{})
+
+def deliver_checked(state: State, worker: Nat, session: Nat, input: HW.Ref, check: O.ClockCheck) -> Step:
+  match check:
+    case O.Current{current, now}: deliver_current(state, current, worker, session, input, now)
+    case O.ClockContained{current}: delivery_contained(state, current)
+
+def deliver_packed(+state: State, worker: U32, read: Maybe<&2, LH.ClockSample>, packed: LH.Packed) -> Step:
+  match read packed:
+    case Some{sample} LH.Packed{[session, host, incarnation, slot, generation]}:
+      deliver_checked(state, U32.to_nat(worker), U32.to_nat(session), HW.Ref{host, incarnation, slot, generation},
+        O.checked_clock(owner_state(state), sample))
+    case _ _: failed(state, "ERROR")
+
+def deliver(+state: State, worker: U32, read: Maybe<&2, LH.ClockSample>, bytes: Maybe<&2, +List<U32>>) -> Step:
+  match bytes:
+    case Some{found}: deliver_packed(state, worker, read, LH.pack(found))
+    case None{}: failed(state, "ERROR")
+
 # The drain takes no clock; the sample passed is never read by `Drain`.
 def command(+state: State, request: Request) -> Step:
   match request:
@@ -459,6 +545,8 @@ def command(+state: State, request: Request) -> Step:
       tick(state, sample(clock, now))
     case Request{"WORKER", id, 0, clock, now, argument}:
       worker(state, id, sample(clock, now), payload(argument))
+    case Request{"DELIVER", id, 0, clock, now, argument}:
+      deliver(state, id, sample(clock, now), bounded_payload(argument, 20))
     case Request{"SESSION_LOST", 0, 0, 0, 0, "-"}:
       apply(state, O.SessionLost{}, LH.UnavailableClock{})
     case Request{"DRAIN", 0, 0, 0, 0, "-"}:
