@@ -286,14 +286,17 @@ authority/policy change or treat the owner as incomplete.
 Every accepted issuer revoke, including an unrelated one, immediately returns
 a sticky whole-instance containment directive after retaining the updated
 issuer. Clock fault, expiry, unknown current state or a direct R-mode revoke
-also require containment. The native driver refuses any further worker launch when it receives that
-directive. Already registered workers remain available to the drain. The
-provisioned administrative role-launch path remains available for cleanup.
+also require containment. On a valid CONTROL containment reply, the native
+driver refuses further worker launch, signals all registered worker pidfds,
+and confirms their exit before acknowledging the reply. It retains the
+registrations for the drain and keeps the provisioned administrative role
+path available for cleanup.
 A trusted drain can then retire recorded roots using
 `HostPublication.revoke`, returning only each call's actual new `StopEffects`
 and retaining the history. Failed or incomplete drain does not reopen the
-instance. The host must synchronously contain the entire instance and correlate
-its worker lifetimes; no current adapter implements or proves that obligation.
+instance. The full host must also contain execution outside the driver's
+registered worker table, correlate lifetimes with sessions, and order all
+protected effect handoffs. Those host obligations remain open.
 Joint-mode `LINUXMON1` replies redact ordinary details and all session tables;
 FAILSTOP remains visible. The line does not carry stop identities, so a
 line-only consumer cannot operate this variant. Sampled checks also cannot

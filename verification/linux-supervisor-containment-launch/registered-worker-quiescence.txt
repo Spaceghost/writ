@@ -1,0 +1,11 @@
+PASS revoke_quiesces_all_registered_workers: workers 1 and 7 exited before return, role processes and unregistered child survived
+PASS drain_returns_worker_stop: DRAIN: DRAIN_STEP with S1
+PASS second_drain_complete: second DRAIN: DRAIN_COMPLETE, no stop
+PASS regressing_sample_contains: samples 115 then 112: CONTAINED, worker exited before return
+PASS containment_incomplete_fails_stop: invalid first pidfd fails stop, later valid worker still exits
+PASS peer_control_false_containment: REVOKE_REFUSED with containment: fail-stop, worker untouched
+PASS peer_control_missing_containment: REVOKE_APPLIED without containment: fail-stop, worker untouched
+RESULT PASS (0 failures)
+FAIL revoke_quiesces_all_registered_workers: workers 1 and 7 exited before return, role processes and unregistered child survived
+FAIL containment_incomplete_fails_stop: invalid first pidfd fails stop, later valid worker still exits
+RESULT FAIL (2 failures)

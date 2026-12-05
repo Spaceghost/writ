@@ -6,10 +6,10 @@
    This module forwards native facts and executes returned effects, nothing
    else. For one channel record it reads one clock sample and sends the
    receiver's verdict number, role word, sample and payload bytes to the
-   interpreter; it never attributes, decodes, compares times, decides
-   containment or chooses which worker stops. It executes only a returned
-   StopEffects, by SIGKILL through the pidfd the supervisor registered for that
-   worker number. Any other effect, an unregistered worker, a malformed or
+   interpreter. A valid CONTROL containment directive stops all registered
+   worker processes through their retained pidfds before success. A DRAIN
+   still applies the returned StopEffects to their exact registrations.
+   Any other effect, an unregistered worker, a malformed or
    out-of-sequence reply, or an interpreter failure is fail-stop: the driver
    marks itself failed and contained, kills the interpreter and sends nothing
    further. A reply outcome that does not belong to the operation sent is
@@ -194,8 +194,10 @@ void writ_supervisor_release(struct writ_supervisor *s);
 
 /* Forwards one classified record with a fresh clock sample. 0 when a
    well-formed reply was received (whatever its outcome), -1 on fail-stop.
-   A control reply carrying any effect is fail-stop: the owner never returns
-   one for a control message. */
+   CONTROL containment sends SIGKILL to each registered worker and waits for
+   exit, with a five-second wait budget per worker. This keeps the role
+   processes and registrations available for cleanup. An incomplete stop,
+   effect list or inconsistent containment flag is fail-stop. */
 int writ_supervisor_control(struct writ_supervisor *s, const struct writ_channel_record *record,
                             struct writ_owner_reply *reply);
 

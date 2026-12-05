@@ -1298,6 +1298,12 @@ The [worker exit deadline checks](verification/linux-supervisor-containment-laun
 exercise interrupted waits in the same native driver. All 68 checks pass.
 Restoring a full timeout on each retry fails both new checks.
 
+The [registered worker quiescence record](verification/linux-supervisor-containment-launch/README.md#registered-worker-quiescence-on-control)
+covers a valid CONTROL directive stopping both registered workers and
+retaining their registrations for drain. All 72 native supervisor checks
+pass. A first-worker-only variant fails both checks that require a later
+worker to exit.
+
 The [linear stored-approval lookup record](verification/issuance-linear-lookup/README.md)
 replaces a quadratic duplicate scan in `Issuance.find_stored` with one pass
 that returns the same answer for every list. Six direct lookup checks and two

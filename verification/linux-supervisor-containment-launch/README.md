@@ -61,3 +61,23 @@ recorded Linux host. In a build that reset the full timeout on retries,
 exactly the two new cases failed. Outside those cases the wrappers call
 the real system functions, including during the existing pidfd drain
 tests. The Bend inputs for the recorded Fedora CPU run match this change.
+
+## Registered worker quiescence on CONTROL
+
+A valid containment reply from the synthetic Bend owner now makes the
+driver send SIGKILL through each retained worker pidfd and wait for exit
+before reporting success. It retains the identities for the separate Bend
+drain and for the caller to reap. In the revoke test, workers 1 and 7 both
+exit while the two administrative roles and the unregistered test child
+stay alive. In the incomplete case the first pidfd is invalid, and the
+later worker still exits while the driver returns failure.
+
+The flag must agree with the CONTROL outcome. Both malformed peers with
+inconsistent flags fail without signaling a worker. The registered
+worker tests cover the driver boundary. Worker descendants, session
+binding, native effect handoff, and the interpreter-loss host procedure
+remain outside this coverage.
+
+All 72 native supervisor checks passed. A variant that visited only the
+first registration failed exactly the multi-worker and incomplete-stop
+checks. See [the captured cases](registered-worker-quiescence.txt).

@@ -665,9 +665,14 @@ static void ordered_revocation(void)
     check(serve(&s, &r) == 0 && is(&r, WRIT_OWNER_CONTROL_UNDECODED, 0, 0) && alive(&s.w),
           "malformed_payload_undecoded", "role 1 three-byte payload: CONTROL_UNDECODED");
 
+    int extra_clean = 0;
+    struct child extra = launch(&s.sup, 7, &extra_clean);
     command(&s.a, 'r', "A revoke");
-    check(serve(&s, &r) == 0 && is(&r, WRIT_OWNER_REVOKE_APPLIED, 1, 0) && s.sup.contained && alive(&s.w),
-          "issuer_revoke_applied", "role 1 (101) revoke 5: REVOKE_APPLIED, containment, control kills nothing");
+    check(serve(&s, &r) == 0 && is(&r, WRIT_OWNER_REVOKE_APPLIED, 1, 0) && s.sup.contained,
+          "issuer_revoke_applied", "role 1 (101) revoke 5: REVOKE_APPLIED, containment directive");
+    check(extra_clean && !alive(&s.w) && !alive(&extra) && alive(&s.a) && alive(&s.b) && alive(&s.c),
+          "revoke_quiesces_all_registered_workers", "workers 1 and 7 exited before return, role processes and unregistered child survived");
+    retire(&extra);
     check(contained_worker_launch_refused(&s), "revoked_owner_refuses_worker_launch",
           "after revoke: worker 2 refused with EPERM, worker registry and interpreter sequence unchanged");
 
@@ -727,13 +732,13 @@ static void regressing_clock(void)
     command(&s.b, 'r', "B revoke");
     int first = serve(&s, &r) == 0 && is(&r, WRIT_OWNER_REVOKE_REFUSED, 0, 0);
     command(&s.b, 'r', "B revoke again");
-    check(first && serve(&s, &r) == 0 && is(&r, WRIT_OWNER_CONTAINED, 1, 0) && alive(&s.w),
-          "regressing_sample_contains", "samples 115 then 112: second message CONTAINED");
+    check(first && serve(&s, &r) == 0 && is(&r, WRIT_OWNER_CONTAINED, 1, 0) && !alive(&s.w),
+          "regressing_sample_contains", "samples 115 then 112: CONTAINED, worker exited before return");
     check(contained_worker_launch_refused(&s), "clock_contained_owner_refuses_worker_launch",
           "after clock regression: worker 2 refused with EPERM, worker registry and interpreter sequence unchanged");
     int drained = writ_supervisor_drain(&s.sup, &r) == 0 && is(&r, WRIT_OWNER_DRAIN_STEP, 1, 1);
     int killed = reaped_by_kill(&s.w);
-    check(drained && killed, "regressing_then_drain_stops", "DRAIN after clock containment stops worker 1");
+    check(drained && killed, "regressing_then_drain_stops", "DRAIN reconciles the registered worker after clock containment");
     settle(&s.w, killed);
     end(&s);
 }
@@ -766,8 +771,27 @@ static void unregistered_worker(void)
     struct writ_owner_reply r;
     command(&s.a, 'r', "A revoke");
     int applied = serve(&s, &r) == 0 && is(&r, WRIT_OWNER_REVOKE_APPLIED, 1, 0);
-    check(applied && writ_supervisor_drain(&s.sup, &r) == -1 && r.stops == 1 && s.sup.failed && alive(&s.w),
-          "unregistered_worker_fail_stop", "S1 for an unregistered worker: fail-stop, nothing signalled");
+    check(applied && !alive(&s.w) && writ_supervisor_drain(&s.sup, &r) == -1 && r.stops == 1 && s.sup.failed,
+          "unregistered_worker_fail_stop", "worker 9 quiesced by containment, S1 still refused as an unknown registration");
+    end(&s);
+}
+
+static void incomplete_containment(void)
+{
+    const struct writ_clock_sample samples[] = { at(111) };
+    struct scenario s;
+    begin(&s, samples, 1);
+    int extra_clean = 0;
+    struct child extra = launch(&s.sup, 7, &extra_clean);
+    s.sup.worker[0].pidfd = -1;
+    command(&s.a, 'r', "A revoke with invalid local pidfd");
+    struct writ_owner_reply r;
+    int failed = serve(&s, &r) == -1;
+    s.sup.worker[0].pidfd = s.w.pidfd;
+    check(failed && is(&r, WRIT_OWNER_REVOKE_APPLIED, 1, 0) && s.sup.failed && s.sup.contained &&
+          extra_clean && !alive(&extra) && alive(&s.w),
+          "containment_incomplete_fails_stop", "invalid first pidfd fails stop, later valid worker still exits");
+    retire(&extra);
     end(&s);
 }
 
@@ -1148,7 +1172,7 @@ static int peer_fails_stop(char sender, uint32_t role_seen, int drain, const cha
     if (drain) {
         failed = writ_supervisor_drain(&s.sup, &r) == -1;
     } else {
-        if (role_seen == 3) s.sup.roles.role[1].index = 3; /* B registered as role 3 */
+        if (sender == 'b') s.sup.roles.role[1].index = role_seen;
         command(from, 'r', "peer send");
         failed = serve(&s, &r) == -1;
     }
@@ -1220,6 +1244,8 @@ static void malformed_peer(void)
     peer_fails_stop('a', 1, 0, "peer_wrong_operation_outcome", "SERVED for CONTROL: fail-stop, interpreter killed");
     peer_fails_stop('b', 2, 0, "peer_control_effect", "control reply with S1: fail-stop, no worker signalled");
     peer_fails_stop('b', 3, 0, "peer_interpreter_error", "interpreter ERROR: fail-stop, interpreter killed");
+    peer_fails_stop('b', 4, 0, "peer_control_false_containment", "REVOKE_REFUSED with containment: fail-stop, worker untouched");
+    peer_fails_stop('b', 5, 0, "peer_control_missing_containment", "REVOKE_APPLIED without containment: fail-stop, worker untouched");
     peer_fails_stop('a', 0, 1, "peer_drain_wrong_outcome", "REVOKE_APPLIED for DRAIN: fail-stop, no worker signalled");
 }
 
@@ -1355,6 +1381,7 @@ int main(int argc, char **argv)
     regressing_clock();
     expired_and_unavailable();
     unregistered_worker();
+    incomplete_containment();
     interpreter_loss();
     malformed_peer();
 

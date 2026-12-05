@@ -432,6 +432,8 @@ int writ_supervisor_provision(struct writ_supervisor *s, int dirfd, const char *
     return 0;
 }
 
+static int contain_workers(struct writ_supervisor *s);
+
 int writ_supervisor_control(struct writ_supervisor *s, const struct writ_channel_record *record,
                             struct writ_owner_reply *reply)
 {
@@ -441,7 +443,13 @@ int writ_supervisor_control(struct writ_supervisor *s, const struct writ_channel
     size_t length = writ_owner_format_control(record, s->clock(s->clock_context), frame);
     if (!length) return fail_stop(s);
     if (call(s, frame, length, reply, control_outcome)) return -1;
-    if (reply->stops) return fail_stop(s);
+    int containment_outcome = reply->outcome == WRIT_OWNER_REVOKE_APPLIED ||
+                              reply->outcome == WRIT_OWNER_CONTAINED;
+    if (reply->stops || reply->contain != containment_outcome) {
+        errno = EPROTO;
+        return fail_stop(s);
+    }
+    if (reply->contain && contain_workers(s)) return fail_stop(s);
     return 0;
 }
 
@@ -654,6 +662,26 @@ int writ_owner_wait_worker_exit(int pidfd)
     return -1;
 }
 
+static int signal_worker_exit(int pidfd)
+{
+    if (syscall(SYS_pidfd_send_signal, pidfd, SIGKILL, NULL, 0) && errno != ESRCH)
+        return -1;
+    return 0;
+}
+
+/* Apply the accepted instance directive to its registered worker processes.
+   Send every signal before waiting. Keep the pidfds and their policy
+   identities for the independent drain and for the caller to reap. */
+static int contain_workers(struct writ_supervisor *s)
+{
+    int failed = 0;
+    for (size_t i = 0; i < s->workers; ++i)
+        if (signal_worker_exit(s->worker[i].pidfd)) failed = 1;
+    for (size_t i = 0; i < s->workers; ++i)
+        if (writ_owner_wait_worker_exit(s->worker[i].pidfd)) failed = 1;
+    return failed ? -1 : 0;
+}
+
 /* Signals the worker and acknowledges the stop only once its pidfd reports
    exit, within STOP_WAIT_MILLISECONDS. A worker that does not exit in time
    (for example blocked uninterruptibly) is a failed stop. The child is not
@@ -662,9 +690,9 @@ static int stop_worker(struct writ_supervisor *s, uint32_t worker)
 {
     for (size_t i = 0; i < s->workers; ++i) {
         if (s->worker[i].worker != worker) continue;
-        if (syscall(SYS_pidfd_send_signal, s->worker[i].pidfd, SIGKILL, NULL, 0) && errno != ESRCH)
-            return -1;
-        return writ_owner_wait_worker_exit(s->worker[i].pidfd);
+        int pidfd = s->worker[i].pidfd;
+        if (signal_worker_exit(pidfd)) return -1;
+        return writ_owner_wait_worker_exit(pidfd);
     }
     return -1;
 }

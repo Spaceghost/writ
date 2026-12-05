@@ -352,6 +352,17 @@ Bend wire test preserves provisioned administrative role launch for cleanup.
 Synchronous whole-instance containment and native session binding still
 need an enforcing host. See [the scoped run](../../verification/linux-supervisor-containment-launch/README.md).
 
+### Worker quiescence on a containment reply
+
+The native driver confirms exit of the registered worker processes before
+it acknowledges a valid CONTROL containment reply. It signals every
+retained worker pidfd before waiting and preserves the registrations for
+the separate Bend drain. The multi-worker case leaves the administrative
+roles and an unregistered child alive. The failure case supplies an invalid
+first pidfd and verifies that a later valid worker still exits and the call
+fails. Inconsistent containment flags fail without applying a worker stop.
+See the [native evidence](../../verification/linux-supervisor-containment-launch/README.md#registered-worker-quiescence-on-control).
+
 ### Worker exit deadline
 
 Each stop uses a five-second exit wait. Poll interruptions consume that
