@@ -319,7 +319,11 @@ and verifies that the same result cannot be collected twice. With the budget
 reduced by one byte, the supervisor discards the partial staging file and
 returns `EFBIG`. Killing the worker after the first staged bytes exercises
 lifetime-loss containment and confirms that it discards the partial file.
-The fixture uses synthetic authority and stops at staging.
+After closing stdout, the supervisor submits the sealed file's digest on
+the private `SEAL_RESULT` command. Bend records it under the worker number
+and host incarnation before the broker can collect the file. The fixture
+uses synthetic authority and exercises artifact registration. Durable
+publication is a separate open integration step.
 
 The privileged fixture uses the Linux kernel's cgroup v2 delegation and
 Landlock ABI 9. The harness creates its own launcher leaf within the delegated
@@ -330,8 +334,8 @@ Debian 12 userspace with GCC 12, Node 18 and systemd 252 passed the channel
 and supervisor tests and all 50 privileged checks on the Fedora host's
 Linux `7.1.10-200.fc44.x86_64` kernel. The receiver and its test share the
 Linux `SCM_PIDFD` value for builds with older libc headers.
-With the three result-staging checks included, both userspaces passed all
-53 privileged checks on that kernel.
+With artifact registration enabled, both userspaces passed all 53 privileged
+checks on that kernel, including collection of the large registered result.
 The sealed descriptor handoff passed all 50 privileged checks in Fedora 44
 and Debian 12 userspace on that kernel. The earlier socket creation probe
 failed before delivery when rebuilt with the filter that allowed new sockets.

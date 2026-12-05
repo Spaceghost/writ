@@ -1588,7 +1588,7 @@ static int check_result_bytes(struct writ_worker_result result)
     int seals = fcntl(result.file, F_GET_SEALS);
     const int required = F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL;
     return got == 0 && offset == INPUT_FIXTURE_BYTES && result.length == offset &&
-           memcmp(digest, result.digest, sizeof digest) == 0 && seals >= 0 && (seals & required) == required &&
+           result.object == 1 && result.version == 1 && memcmp(digest, result.digest, sizeof digest) == 0 && seals >= 0 && (seals & required) == required &&
            write(result.file, "x", 1) < 0 && errno == EBADF;
 }
 

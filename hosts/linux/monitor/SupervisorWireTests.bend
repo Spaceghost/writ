@@ -347,6 +347,41 @@ def worker_start_argument_refused(+s: JO.Stages) -> Bool:
 def worker_start_is_private(+s: JO.Stages) -> Bool:
   worker_start_payload_denied(s) && worker_start_role_refused(s) && worker_start_argument_refused(s)
 
+def seal_frame(now: String, binding: String) -> String:
+  frame("SEAL_RESULT", "1", "0", "0", now, binding ++ worker_digest())
+
+def delivered_wire(s: JO.Stages) -> SW.State:
+  +barrier = {SW.dispatch(pinned_wire(JO.stage_issued(s)), delivery_frame(delivery_ref())) : SW.Step}
+  +start = {SW.dispatch(SW.next(barrier), input_worker_start(fixture_ids())) : SW.Step}
+  SW.next(SW.dispatch(SW.next(start), handoff("111", handoff_ref())))
+
+def exact_artifact(found: P.SealLookup) -> Bool:
+  match found:
+    case P.OneSeal{P.Sealed{worker, object, version, digest}}:
+      Nat.is_eq(worker, 1n) && Nat.is_eq(object, 1n) && Nat.is_eq(version, 1n)
+        && T.CodeId.equal(digest, T.CodeId{1, 2, 3, 4, 5, 6, 7, 8})
+    case _: False{}
+
+def result_matches(+sealed: SW.Step) -> Bool:
+  +state = {SW.next(sealed) : SW.State}
+  String.eq(SW.reply(sealed), line("4", "RESULT_SEALED", "0", "-"))
+    && exact_artifact(P.seal_at(P.seals(LH.portable(SW.owner_state(state))), 1n))
+    && String.eq(SW.reply(SW.dispatch(state, seal_frame("112", handoff_ref()))), line("5", "RESULT_REFUSED", "0", "-"))
+
+def result_seal(s: JO.Stages) -> Bool:
+  result_matches(SW.dispatch(delivered_wire(s), seal_frame("112", handoff_ref())))
+
+def result_wrong_binding(s: JO.Stages) -> Bool:
+  String.eq(run(delivered_wire(s), [
+    seal_frame("112", "020000003c000000010000000100000001000000"),
+    seal_frame("112", "010000003c000000010000000100000002000000"),
+    seal_frame("112", handoff_ref())]),
+    line("4", "RESULT_REFUSED", "0", "-") ++ line("5", "RESULT_REFUSED", "0", "-") ++ line("6", "RESULT_SEALED", "0", "-"))
+
+def result_expiry(s: JO.Stages) -> Bool:
+  String.eq(run(delivered_wire(s), [seal_frame("120", handoff_ref()), drain()]),
+    line("4", "CONTAINED", "1", "-") ++ line("5", "DRAIN_STEP", "1", "S1"))
+
 def wire_checks(+s: JO.Stages) -> IO(Unit):
   do IO<Unit>:
     Test.check(issuer_sequence(s), "SupervisorWire refused, applied and drained revoke replies in sequence")
@@ -384,7 +419,10 @@ def wire_checks(+s: JO.Stages) -> IO(Unit):
     Test.check(worker_start_requires_pin(s), "SupervisorWire contains a worker launch without a provisioned image pin")
     Test.check(worker_start_matches_pin(s), "SupervisorWire contains when the measured worker image differs from the pin")
     Test.check(worker_start_is_private(s), "SupervisorWire worker activation rejects channel claims and extra fields")
-    IO.print("SupervisorWire: 33 checks passed")
+    Test.check(result_seal(s), "SupervisorWire records the exact result digest once with no effect")
+    Test.check(result_wrong_binding(s), "SupervisorWire refuses result registration on another session or generation")
+    Test.check(result_expiry(s), "SupervisorWire denies result registration after expiry and preserves drain")
+    IO.print("SupervisorWire: 36 checks passed")
 
 def main() -> IO(Unit):
   wire_checks(JO.owner_stages())

@@ -60,6 +60,8 @@ static const char *const outcome_names[] = {
     [WRIT_OWNER_WORKER_ADMITTED] = "WORKER_ADMITTED",
     [WRIT_OWNER_INPUT_DELIVERY] = "INPUT_DELIVERY",
     [WRIT_OWNER_DELIVERY_REFUSED] = "DELIVERY_REFUSED",
+    [WRIT_OWNER_RESULT_SEALED] = "RESULT_SEALED",
+    [WRIT_OWNER_RESULT_REFUSED] = "RESULT_REFUSED",
 };
 
 struct writ_clock_sample writ_clock_boottime(void *unused)
@@ -1793,16 +1795,65 @@ static void discard_worker_result(struct writ_supervisor *s, size_t index)
     explicit_bzero(&s->worker[index].result_hash, sizeof s->worker[index].result_hash);
 }
 
+static int seal_result_outcome(enum writ_owner_outcome outcome)
+{
+    return outcome == WRIT_OWNER_RESULT_SEALED || outcome == WRIT_OWNER_RESULT_REFUSED ||
+           outcome == WRIT_OWNER_CONTAINED;
+}
+
+static int register_result(struct writ_supervisor *s, size_t index, const unsigned char digest[32])
+{
+    if (delivery_lifetimes(s) || delivery_worker_identity(s, index)) return -1;
+    const struct writ_worker_activation binding = s->worker[index].activation;
+    struct writ_clock_sample sample = s->clock(s->clock_context);
+    if ((unsigned int)sample.kind > WRIT_CLOCK_OVERFLOW) { errno = EPROTO; return fail_stop(s); }
+    uint32_t now = sample.kind == WRIT_CLOCK_READING ? sample.now : 0;
+    const uint32_t words[] = { binding.session, binding.host, binding.incarnation, binding.slot, binding.generation };
+    unsigned char wire[sizeof words + 32];
+    for (size_t i = 0; i < sizeof words / sizeof words[0]; ++i)
+        little_endian_word(wire + 4 * i, words[i]);
+    for (size_t i = 0; i < 32; i += 4) {
+        uint32_t word = (uint32_t)digest[i] << 24 | (uint32_t)digest[i + 1] << 16 |
+                        (uint32_t)digest[i + 2] << 8 | (uint32_t)digest[i + 3];
+        little_endian_word(wire + sizeof words + i, word);
+    }
+    char frame[164];
+    int prefix = snprintf(frame, sizeof frame, "LINUXSUP1\tSEAL_RESULT\t%" PRIu32 "\t0\t%u\t%" PRIu32 "\t",
+                          binding.worker, (unsigned int)sample.kind, now);
+    if (prefix < 0 || (size_t)prefix + 2 * sizeof wire + 1 > sizeof frame) {
+        errno = EPROTO;
+        return fail_stop(s);
+    }
+    size_t used = append_hex(frame, (size_t)prefix, wire, sizeof wire);
+    struct writ_owner_reply reply;
+    if (call(s, frame, used, &reply, seal_result_outcome)) return -1;
+    if (reply.stops || reply.contain != (reply.outcome == WRIT_OWNER_CONTAINED)) {
+        errno = EPROTO;
+        return fail_stop(s);
+    }
+    if (reply.contain && apply_control_reply(s, &reply)) return -1;
+    if (reply.outcome != WRIT_OWNER_RESULT_SEALED) { errno = EACCES; return -1; }
+    if (sample.kind != WRIT_CLOCK_READING) { errno = EPROTO; return fail_stop(s); }
+    return delivery_lifetimes(s) || delivery_worker_identity(s, index) ? -1 : 0;
+}
+
 static int finish_worker_result(struct writ_supervisor *s, size_t index, struct writ_worker_result *result)
 {
     int staged = s->worker[index].result_file;
     const int seals = F_SEAL_WRITE | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL;
-    struct writ_worker_result complete = { .length = s->worker[index].result_length };
+    const struct writ_worker_activation binding = s->worker[index].activation;
+    struct writ_worker_result complete = { .object = binding.worker, .version = binding.incarnation,
+                                           .length = s->worker[index].result_length };
     if (fcntl(staged, F_ADD_SEALS, seals)) return -1;
-    if (delivery_lifetimes(s) || delivery_worker_identity(s, index)) return -1;
     writ_sha256_final(&s->worker[index].result_hash, complete.digest);
     complete.file = open_sealed_file(staged);
     if (complete.file < 0) return -1;
+    if (register_result(s, index, complete.digest)) {
+        int saved = errno;
+        close(complete.file);
+        errno = saved;
+        return -1;
+    }
     *result = complete;
     return 1;
 }

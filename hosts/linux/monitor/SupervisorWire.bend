@@ -4,7 +4,9 @@ import ./SupervisorProvision.bend as SP
 import ./SupervisorRoleLaunch.bend as SR
 import ./LocalChannel.bend as C
 import ./LinuxHost.bend as LH
+import ./LinuxJointAuthority.bend as JA
 import ../../../HostPrimitives.bend as P
+import ../../../HostPublication.bend as H
 import ../../../HostWire.bend as HW
 import ../../../Transfer.bend as T
 import ../../../contrib/rclone/bend/Wire.bend as Wire
@@ -46,6 +48,7 @@ import ../../../contrib/rclone/bend/Wire.bend as Wire
 #   WORKER  <id> 0 <clock> <now> <digest hex>           prepared worker request
 #   INPUT_WORKER <id> 0 <clock> <now> <facts hex>        prepared input worker
 #   DELIVER <id> 0 <clock> <now> <binding hex>          input handoff request
+#   SEAL_RESULT <id> 0 <clock> <now> <facts hex>      sealed worker result
 #   SESSION_LOST 0 0 0 0 -                              trusted lifetime loss
 #   DRAIN   0 0 0 0 -                                      supervisor cleanup
 #   PROVISION <mode> <links> <owner> <euid> <record hex>   protected bootstrap
@@ -66,6 +69,12 @@ import ../../../contrib/rclone/bend/Wire.bend as Wire
 # after matching the currently authorized manifest to the signed input pin.
 # It consumes the effect. Missing or mismatched bindings return DELIVERY_REFUSED.
 # Containment discards the retained effect.
+# SEAL_RESULT appends eight SHA-256 words to the five DELIVER binding
+# words, all little-endian. The driver reports it after the private result
+# pipe reaches EOF and the kernel seals the exact staged file. The owner
+# checks current execute authority on that worker, session and reference
+# before registering (worker, incarnation, digest) through HostPublication.
+# RESULT_SEALED and RESULT_REFUSED carry no effects.
 # SESSION_LOST reports SERVED with containment in the joint owner and no
 # effects. It takes no clock sample and is never decoded from a datagram.
 # For PROVISION the four numeric fields are the configuration file's
@@ -584,6 +593,46 @@ def deliver(+state: State, worker: U32, read: Maybe<&2, LH.ClockSample>, bytes: 
     case Some{found}: deliver_packed(state, worker, read, LH.pack(found))
     case None{}: failed(state, "ERROR")
 
+# The driver sends this only after collecting its own worker's private pipe
+# and sealing the file. The worker cannot supply its identity or digest through
+# a control datagram. The host-local artifact key is (worker, incarnation).
+def sealed_result(+state: State, +current: LH.State, step: P.Step) -> Step:
+  match current step:
+    case LH.State{_, records, clock, joint} P.Admitted{portable, []}:
+      Step{with_owner_state(state, LH.State{portable, records, clock, joint}), "RESULT_SEALED", False{}, "-"}
+    case _ _:
+      Step{with_owner_state(state, current), "RESULT_REFUSED", False{}, "-"}
+
+def seal_current(+state: State, +current: LH.State, +worker: Nat, +session: Nat, +input: HW.Ref,
+    digest: T.CodeId, +now: Nat) -> Step:
+  +portable = {LH.portable(current) : P.State}
+  +revision = {P.revision(portable) : Nat}
+  choose = Bool.pick(Unit -> Step, JA.counter_room(revision),
+    x => Bool.pick(Unit -> Step,
+      Maybe.is_some(&2, T.Objects, O.authorized_input_manifest(current, worker, session, input, now, authority_of(state))),
+      y => sealed_result(state, current, H.seal(portable, revision,
+        H.ArtifactFact{worker, worker, LH.current_incarnation(current), digest, 0n, 0n, 0n}, now)),
+      y => Step{with_owner_state(state, current), "RESULT_REFUSED", False{}, "-"})(Unit{}),
+    x => delivery_contained(state, LH.contain_state(current)))
+  choose(Unit{})
+
+def seal_checked(state: State, worker: Nat, session: Nat, input: HW.Ref, digest: T.CodeId, check: O.ClockCheck) -> Step:
+  match check:
+    case O.Current{current, now}: seal_current(state, current, worker, session, input, digest, now)
+    case O.ClockContained{current}: delivery_contained(state, current)
+
+def seal_packed(+state: State, worker: U32, read: Maybe<&2, LH.ClockSample>, packed: LH.Packed) -> Step:
+  match read packed:
+    case Some{sample} LH.Packed{[session, host, incarnation, slot, generation, a, b, c, d, e, f, g, h]}:
+      seal_checked(state, U32.to_nat(worker), U32.to_nat(session), HW.Ref{host, incarnation, slot, generation},
+        T.CodeId{a, b, c, d, e, f, g, h}, O.checked_clock(owner_state(state), sample))
+    case _ _: failed(state, "ERROR")
+
+def seal_result(+state: State, worker: U32, read: Maybe<&2, LH.ClockSample>, bytes: Maybe<&2, +List<U32>>) -> Step:
+  match bytes:
+    case Some{found}: seal_packed(state, worker, read, LH.pack(found))
+    case None{}: failed(state, "ERROR")
+
 # The drain takes no clock; the sample passed is never read by `Drain`.
 def command(+state: State, request: Request) -> Step:
   match request:
@@ -599,6 +648,8 @@ def command(+state: State, request: Request) -> Step:
       input_worker(state, id, sample(clock, now), bounded_payload(argument, 40))
     case Request{"DELIVER", id, 0, clock, now, argument}:
       deliver(state, id, sample(clock, now), bounded_payload(argument, 20))
+    case Request{"SEAL_RESULT", id, 0, clock, now, argument}:
+      seal_result(state, id, sample(clock, now), bounded_payload(argument, 52))
     case Request{"SESSION_LOST", 0, 0, 0, 0, "-"}:
       apply(state, O.SessionLost{}, LH.UnavailableClock{})
     case Request{"DRAIN", 0, 0, 0, 0, "-"}:

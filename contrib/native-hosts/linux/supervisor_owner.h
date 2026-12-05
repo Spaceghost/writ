@@ -96,7 +96,9 @@ enum writ_owner_outcome {
     WRIT_OWNER_CLOCK_CURRENT,
     WRIT_OWNER_WORKER_ADMITTED,
     WRIT_OWNER_INPUT_DELIVERY,
-    WRIT_OWNER_DELIVERY_REFUSED
+    WRIT_OWNER_DELIVERY_REFUSED,
+    WRIT_OWNER_RESULT_SEALED,
+    WRIT_OWNER_RESULT_REFUSED
 };
 
 struct writ_worker_input_ref {
@@ -122,6 +124,7 @@ struct writ_owner_reply {
 
 struct writ_worker_result {
     int file;                            /* owned, read-only sealed staging file */
+    uint32_t object, version;            /* host-local artifact key registered in Bend */
     uint64_t length;
     unsigned char digest[32];
 };
@@ -274,7 +277,7 @@ int writ_supervisor_launch_transform_worker(struct writ_supervisor *s, uint32_t 
 
 /* Stages up to one buffer from the bound worker after its input handoff.
    Returns 0 while incomplete, 1 with an owned sealed file and SHA-256 on
-   pipe EOF, or -1 on failure. Only 1 writes `result`. A local staging error
+   pipe EOF and Bend's artifact registration, or -1 on failure. Only 1 writes `result`. A local staging error
    discards the partial bytes and closes the pipe. The worker must close
    stdout while still live. The trusted caller uses these bytes as input to
    artifact verification. This API never returns a publication effect. */

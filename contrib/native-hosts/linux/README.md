@@ -165,9 +165,12 @@ A transform worker can read an 8 MiB input and write a same-size result
 to stdout. The transform launcher gives stdout a private pipe, and the
 supervisor event loop drains bounded buffers into a non-executable memory
 file with a caller-configured byte limit. The worker closes stdout and
-stays alive while the supervisor seals the file and hands the trusted broker
-a read-only descriptor, length and digest. Publication still requires the
-separate durable commit path.
+stays alive while the supervisor seals the file. The private
+`SEAL_RESULT` request checks the worker's current authority with Bend and
+records the digest under the worker number and host incarnation. The
+trusted broker receives a read-only descriptor, length, digest and artifact
+key only after registration. Publication still requires the durable commit
+path.
 
 Host events record the observed kernel identity, actor match, operation, handle,
 status and fixed reason code. They contain no raw filename or payload. Their
