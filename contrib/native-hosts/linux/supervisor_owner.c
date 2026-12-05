@@ -219,6 +219,32 @@ static _Noreturn void child_failed(int status)
     _exit(127);
 }
 
+/* Migration requires write permission on the common ancestor. Check each
+   possible common ancestor in this mount using the worker's final identity. */
+static int worker_migration_controls_protected(int group)
+{
+    const struct open_how how = { .flags = O_PATH | O_DIRECTORY | O_CLOEXEC, .resolve = RESOLVE_NO_XDEV };
+    int current = group;
+    int protected = 0;
+    for (;;) {
+        if (syscall(SYS_faccessat2, current, "cgroup.procs", W_OK, AT_EACCESS) == 0 || errno != EACCES ||
+            syscall(SYS_faccessat2, current, "cgroup.threads", W_OK, AT_EACCESS) == 0 || errno != EACCES) break;
+        int parent = (int)syscall(SYS_openat2, current, "..", &how, sizeof how);
+        if (parent < 0) { protected = errno == EXDEV; break; }
+        struct stat here, above;
+        int known = !fstat(current, &here) && !fstat(parent, &above);
+        if (!known || here.st_ino == above.st_ino) {
+            close(parent);
+            protected = known;
+            break;
+        }
+        if (current != group) close(current);
+        current = parent;
+    }
+    if (current != group) close(current);
+    return protected;
+}
+
 /* In the child between clone3 and execve: only async-signal-safe calls.
    Every signal is still blocked (see spawn_child), so no handler inherited
    from the supervisor runs before the dispositions are reset. */
@@ -244,6 +270,7 @@ static _Noreturn void exec_child(pid_t parent, const char *path, char *const arg
            after rearming it, even if another thread has become our parent. */
         struct pollfd launcher = { .fd = worker->parent_thread, .events = POLLIN };
         if (poll(&launcher, 1, 0) != 0) child_failed(status);
+        if (!worker_migration_controls_protected(worker->group)) child_failed(status);
     }
     sigset_t none;
     sigemptyset(&none);

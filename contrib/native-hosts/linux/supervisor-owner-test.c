@@ -1068,7 +1068,7 @@ static _Noreturn void identity_worker(const char *target)
     for (;;) pause();
 }
 
-static int identity_owner(char **args)
+static int identity_owner(char **args, const char *writable)
 {
     node = args[0]; bridge = args[1]; module = args[2]; fake = args[3];
     make_records();
@@ -1096,9 +1096,14 @@ static int identity_owner(char **args)
     s.w = (struct child){ pidfd, -1, 1 };
     siginfo_t info;
     if (waitid(P_PIDFD, (id_t)pidfd, &info, WSTOPPED | WEXITED | WNOWAIT)) die("wait isolated worker probe");
-    check(info.si_code == CLD_STOPPED && group_members(group) == 1 && group_members(target) == 0,
-          "worker_identity_denies_cgroup_controls", "dedicated credentials and no inherited handles deny the sibling migration controls");
-    if (info.si_code != CLD_STOPPED) fprintf(stderr, "isolated worker probe exit %d\n", info.si_status);
+    if (writable) {
+        check(info.si_code == CLD_EXITED && info.si_status == 127 && group_members(group) == 0 && group_members(target) == 0,
+              "worker_identity_refuses_writable_ancestor", writable);
+    } else {
+        check(info.si_code == CLD_STOPPED && group_members(group) == 1 && group_members(target) == 0,
+              "worker_identity_denies_cgroup_controls", "dedicated credentials and no inherited handles deny the sibling migration controls");
+        if (info.si_code != CLD_STOPPED) fprintf(stderr, "isolated worker probe exit %d\n", info.si_status);
+    }
     end(&s);
     close(group);
     close(target);
@@ -1817,7 +1822,8 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--role")) role_main();
     if (argc == 7 && !strcmp(argv[1], "--crash-owner")) crash_owner(argv + 2);
     if (argc == 3 && !strcmp(argv[1], "--identity-worker")) identity_worker(argv[2]);
-    if (argc == 8 && !strcmp(argv[1], "--identity-owner")) return identity_owner(argv + 2);
+    if (argc == 8 && !strcmp(argv[1], "--identity-owner")) return identity_owner(argv + 2, NULL);
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-refuses-migration")) return identity_owner(argv + 2, argv[8]);
     setvbuf(stdout, NULL, _IOLBF, 0);
     alarm(TIMEOUT_SECONDS);
     if (argc < 5 || argc > 8 || argv[1][0] != '/' || argv[2][0] != '/' ||

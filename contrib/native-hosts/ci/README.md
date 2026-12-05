@@ -68,6 +68,7 @@ GitHub retires its pinned runner version.
 | --- | --- |
 | `install-guest.sh` | Native CI packaging only; installs tools in the bounded guest, creates UID 1000 without sudo, and leaves no registered runner or GitHub credential in the base |
 | `check-supervisor-cgroup.sh` | Runs the owned-process suite as the guest runner in a disposable systemd service, with one fresh cgroup per containment case |
+| `check-supervisor-identity.sh` | Runs the separate privileged identity fixture in a disposable Fedora guest, including a worker refused before exec when its cgroup delegation is unsafe |
 | `incus-runner.sh` | Controller-only lifecycle: serial clone, start, one-use registration via stdin, execution, runner deregistration and guest deletion; no Writ decisions |
 | `writ-incus-runner.service` | User service on the controller; restarts after failure and serializes supervisors with a lock |
 | `.github/workflows/writ-fedora.yml` | Read-only repository token; master pushes and master dispatches only; CPU/model/transport/proof checks and retained logs |

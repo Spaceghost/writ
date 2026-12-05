@@ -282,3 +282,14 @@ both write opens and remains empty. The usual Fedora CI suite uses the
 unprivileged runner and exercises the original launch path.
 The identity fixture passed in a disposable Fedora 44 guest. The native
 GCC build and synthetic retirement-error suite passed in that guest.
+
+Run `bash contrib/native-hosts/ci/check-supervisor-identity.sh OWNER_TEST
+NODE BRIDGE MODULE FAKE` as guest root to reproduce the protected fixture
+and both deliberately misconfigured cases. The harness creates and owns
+the test subtrees. In each negative case the leaf is protected and one
+different migration control on the common ancestor is writable by the
+worker UID. The child exits with status 127 before running the worker
+program. This checks the supplied mount at launch time. Other mounted
+views and later permission changes remain host responsibilities.
+The protected case and both refusals passed with the harness in a fresh
+Fedora 44 guest.

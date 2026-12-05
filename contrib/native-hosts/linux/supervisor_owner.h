@@ -157,7 +157,9 @@ int writ_supervisor_set_worker_cgroup(struct writ_supervisor *s, int dirfd);
    reserve the identity for the worker and keep cgroup migration controls
    unwritable by it. The child clears supplementary groups and capabilities,
    enables no_new_privs, restores its parent-death signal and checks the
-   original launch thread through a thread pidfd. It inherits no descriptors.
+   original launch thread through a thread pidfd. It also rejects writable
+   migration controls on its cgroup and ancestors in the supplied mount.
+   It inherits no descriptors.
    Setup failure exits the child with status 127 before executing the program. */
 int writ_supervisor_set_worker_identity(struct writ_supervisor *s, uid_t uid, gid_t gid);
 

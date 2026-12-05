@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Run in a disposable Fedora guest with fixture UID and GID 1001 reserved.
+set -euo pipefail
+
+if (( $# != 5 || EUID != 0 )); then
+  echo "usage: $0 OWNER_TEST NODE BRIDGE MODULE FAKE (as root in a disposable guest)" >&2
+  exit 2
+fi
+
+exec systemd-run --wait --pipe --collect --property=Delegate=yes --property=KillMode=control-group --property=TasksMax=30 \
+  --property=RuntimeMaxSec=60s --setenv="TMPDIR=${TMPDIR:?Set TMPDIR to the test build directory}" \
+  bash -se -- "$@" <<'BASH'
+set -euo pipefail
+export TMP="$TMPDIR" TEMP="$TMPDIR"
+IFS=: read -r hierarchy controllers relative </proc/self/cgroup
+[[ $hierarchy == 0 && -z $controllers && $relative == /* && $relative != / ]]
+root="/sys/fs/cgroup$relative"
+owner=$1
+shift
+
+for control in protected cgroup.procs cgroup.threads; do
+  parent="$root/writ-$control"
+  worker="$parent/worker"
+  target="$parent/target"
+  mkdir "$parent" "$worker" "$target"
+  if [[ $control == protected ]]; then
+    "$owner" --identity-owner "$@" "$worker" "$target"
+  else
+    chown 1001:1001 "$parent/$control"
+    "$owner" --identity-owner-refuses-migration "$@" "$worker" "$target" "$control"
+  fi
+  rmdir "$worker" "$target" "$parent"
+done
+BASH
