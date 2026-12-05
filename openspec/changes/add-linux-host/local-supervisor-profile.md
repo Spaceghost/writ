@@ -344,11 +344,15 @@ thread's pidfd. It starts a new session and closes inherited descriptors
 on exec. Before execution it checks `cgroup.procs` and `cgroup.threads`
 on the supplied group and each ancestor in the same mount under the final
 worker credentials, and exits if write denial cannot be confirmed.
-The host sets finite `pids.max`, `memory.max` and `memory.swap.max` in
-the worker cgroup. The task and memory limits must be positive. A zero
-swap limit disables worker swap. The prelude verifies these controls using
-the worker's final credentials and requires read access and write denial
-before reporting readiness. It also
+The host sets finite `pids.max`, `memory.max`, `memory.swap.max` and
+`cpu.max` in the worker cgroup. The task and memory limits and the CPU
+quota and period must be positive. A zero swap limit disables worker
+swap. The prelude verifies these controls and `cpu.max.burst` using the
+worker's final credentials and requires read access and write denial
+before reporting readiness. It resets inherited scheduling to
+`SCHED_OTHER` and clears the realtime priority allowance. The host uses a
+scheduler that applies cgroup CPU bandwidth limits to this policy.
+The child also
 requires Landlock ABI 9 with the pathname Unix socket right and signal
 scope enabled. Each launch gets its own domain. Pathname sockets created
 outside the domain are inaccessible, and the worker can send signals only

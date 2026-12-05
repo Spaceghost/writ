@@ -159,10 +159,12 @@ int writ_supervisor_set_worker_cgroup(struct writ_supervisor *s, int dirfd);
    supplying the worker cgroup and before launching workers. The host must
    reserve the identity for the worker and keep cgroup migration controls
    unwritable by it. Dedicated launch requires finite worker cgroup limits
-   for tasks (pids.max), memory (memory.max) and swap (memory.swap.max).
-   The task and memory limits must be positive. The worker can read these
-   controls and cannot write them. The host sets and maintains the limits
-   and grants the launcher permission to create network and IPC namespaces.
+   for tasks (pids.max), memory (memory.max), swap (memory.swap.max) and
+   CPU bandwidth (cpu.max). The task, memory, CPU quota and CPU period
+   must be positive. The worker can read these controls and cpu.max.burst,
+   and cannot write them. It starts under SCHED_OTHER with no realtime
+   priority allowance. The host sets and maintains the limits and grants
+   the launcher permission to create network and IPC namespaces.
    The child creates both before it
    clears supplementary groups and capabilities, enables no_new_privs,
    restores its parent-death signal and checks the original launch thread

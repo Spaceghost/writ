@@ -12,10 +12,12 @@
 #include <linux/openat2.h>
 #include <linux/sched.h>
 #include <poll.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdio.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -279,9 +281,29 @@ static int worker_migration_controls_protected(int group)
     return protected;
 }
 
+enum worker_limit_format { LIMIT_POSITIVE, LIMIT_NONNEGATIVE, LIMIT_CPU_BANDWIDTH };
+
+static const char *positive_decimal_end(const char *value, const char *end)
+{
+    if (value == end || *value < '1' || *value > '9') return NULL;
+    do ++value; while (value < end && *value >= '0' && *value <= '9');
+    return value;
+}
+
+static int worker_limit_valid(const char *value, ssize_t size, enum worker_limit_format format)
+{
+    if (size < 2 || value[size - 1] != '\n') return 0;
+    const char *line_end = value + size - 1;
+    if (format == LIMIT_NONNEGATIVE && size == 2 && *value == '0') return 1;
+    const char *first_end = positive_decimal_end(value, line_end);
+    if (format != LIMIT_CPU_BANDWIDTH) return first_end == line_end;
+    return first_end && first_end < line_end && *first_end == ' ' &&
+           positive_decimal_end(first_end + 1, line_end) == line_end;
+}
+
 /* The trusted host configures the limit. Check the kernel value and the
    worker's access before the child can report readiness. */
-static int worker_limit_protected(int group, const char *name, int allow_zero)
+static int worker_limit_protected(int group, const char *name, enum worker_limit_format format)
 {
     if (syscall(SYS_faccessat2, group, name, W_OK, AT_EACCESS) == 0) {
         errno = EACCES;
@@ -290,19 +312,24 @@ static int worker_limit_protected(int group, const char *name, int allow_zero)
     if (errno != EACCES) return -1;
     int fd = openat(group, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) return -1;
-    char limit[24];
+    char limit[48];
     ssize_t size = read(fd, limit, sizeof limit);
     int saved = errno;
     close(fd);
     if (size < 0) { errno = saved; return -1; }
-    if (allow_zero && size == 2 && limit[0] == '0' && limit[1] == '\n') return 0;
-    if (size >= 2 && limit[0] >= '1' && limit[0] <= '9') {
-        ssize_t digit = 1;
-        while (digit < size && limit[digit] >= '0' && limit[digit] <= '9') ++digit;
-        if (digit == size - 1 && limit[digit] == '\n') return 0;
-    }
+    if (worker_limit_valid(limit, size, format)) return 0;
     errno = ERANGE;
     return -1;
+}
+
+static int set_worker_cpu_class(void)
+{
+    const struct rlimit realtime = {0, 0};
+    const struct sched_param normal = { .sched_priority = 0 };
+    /* The cgroup bandwidth controller governs fair scheduling. Reset the
+       inherited policy and remove the worker's realtime allowance. */
+    if (setrlimit(RLIMIT_RTPRIO, &realtime)) return -1;
+    return (int)syscall(SYS_sched_setscheduler, 0, SCHED_OTHER, &normal);
 }
 
 #ifndef LANDLOCK_ACCESS_FS_RESOLVE_UNIX
@@ -377,7 +404,8 @@ static _Noreturn void exec_child(pid_t parent, const char *path, char *const arg
            prelude still has the capability to create them. */
         if (syscall(SYS_unshare, CLONE_NEWNET | CLONE_NEWIPC) || enter_worker_root(worker->root))
             child_failed(status);
-        if (writ_drop_worker_identity(worker->uid, worker->gid, parent)) child_failed(status);
+        if (set_worker_cpu_class() || writ_drop_worker_identity(worker->uid, worker->gid, parent))
+            child_failed(status);
         /* A credential change clears PDEATHSIG. Check the original thread
            after rearming it, even if another thread has become our parent. */
         struct pollfd launcher = { .fd = worker->parent_thread, .events = POLLIN };
@@ -387,9 +415,11 @@ static _Noreturn void exec_child(pid_t parent, const char *path, char *const arg
         /* Closing descriptors leaves the inherited controlling tty. */
         if (setsid() < 0) child_failed(status);
         if (!worker_migration_controls_protected(worker->group)) { errno = EACCES; child_failed(status); }
-        if (worker_limit_protected(worker->group, "pids.max", 0) ||
-            worker_limit_protected(worker->group, "memory.max", 0) ||
-            worker_limit_protected(worker->group, "memory.swap.max", 1) ||
+        if (worker_limit_protected(worker->group, "pids.max", LIMIT_POSITIVE) ||
+            worker_limit_protected(worker->group, "memory.max", LIMIT_POSITIVE) ||
+            worker_limit_protected(worker->group, "memory.swap.max", LIMIT_NONNEGATIVE) ||
+            worker_limit_protected(worker->group, "cpu.max", LIMIT_CPU_BANDWIDTH) ||
+            worker_limit_protected(worker->group, "cpu.max.burst", LIMIT_NONNEGATIVE) ||
             restrict_worker_ipc()) child_failed(status);
     }
     sigset_t none;

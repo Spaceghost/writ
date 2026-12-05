@@ -45,6 +45,7 @@
 #include <linux/seccomp.h>
 #include <netinet/in.h>
 #include <poll.h>
+#include <sched.h>
 #include <signal.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -1200,19 +1201,19 @@ static int open_fixture_pathname_socket(const struct sockaddr_un *address)
     return listener;
 }
 
-/* Make the Landlock syscall unavailable only in this fixture process and
-   its descendants. The rest of launch can still use the real kernel. */
-static void deny_fixture_landlock(void)
+/* Make one syscall unavailable only in this fixture process and its
+   descendants. The rest of launch still uses the real kernel. */
+static void deny_fixture_syscall(uint32_t number, uint32_t error)
 {
     struct sock_filter code[] = {
         BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
-        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_landlock_create_ruleset, 0, 1),
-        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | ENOSYS),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, number, 0, 1),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | error),
         BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
     };
     const struct sock_fprog filter = { .len = sizeof code / sizeof code[0], .filter = code };
     if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) || prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &filter))
-        die("deny Landlock in worker fixture");
+        die("install worker fixture syscall denial");
 }
 
 static int fixture_queue = -1;
@@ -1299,6 +1300,23 @@ static _Noreturn void identity_worker_memory(void)
     _exit(47);
 }
 
+static _Noreturn void identity_worker_cpu(void)
+{
+    mark_worker_execution();
+    struct rlimit realtime;
+    if (sched_getscheduler(0) != SCHED_OTHER || getrlimit(RLIMIT_RTPRIO, &realtime) ||
+        realtime.rlim_cur || realtime.rlim_max) _exit(48);
+    const struct sched_param fifo = { .sched_priority = 1 };
+    if (!sched_setscheduler(0, SCHED_FIFO, &fifo) || errno != EPERM) _exit(49);
+    struct timespec start, now;
+    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &start)) _exit(50);
+    do {
+        if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &now)) _exit(50);
+    } while ((now.tv_sec - start.tv_sec) * 1000000000L + now.tv_nsec - start.tv_nsec < 50000000L);
+    raise(SIGSTOP);
+    for (;;) pause();
+}
+
 static _Noreturn void identity_worker(const char *host_probe_path, const char *probe_path, const char *port,
                                       const char *queue, const char *signal_peer)
 {
@@ -1368,7 +1386,9 @@ static struct writ_clock_sample lose_lifetime_after_admission(void *context)
     return scripted(loss->clock);
 }
 
-enum identity_probe { IDENTITY_NORMAL, IDENTITY_PRIVILEGED_SETUP_REFUSED, IDENTITY_MEMORY_LIMIT };
+enum identity_probe {
+    IDENTITY_NORMAL, IDENTITY_PRIVILEGED_SETUP_REFUSED, IDENTITY_MEMORY_LIMIT, IDENTITY_CPU_LIMIT
+};
 
 static void check_memory_worker_exit(struct scenario *s, int group, int pidfd, uint32_t worker)
 {
@@ -1514,14 +1534,21 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
     int stdin_copy = fcntl(STDIN_FILENO, F_DUPFD_CLOEXEC, 3);
     if (control < 0 || stdin_copy < 0 || dup2(control, STDIN_FILENO) < 0) die("supply worker inheritance fixture");
     pid_t pid = -1;
-    char *worker_mode = probe == IDENTITY_MEMORY_LIMIT ? "--identity-worker-memory" : "--identity-worker";
+    char *worker_mode = "--identity-worker";
+    if (probe == IDENTITY_MEMORY_LIMIT) worker_mode = "--identity-worker-memory";
+    if (probe == IDENTITY_CPU_LIMIT) {
+        const struct sched_param batch = {0};
+        if (sched_setscheduler(0, SCHED_BATCH, &batch)) die("set launcher batch scheduling");
+        worker_mode = "--identity-worker-cpu";
+    }
     char *argv[] = { "supervisor-owner-worker", worker_mode, probe_path, inside_probe_path,
                      replace_path ? port_arg : NULL, replace_path ? queue_arg : NULL,
                      replace_path ? peer_arg : NULL, NULL };
     char *envp[] = { NULL };
     if (start_error == EIO || (start_error == ETIMEDOUT && !stalled_policy)) injected_start_error = start_error;
     watch_start_policy_wait = stalled_policy;
-    if (start_error == ENOSYS) deny_fixture_landlock();
+    if (start_error == ENOSYS) deny_fixture_syscall(SYS_landlock_create_ruleset, ENOSYS);
+    if (start_error == EOPNOTSUPP) deny_fixture_syscall(SYS_sched_setscheduler, EOPNOTSUPP);
     uint32_t before = s.sup.sequence;
     int pidfd = writ_supervisor_launch_worker(&s.sup, worker, NULL, argv, envp, &pid);
     int saved = errno;
@@ -1547,7 +1574,9 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
                                                  "worker_identity_reports_start_failure";
         if (privileged_setup_refused) check_name = "worker_identity_refuses_privileged_setup";
         if (start_error == ENOSYS) check_name = "worker_identity_requires_landlock";
-        int checked_before_admission = !(denied_prelude || privileged_setup_refused || start_error == ENOSYS) ||
+        if (start_error == EOPNOTSUPP) check_name = "worker_identity_requires_cpu_scheduler_setup";
+        int checked_before_admission = !(denied_prelude || privileged_setup_refused ||
+                                         start_error == ENOSYS || start_error == EOPNOTSUPP) ||
                                        (s.sup.sequence == before && s.clock.next == 0);
         if (stalled_policy) printf("INFO worker admission pipe wait %d milliseconds\n", start_policy_wait_ms);
         check(pidfd == -1 && saved == start_error && pid == -1 && s.sup.workers == 0 &&
@@ -1564,6 +1593,7 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
         if (waitid(P_PIDFD, (id_t)pidfd, &info, WSTOPPED | WEXITED | WNOWAIT)) die("wait isolated worker probe");
         check(info.si_code == CLD_STOPPED && s.clock.next == sample_count && s.sup.sequence == sample_count &&
               group_members(group) == 1 && group_members(target) == 0,
+              probe == IDENTITY_CPU_LIMIT ? "worker_identity_respects_cpu_quota" :
               sample_count == 2 ? "worker_identity_denies_cgroup_controls" : "worker_activation_rechecks_current_clock",
               detail ? detail : "worker cannot signal a same-UID process outside its Landlock domain");
         if (info.si_code != CLD_STOPPED) fprintf(stderr, "isolated worker probe exit %d\n", info.si_status);
@@ -1615,6 +1645,13 @@ static int identity_memory_limit(char **args)
 {
     const struct writ_clock_sample samples[] = { at(111), at(111) };
     return identity_owner(args, 1, samples, 2, 0, NULL, 0, NULL, IDENTITY_MEMORY_LIMIT);
+}
+
+static int identity_cpu_limit(char **args)
+{
+    const struct writ_clock_sample samples[] = { at(111), at(111) };
+    return identity_owner(args, 1, samples, 2, 0, "worker reset to fair scheduling and refused realtime priority",
+                          0, NULL, IDENTITY_CPU_LIMIT);
 }
 
 static int identity_role_exits(char **args)
@@ -2368,6 +2405,7 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--worker-tree")) worker_main(1);
     if (argc == 2 && !strcmp(argv[1], "--role")) role_main();
     if (argc == 7 && !strcmp(argv[1], "--crash-owner")) crash_owner(argv + 2);
+    if (argc == 4 && !strcmp(argv[1], "--identity-worker-cpu")) identity_worker_cpu();
     if (argc == 4 && !strcmp(argv[1], "--identity-worker-memory")) identity_worker_memory();
     if (argc == 4 && !strcmp(argv[1], "--identity-worker"))
         identity_worker(argv[2], argv[3], NULL, NULL, NULL);
@@ -2382,6 +2420,18 @@ int main(int argc, char **argv)
         return identity_privileged_setup_denied(argv + 2, "kernel denied namespace setup without CAP_SYS_ADMIN");
     if (argc == 9 && !strcmp(argv[1], "--identity-owner-root-denied"))
         return identity_privileged_setup_denied(argv + 2, "kernel denied runtime chroot without CAP_SYS_CHROOT");
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-cpu-scheduler-unavailable"))
+        return identity_at(argv + 2, 1, 111, EOPNOTSUPP, "worker failed to reset its scheduling policy before admission");
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-cpu-throttle"))
+        return identity_cpu_limit(argv + 2);
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-missing-cpu-limit"))
+        return identity_at(argv + 2, 1, 111, ENOENT, "worker cgroup has no CPU controller");
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-unlimited-cpu-limit"))
+        return identity_at(argv + 2, 1, 111, ERANGE, "worker cgroup cpu.max is unlimited");
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-writable-cpu-limit"))
+        return identity_at(argv + 2, 1, 111, EACCES, "worker cgroup cpu.max is writable by the worker");
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-writable-cpu-burst"))
+        return identity_at(argv + 2, 1, 111, EACCES, "worker cgroup cpu.max.burst is writable by the worker");
     if (argc == 9 && !strcmp(argv[1], "--identity-owner-memory-exhaustion"))
         return identity_memory_limit(argv + 2);
     if (argc == 9 && !strcmp(argv[1], "--identity-owner-missing-memory-limit"))

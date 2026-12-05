@@ -463,7 +463,11 @@ shared ancestor migration control writable, with protected leaf groups.
 Both launches return `EACCES` and reap the tentative child. The same check
 rejects a missing, unlimited, or worker-writable `pids.max` or `memory.max`
 before sampling the clock or exchanging a worker admission request.
-An unlimited or worker-writable `memory.swap.max` is also refused. For a one-task limit,
+An unlimited or worker-writable `memory.swap.max` is also refused. The
+CPU cases reject a missing, unlimited, or worker-writable `cpu.max` and
+a worker-writable `cpu.max.burst` before admission.
+`worker_identity_requires_cpu_scheduler_setup` independently blocks
+the scheduler reset syscall and checks that launch stops before admission. For a one-task limit,
 the executed probe's attempt to fork returns `EAGAIN`. The executed probe
 also verifies that it cannot connect to the launcher's loopback listener,
 resolve its System V message queue ID, or connect to a launcher pathname
@@ -500,6 +504,12 @@ owned pidfd.
 memory cgroup with swap disabled. The worker touches a bounded 32 MiB
 anonymous allocation. The launcher records one local cgroup OOM kill,
 observes the owned pidfd become ready, and drains the exact worker stop.
+
+`worker_identity_respects_cpu_quota` starts from a launcher using
+`SCHED_BATCH`, checks the worker starts under `SCHED_OTHER` and rejects
+a realtime scheduling request. The probe then consumes about 50 ms of
+thread CPU time with a 5 ms quota per 20 ms period. The worker cgroup
+reports a positive `nr_throttled` count before fixture teardown.
 
 The dedicated worker waits before exec for a private `WORKER_ADMITTED`
 reply. The Bend wire checks cover the exact running worker number, expiry

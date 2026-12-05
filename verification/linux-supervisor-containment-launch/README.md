@@ -513,3 +513,21 @@ instance and obtains the exact worker stop from Bend's drain. A separate
 successful launch uses a finite nonzero swap limit. All 32 dedicated launch
 checks passed in Fedora.
 See the [Linux cgroup memory controller](https://docs.kernel.org/admin-guide/cgroup-v2.html#memory).
+
+## Dedicated worker CPU bandwidth
+
+The prelude requires a finite positive quota and period from `cpu.max`.
+The worker must be able to read both `cpu.max` and `cpu.max.burst` and
+must lack permission to change them. The launcher resets the worker to
+`SCHED_OTHER` and sets both realtime priority limits to zero. The host
+selects the cgroup quota and a scheduler that applies it.
+
+The Fedora fixture rejects a missing, unlimited, or worker-writable
+`cpu.max` and a worker-writable burst control before admission. A
+fixture-only syscall filter also confirms launch stops before admission
+if the scheduler reset fails. In the successful case the launcher starts with `SCHED_BATCH`. The worker checks
+the reset to `SCHED_OTHER` and gets `EPERM` when requesting realtime
+scheduling. It runs for 50 ms of thread CPU time with a 5 ms quota per
+20 ms period. The worker cgroup's `cpu.stat` recorded 10 throttled periods
+in the verified run. All 38 dedicated launch checks passed in Fedora.
+See the [Linux cgroup CPU controller](https://docs.kernel.org/admin-guide/cgroup-v2.html#cpu).
