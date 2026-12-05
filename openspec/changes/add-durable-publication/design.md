@@ -22,6 +22,16 @@ Immediately before that authorization point, obtain current state and rerun all 
 
 Key delivery and receiver deduplication by invocation and artifact identity. Recovering the outbox resumes the same intent rather than rerunning authorization against copied old state. Exactly-once external visibility is claimed only for a sink that supports the required idempotency protocol.
 
+The private Linux slot retains the full record and sealed artifact in one
+create-only operation. A trusted monitor selects the directory for the
+composite event key. Bend checks the registered destination, exact delivery
+and signed head before producing an install effect. A retry re-observes the
+slot and returns the same receipt only after matching the witnessed record
+and the stored artifact digest. The sender must recover or finish this
+delivery before permitting a successor to advance the current-head witness.
+The slot binding covers the current record. Reading historical versions
+requires a separately authorized reader with durable record authentication.
+
 ### Protected metadata
 
 Persist source-origin records, operation rights, confidentiality/integrity labels, schema, and artifact identity inseparably from output. Object names, existence, length, and audit references receive their own appropriate access policy.

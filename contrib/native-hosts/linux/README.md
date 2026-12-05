@@ -146,6 +146,7 @@ actual kernel, library/runtime versions, source hashes and failed outcomes.
 | `supervisor_channel.c`, `supervisor_channel.h`, `supervisor-channel-test.c` | Bounded `SOCK_SEQPACKET` receiver that classifies one record by per-message `SCM_PIDFD` pidfs identity against a supervisor-provisioned role table (observations for `LocalChannel.bend`), and its unprivileged owned-process test; translates kernel facts only, makes no authority decision and does not qualify a host; refuses sender `SCM_RIGHTS` via `SO_PASSRIGHTS=0` (Linux 6.16+); matching on the pidfs `dev` is reviewed-only (one device for all unprivileged pidfds) |
 | `supervisor_owner.c`, `supervisor_owner.h`, `sha256.c`, `sha256.h`, `supervisor-owner-test.c`, `supervisor-owner-fake.mjs` | Supervisor driver for the Bend `SupervisorOwner`: forwards one received channel record's verdict number, role word and payload with one `CLOCK_BOOTTIME` sample over the private LINUXSUP1 pipe ([`SupervisorWire.bend`](../../../hosts/linux/monitor/SupervisorWire.bend), bridge [`runtime/supervisor-policy.mjs`](../runtime/supervisor-policy.mjs)), and applies accepted containment directives and exact drain stops through registered worker pidfds. An optional empty, dedicated cgroup v2 subtree is supplied by the trusted runtime before any worker is launched. The driver places workers with `CLONE_INTO_CGROUP`, retains its cgroup descriptors, and confirms `populated 0` after writing `cgroup.kill` during containment. The caller remains responsible for exclusive membership and denying migration out of that subtree. The driver retains the interpreter pidfd so `writ_supervisor_wait_one` can detect exit while the control channel is idle. On exit or a failed exchange the driver fails closed and attempts registered-worker shutdown. The `.mjs` is an explicitly malformed test peer with no policy. Provisioning: `writ_supervisor_provision` resolves one configuration file beneath a directory with `openat2` as `O_PATH` (no symlink, no escape), forwards its `fstat` facts and, for a regular file only, at most 4096 bytes read through a reopen, as LINUXSUP1 `PROVISION`, where Bend ([`SupervisorProvision.bend`](../../../hosts/linux/monitor/SupervisorProvision.bend)) decides. Through the API, workers are registered only by `writ_supervisor_launch_worker` after `PROVISIONED` (clone3 with `CLONE_PIDFD` with every signal blocked, then in the child default dispositions, parent-death `SIGKILL`, empty mask, descriptors 0 to 2 only, execve); the driver owns those pidfds until `writ_supervisor_release`. Control replies include `APPROVAL_ACCEPTED` and `APPROVAL_REFUSED` for approvals a role submits on the channel, decided in Bend ([`SupervisorApproval.bend`](../../../hosts/linux/monitor/SupervisorApproval.bend)); the driver parses no payload. Channel role processes are started only by `writ_supervisor_launch_role` after Bend replies `ROLE_ADMITTED` to LINUXSUP1 `ROLE` ([`SupervisorRoleLaunch.bend`](../../../hosts/linux/monitor/SupervisorRoleLaunch.bend)): the child gets the input as descriptor 0 and its channel end as descriptor 3 and nothing else beyond 1 and 2, a close-on-exec status pipe confirms `execve`, and its pidfs identity goes into the driver's own role table, which `writ_supervisor_serve_one` uses; a failure after admission is fail-stop. The program is resolved beneath a directory with `openat2` (no symlink), copied into a sealed memory file and hashed with SHA-256 (`sha256.c`, FIPS 180-4); `ROLE` carries its file facts and digest, Bend compares them with the record's pin, and the driver executes exactly that sealed copy with `execveat`. The record must carry an Ed25519 signature that Bend verifies under the operator key the provisioning module pins, and a signed serial no lower than the floor the module pins beside the key; the driver forwards the bytes, holds no key and keeps no serial. Its unprivileged owned-process test, which alone links libcrypto (building it needs the libcrypto headers and pkg-config file) to sign its SYNTHETIC records with the RFC 8032 TEST 1 secret key, runs against a module holding the synthetic canary issuer ([driver record](../../../verification/linux-supervisor-driver/README.md), [provisioning record](../../../verification/linux-supervisor-provision/README.md), [approval record](../../../verification/linux-supervisor-approvals/README.md), [role launch record](../../../verification/linux-supervisor-roles/README.md), [role program record](../../../verification/linux-supervisor-role-programs/README.md), [record signature record](../../../verification/linux-supervisor-record-signature/README.md), [record serial record](../../../verification/linux-supervisor-record-serial/README.md)); no real operator key, freshness above the pinned floor, installed issuer, clock alignment, mount or host qualification |
 | `witness-store.c`, `runtime/publication-witness.mjs` | The native helper carries bounded bytes to the outbox CAS. The runner invokes the Bend witness authority and signs only its head response under the launcher-supplied key. |
+| `publication-slot.c`, `runtime/publication-slot.mjs` | Private, create-once receiver slot. The binding asks Bend to reconcile the signed record, registered sink, expected key and delivery. The helper stores the canonical record and sealed artifact together, or copies the verified artifact to a trusted staging descriptor. |
 | `publication-outbox.c`, `publication-outbox.h`, `publication-outbox-test.c` | Private durable single-slot storage for an opaque publication record and its sealed artifact. Compares the previous storage cookie under a directory lock, syncs the complete replacement before atomic rename, and syncs the directory before reporting success. Recovery can rebuild a non-executable sealed artifact against the digest supplied by the publication monitor. |
 | `crash_probe.c`, `Makefile` | Native lifecycle probe and build glue |
 
@@ -210,6 +211,33 @@ JavaScript modules from `PublicationWitnessAuthority.bend` and
 those module paths and the store executable as its three arguments. Use
 `TMPDIR` on the filesystem under test. [Runner](../runtime/publication-witness.mjs) ·
 [Integration harness](../runtime/check-publication-witness.mjs)
+
+### Private publication slot
+
+The integration probe writes and reads back an 8 MiB plus 17-byte sealed file
+without replacing a committed receiver slot when its acknowledgement is lost.
+The launcher selects a private directory for each composite event key, keeps
+it inaccessible to workers and recipients, and provides a trusted sink
+registration. The current implementation gives the monitor a slot binding.
+The Linux supervisor still needs to provision slots, drive the authenticated
+witness exchange, and connect staging reads to authorized bucket access.
+
+The helper receives the private directory on fd 3 and, for install, the
+sealed source on fd 4. `observe` writes the artifact SHA-256 bytes followed by
+the canonical record. `install` and `copy` take that same frame on standard
+input. The 64 KiB frame limit applies to the record. Artifact I/O uses
+64 KiB chunks. Copy stages only bytes verified against the admitted digest.
+Exit 0 reports success, 3 reports absence, 4 reports a comparison conflict,
+and 1 requires re-observation. The helper is private. Its caller must route
+effects through `PublicationReceiver.bend`.
+
+Build `$(OUT)/writ-publication-slot` and `$(OUT)/writ-witness-store`. Generate
+`.mjs` modules from `PublicationReceiver.bend`, `PublicationWitnessAuthority.bend`
+and `PublicationWitnessAuthorityTests.bend` with `bend FILE -o FILE.mjs`.
+Run `python3 contrib/native-hosts/runtime/check-publication-slot.py` from the
+repository root with the three absolute module paths in that order, then the
+slot and witness executables. Set `TMPDIR` on the filesystem under test.
+[Binding](../runtime/publication-slot.mjs) · [Probe](../runtime/check-publication-slot.py)
 
 ### Host events and profile limits
 

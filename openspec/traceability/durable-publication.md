@@ -77,6 +77,19 @@ machine. Production still needs independent custody, an authenticated
 commit transport, and end-to-end authority serialization.
 [Verifier](../../PublicationWitness.bend) · [Witness authority](../../PublicationWitnessAuthority.bend) · [Process tests](../../contrib/native-hosts/runtime/check-publication-witness.mjs)
 
+The private Linux slot binds its create-only effect to the complete witnessed
+record, the registered sink and the expected event key in Bend. The process
+probe stored an 8 MiB-plus-17-byte artifact, discarded the receipt, reopened
+the slot, recovered the Bend sender, and retried. The original slot inode
+survived. A fresh witnessed read staged the original bytes and verified the
+length and SHA-256. A stale witness reply, a changed record, a different
+slot key or sink, and damaged artifact bytes were refused. The probe
+passed on Btrfs and Alpine/ZFS. The backing outbox suite separately injects
+process loss around rename and synchronization. The probe uses one private
+slot and the current witness head. Production still needs slot routing,
+monitor lifecycle integration, and authorized reads of older bucket versions.
+[Receiver checks](../../PublicationReceiver.bend) · [Integration probe](../../contrib/native-hosts/runtime/check-publication-slot.mjs)
+
 Five ordinary laws cover the actual resolve/prepare/retry/restore entry points:
 `durable_unknown_emits_nothing`, `durable_unknown_preserves_current`,
 `durable_uncertain_blocks_preparation`, and

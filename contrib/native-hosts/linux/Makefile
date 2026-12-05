@@ -62,3 +62,6 @@ $(OUT)/publication-outbox-test: publication-outbox-test.c publication-outbox.c p
 
 $(OUT)/writ-witness-store: witness-store.c publication-outbox.c publication-outbox.h sha256.c sha256.h | $(OUT)
 	$(CC) $(CPPFLAGS) $(CFLAGS) witness-store.c publication-outbox.c sha256.c -o "$@"
+
+$(OUT)/writ-publication-slot: publication-slot.c publication-outbox.c publication-outbox.h sha256.c sha256.h | $(OUT)
+	$(CC) $(CPPFLAGS) $(CFLAGS) publication-slot.c publication-outbox.c sha256.c -o "$@"
