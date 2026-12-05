@@ -51,6 +51,7 @@
 #include <sys/ioctl.h>
 #include <sys/msg.h>
 #include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -250,6 +251,7 @@ static void discard_records(void)
     if (records < 0) return;
     for (size_t i = 0; i < sizeof record_names / sizeof record_names[0]; ++i)
         (void)unlinkat(records, record_names[i], 0);
+    (void)unlinkat(records, "mutable-root", AT_REMOVEDIR);
     (void)rmdir(records_path);
 }
 
@@ -1234,8 +1236,9 @@ static void check_worker_ipc(const char *receipt, uint16_t port, int queue)
     if (close(client)) _exit(37);
 }
 
-static _Noreturn void identity_worker(const char *target, const char *receipt, const char *port, const char *queue)
+static _Noreturn void identity_worker(const char *host_receipt, const char *receipt, const char *port, const char *queue)
 {
+    if (open(host_receipt, O_RDONLY | O_CLOEXEC) >= 0 || errno != ENOENT) _exit(24);
     int ran = open(receipt, O_WRONLY | O_CLOEXEC);
     if (ran < 0 || write(ran, "1", 1) != 1 || close(ran)) _exit(20);
     uid_t uid, euid, suid;
@@ -1250,16 +1253,20 @@ static _Noreturn void identity_worker(const char *target, const char *receipt, c
         prctl(PR_GET_PDEATHSIG, &death) || death != SIGKILL) _exit(21);
     for (size_t i = 0; i < _LINUX_CAPABILITY_U32S_3; ++i)
         if (caps[i].effective || caps[i].permitted || caps[i].inheritable) _exit(22);
-    if (count_own_fds() != 0 || !runs_sealed_copy("/memfd:writ-worker")) _exit(23);
+    struct rlimit descriptors;
+    if (getrlimit(RLIMIT_NOFILE, &descriptors) || descriptors.rlim_cur > 1024) _exit(23);
+    for (int fd = 0; fd < (int)descriptors.rlim_cur; ++fd)
+        if (fcntl(fd, F_GETFD) >= 0 || errno != EBADF) _exit(23);
     char cwd[2];
     if (!getcwd(cwd, sizeof cwd) || strcmp(cwd, "/")) _exit(27);
     if (getsid(0) != getpid() || getpgrp() != getpid() ||
-        open("/dev/tty", O_RDWR | O_CLOEXEC) >= 0 || errno != ENXIO) _exit(28);
-    int group = open(target, O_PATH | O_DIRECTORY | O_CLOEXEC);
-    if (group < 0) _exit(24);
-    if (openat(group, "cgroup.procs", O_WRONLY | O_CLOEXEC) >= 0 || errno != EACCES ||
-        openat(group, "cgroup.threads", O_WRONLY | O_CLOEXEC) >= 0 || errno != EACCES) _exit(25);
-    if (close(group)) _exit(26);
+        open("/dev/tty", O_RDWR | O_CLOEXEC) >= 0 || errno != ENOENT) _exit(28);
+    if (open("/proc/self/exe", O_PATH | O_CLOEXEC) >= 0 || errno != ENOENT) _exit(25);
+    if (open("/fixture-mount/host-file", O_RDONLY | O_CLOEXEC) >= 0 || errno != ENOENT) _exit(26);
+    int runtime_file = open("/fixture-mount/runtime-file", O_RDONLY | O_CLOEXEC);
+    char marker;
+    if (runtime_file < 0 || read(runtime_file, &marker, 1) != 1 || marker != 'r' || close(runtime_file))
+        _exit(38);
     if (port) check_worker_ipc(receipt, (uint16_t)strtoul(port, NULL, 10), (int)strtol(queue, NULL, 10));
     /* The group's one-task limit includes this process. */
     pid_t unexpected = fork();
@@ -1303,7 +1310,7 @@ static struct writ_clock_sample lose_lifetime_after_admission(void *context)
 
 static int identity_owner(char **args, uint32_t worker, const struct writ_clock_sample *samples,
                           size_t sample_count, int start_error, const char *detail, int lose_role, const char *record,
-                          int namespace_setup_refused)
+                          int privileged_setup_refused)
 {
     node = args[0]; bridge = args[1]; module = args[2]; fake = args[3];
     make_records();
@@ -1315,7 +1322,9 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
     if (writ_supervisor_provision(&s.sup, records, record, &reply)) die("provision identity fixture");
     int group = open(args[4], O_PATH | O_DIRECTORY | O_CLOEXEC);
     int target = open(args[5], O_PATH | O_DIRECTORY | O_CLOEXEC);
-    if (group < 0 || target < 0) die("open owned identity fixture groups");
+    const char *runtime_dir = args[6];
+    int runtime = open(runtime_dir, O_PATH | O_DIRECTORY | O_CLOEXEC);
+    if (group < 0 || target < 0 || runtime < 0) die("open identity fixture groups and runtime");
     if (writ_supervisor_set_worker_cgroup(&s.sup, group) ||
         writ_supervisor_set_worker_identity(&s.sup, TEST_WORKER_ID, TEST_WORKER_ID)) die("configure worker identity");
     unsigned char pin[32];
@@ -1343,6 +1352,25 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
               "worker_identity_rejects_unpinned_programs", "digest mismatch, symlink and FIFO refused without retaining handles");
     }
     if (writ_supervisor_set_worker_program(&s.sup, records, program, pin)) die("pin worker program");
+    if (replace_path) {
+        int host_root = open("/", O_PATH | O_DIRECTORY | O_CLOEXEC);
+        if (host_root < 0) die("open current root");
+        if (mkdirat(records, "mutable-root", 0700) || fchmodat(records, "mutable-root", 0777, 0))
+            die("create mutable runtime fixture");
+        int mutable_root = openat(records, "mutable-root", O_PATH | O_DIRECTORY | O_CLOEXEC);
+        if (mutable_root < 0) die("open mutable runtime fixture");
+        pid_t absent = -1;
+        char *argv[] = { "supervisor-owner-worker", "--worker", NULL };
+        char *envp[] = { NULL };
+        int refused = writ_supervisor_set_worker_root(&s.sup, host_root) == -1 && errno == EACCES &&
+                      writ_supervisor_set_worker_root(&s.sup, mutable_root) == -1 && errno == EACCES &&
+                      writ_supervisor_launch_worker(&s.sup, worker, NULL, argv, envp, &absent) == -1 &&
+                      errno == EPERM && absent == -1 && !s.sup.workers && s.sup.sequence == 1;
+        if (close(host_root) || close(mutable_root) || unlinkat(records, "mutable-root", AT_REMOVEDIR))
+            die("cleanup runtime root fixtures");
+        check(refused, "worker_identity_requires_runtime_root", "current or writable root refused and launch without a runtime root denied");
+    }
+    if (writ_supervisor_set_worker_root(&s.sup, runtime) || close(runtime)) die("configure worker runtime root");
     if (replace_path) {
         pid_t absent = -1;
         char *argv[] = { "supervisor-owner-worker", "--worker", NULL };
@@ -1373,9 +1401,9 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
     }
 
     char receipt[4096];
-    const char *tmp = getenv("TMPDIR");
-    int length = snprintf(receipt, sizeof receipt, "%s/writ-worker-exec-XXXXXX", tmp ? tmp : "/tmp");
+    int length = snprintf(receipt, sizeof receipt, "%s/writ-worker-exec-XXXXXX", runtime_dir);
     if (length < 0 || (size_t)length >= sizeof receipt) die("worker execution receipt path");
+    char *inside_receipt = strrchr(receipt, '/');
     int receipt_fd = mkostemp(receipt, O_CLOEXEC);
     if (receipt_fd < 0 || fchown(receipt_fd, TEST_WORKER_ID, TEST_WORKER_ID)) die("create worker execution receipt");
 
@@ -1402,7 +1430,7 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
     int stdin_copy = fcntl(STDIN_FILENO, F_DUPFD_CLOEXEC, 3);
     if (control < 0 || stdin_copy < 0 || dup2(control, STDIN_FILENO) < 0) die("supply worker inheritance fixture");
     pid_t pid = -1;
-    char *argv[] = { "supervisor-owner-worker", "--identity-worker", args[5], receipt,
+    char *argv[] = { "supervisor-owner-worker", "--identity-worker", receipt, inside_receipt,
                      replace_path ? port_arg : NULL, replace_path ? queue_arg : NULL, NULL };
     char *envp[] = { NULL };
     if (start_error == EIO || (start_error == ETIMEDOUT && !stalled_policy)) injected_start_error = start_error;
@@ -1417,7 +1445,7 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
     if (cwd >= 0 && (fchdir(cwd) || close(cwd))) die("restore supervisor working directory");
     if (pidfd >= 0) s.w = (struct child){ pidfd, -1, 1 };
     struct stat ran;
-    if ((start_error == EPERM && !namespace_setup_refused) || start_error == ESTALE) {
+    if ((start_error == EPERM && !privileged_setup_refused) || start_error == ESTALE) {
         size_t registered = start_error == ESTALE && !lose_role ? 2u : 1u;
         int denied = pidfd == -1 && saved == start_error && pid == -1 && s.sup.contained && !s.sup.failed &&
                      s.policy.live && s.clock.next == sample_count && s.sup.sequence == before + sample_count &&
@@ -1433,9 +1461,9 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
         int denied_prelude = start_error == EACCES || start_error == ENOENT || start_error == ERANGE;
         const char *check_name = denied_prelude ? "worker_identity_refuses_cgroup_configuration" :
                                                  "worker_identity_reports_start_failure";
-        if (namespace_setup_refused) check_name = "worker_identity_refuses_namespace_setup";
+        if (privileged_setup_refused) check_name = "worker_identity_refuses_privileged_setup";
         if (start_error == ENOSYS) check_name = "worker_identity_requires_landlock";
-        int checked_before_admission = !(denied_prelude || namespace_setup_refused || start_error == ENOSYS) ||
+        int checked_before_admission = !(denied_prelude || privileged_setup_refused || start_error == ENOSYS) ||
                                        (s.sup.sequence == before && s.clock.next == 0);
         if (stalled_policy) printf("INFO worker admission pipe wait %d milliseconds\n", start_policy_wait_ms);
         check(pidfd == -1 && saved == start_error && pid == -1 && s.sup.workers == 0 &&
@@ -1449,7 +1477,7 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
         check(info.si_code == CLD_STOPPED && s.clock.next == sample_count && s.sup.sequence == sample_count &&
               group_members(group) == 1 && group_members(target) == 0 && !fstat(receipt_fd, &ran) && ran.st_size == 1,
               sample_count == 2 ? "worker_identity_denies_cgroup_controls" : "worker_activation_rechecks_current_clock",
-              detail ? detail : "sealed worker cannot reach launcher loopback, IPC, or pathname socket and the cgroup denies a second task");
+              detail ? detail : "sealed worker sees its runtime files and cannot open the receipt by its host path");
         if (info.si_code != CLD_STOPPED) fprintf(stderr, "isolated worker probe exit %d\n", info.si_status);
     }
     end(&s);
@@ -1482,10 +1510,10 @@ static int identity_unapproved_image(char **args, const char *record, const char
     return identity_owner(args, 1, samples, 1, EPERM, detail, 0, record, 0);
 }
 
-static int identity_namespace_denied(char **args)
+static int identity_privileged_setup_denied(char **args, const char *detail)
 {
     const struct writ_clock_sample samples[] = { at(111) };
-    return identity_owner(args, 1, samples, 1, EPERM, "kernel denied namespace setup without CAP_SYS_ADMIN", 0, NULL, 1);
+    return identity_owner(args, 1, samples, 1, EPERM, detail, 0, NULL, 1);
 }
 
 static int identity_clock_changes(char **args, struct writ_clock_sample next, int error, const char *detail)
@@ -2247,49 +2275,51 @@ int main(int argc, char **argv)
     if (argc == 7 && !strcmp(argv[1], "--crash-owner")) crash_owner(argv + 2);
     if ((argc == 4 || argc == 6) && !strcmp(argv[1], "--identity-worker"))
         identity_worker(argv[2], argv[3], argc == 6 ? argv[4] : NULL, argc == 6 ? argv[5] : NULL);
-    if (argc == 8 && !strcmp(argv[1], "--identity-owner")) return identity_at(argv + 2, 1, 111, 0, NULL);
-    if (argc == 9 && !strcmp(argv[1], "--identity-owner-refuses-migration"))
-        return identity_at(argv + 2, 1, 111, EACCES, argv[8]);
-    if (argc == 8 && !strcmp(argv[1], "--identity-owner-landlock-unavailable"))
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner")) return identity_at(argv + 2, 1, 111, 0, NULL);
+    if (argc == 10 && !strcmp(argv[1], "--identity-owner-refuses-migration"))
+        return identity_at(argv + 2, 1, 111, EACCES, argv[9]);
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-landlock-unavailable"))
         return identity_at(argv + 2, 1, 111, ENOSYS, "pathname socket restriction unavailable when Landlock syscalls are denied");
-    if (argc == 8 && !strcmp(argv[1], "--identity-owner-namespace-denied"))
-        return identity_namespace_denied(argv + 2);
-    if (argc == 8 && !strcmp(argv[1], "--identity-owner-missing-task-limit"))
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-namespace-denied"))
+        return identity_privileged_setup_denied(argv + 2, "kernel denied namespace setup without CAP_SYS_ADMIN");
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-root-denied"))
+        return identity_privileged_setup_denied(argv + 2, "kernel denied runtime chroot without CAP_SYS_CHROOT");
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-missing-task-limit"))
         return identity_at(argv + 2, 1, 111, ENOENT, "worker cgroup has no pids.max control");
-    if (argc == 8 && !strcmp(argv[1], "--identity-owner-unlimited-tasks"))
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-unlimited-tasks"))
         return identity_at(argv + 2, 1, 111, ERANGE, "worker cgroup pids.max is unlimited");
-    if (argc == 8 && !strcmp(argv[1], "--identity-owner-writable-task-limit"))
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-writable-task-limit"))
         return identity_at(argv + 2, 1, 111, EACCES, "worker cgroup pids.max is writable by the worker");
-    if (argc == 8 && !strcmp(argv[1], "--identity-owner-missing-image-pin"))
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-missing-image-pin"))
         return identity_unapproved_image(argv + 2, "canary", "version 4 provisioned the roles without a worker image pin");
-    if (argc == 8 && !strcmp(argv[1], "--identity-owner-different-image-pin"))
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-different-image-pin"))
         return identity_unapproved_image(argv + 2, "invalid-worker-canary", "the local pin matched the ELF and the signed worker pin differed");
-    if (argc == 8 && !strcmp(argv[1], "--identity-owner-invalid-program"))
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-invalid-program"))
         return identity_at(argv + 2, 1, 111, ENOEXEC, "sealed program was not an executable image");
-    if (argc == 8 && !strcmp(argv[1], "--identity-owner-early-exit"))
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-early-exit"))
         return identity_at(argv + 2, 1, 111, EIO, "child died before readiness");
-    if (argc == 8 && !strcmp(argv[1], "--identity-owner-timeout"))
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-timeout"))
         return identity_at(argv + 2, 1, 111, ETIMEDOUT, "startup confirmation timed out");
-    if (argc == 8 && !strcmp(argv[1], "--identity-owner-policy-timeout"))
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-policy-timeout"))
         return identity_at(argv + 2, 3, 111, ETIMEDOUT, "startup deadline bounds a stalled policy reply");
-    if (argc == 8 && !strcmp(argv[1], "--identity-owner-expired"))
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-expired"))
         return identity_at(argv + 2, 1, 120, EPERM, "running worker lease expired at activation");
-    if (argc == 8 && !strcmp(argv[1], "--identity-owner-unknown-worker"))
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-unknown-worker"))
         return identity_at(argv + 2, 2, 111, EPERM, "worker number has no matching running record");
-    if (argc == 8 && !strcmp(argv[1], "--identity-owner-malformed-admission"))
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-malformed-admission"))
         return identity_at(argv + 2, 1, 111, EPROTO, "peer returned inconsistent activation success");
-    if (argc == 8 && !strcmp(argv[1], "--identity-owner-clock-advances"))
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-clock-advances"))
         return identity_clock_changes(argv + 2, at(112), 0, "a later current sample needs a second admission");
-    if (argc == 8 && !strcmp(argv[1], "--identity-owner-clock-crosses-expiry"))
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-clock-crosses-expiry"))
         return identity_clock_changes(argv + 2, at(120), EPERM, "the lease expired after the first admission");
-    if (argc == 8 && !strcmp(argv[1], "--identity-owner-clock-unavailable"))
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-clock-unavailable"))
         return identity_clock_changes(argv + 2, (struct writ_clock_sample){ WRIT_CLOCK_UNAVAILABLE, 0 },
                                       EPERM, "the clock became unavailable after the first admission");
-    if (argc == 8 && !strcmp(argv[1], "--identity-owner-worker-exit"))
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-worker-exit"))
         return identity_at(argv + 2, 1, 111, ESTALE, "a registered worker exited after admission");
-    if (argc == 8 && !strcmp(argv[1], "--identity-owner-interpreter-exit"))
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-interpreter-exit"))
         return identity_at(argv + 2, 1, 111, EPIPE, "the interpreter exited after admission");
-    if (argc == 8 && !strcmp(argv[1], "--identity-owner-role-exit")) return identity_role_exits(argv + 2);
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-role-exit")) return identity_role_exits(argv + 2);
     setvbuf(stdout, NULL, _IOLBF, 0);
     alarm(TIMEOUT_SECONDS);
     if (argc < 5 || argc > 9 || argv[1][0] != '/' || argv[2][0] != '/' ||

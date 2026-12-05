@@ -8,7 +8,7 @@ if (( $# != 5 || EUID != 0 )); then
 fi
 
 exec systemd-run --wait --pipe --collect --property=Delegate=yes --property=DelegateSubgroup=launcher --property=KillMode=control-group --property=TasksMax=30 \
-  --property=RuntimeMaxSec=60s --setenv="TMPDIR=${TMPDIR:?Set TMPDIR to the test build directory}" \
+  --property=RuntimeMaxSec=60s --property=LimitNOFILE=1024 --property=PrivateMounts=yes --setenv="TMPDIR=${TMPDIR:?Set TMPDIR to the test build directory}" \
   bash -se -- "$@" <<'BASH'
 set -euo pipefail
 export TMP="$TMPDIR" TEMP="$TMPDIR"
@@ -19,8 +19,29 @@ printf '+pids\n' > "$root/cgroup.subtree_control"
 owner=$1
 shift
 
+trees=$(mktemp -d "$TMPDIR/writ-runtime.XXXXXXXX")
+runtime="$trees/runtime"
+overmount="$runtime/fixture-mount"
+mounted=0
+cleanup_trees() {
+  if (( mounted )); then umount "$overmount" || return 1; fi
+  rm -rf -- "$trees"
+}
+trap 'status=$?; cleanup_trees || status=1; exit "$status"' EXIT
+chmod 0755 "$trees"
+mkdir -m 0755 "$runtime" "$overmount" "$trees/outside"
+printf 'r' > "$overmount/runtime-file"
+printf 'h' > "$trees/outside/host-file"
+mount --bind "$trees/outside" "$overmount"
+mounted=1
+[[ -r $overmount/host-file && ! -e $overmount/runtime-file ]]
+libs=$(ldd "$owner")
+while IFS= read -r lib; do
+  cp -L --parents "$lib" "$runtime"
+done < <(awk '$2 == "=>" && $3 ~ /^\// { print $3 } $1 ~ /^\// { print $1 }' <<<"$libs")
+
 for control in protected cgroup.procs cgroup.threads missing-task-limit unlimited-tasks writable-task-limit \
-               namespace-denied landlock-unavailable missing-image-pin different-image-pin invalid-program early-exit timeout \
+               namespace-denied root-denied landlock-unavailable missing-image-pin different-image-pin invalid-program early-exit timeout \
                policy-timeout expired unknown-worker malformed-admission \
                clock-advances clock-crosses-expiry clock-unavailable worker-exit interpreter-exit role-exit; do
   parent="$root/writ-$control"
@@ -39,17 +60,20 @@ for control in protected cgroup.procs cgroup.threads missing-task-limit unlimite
   fi
   case $control in
     protected)
-      "$owner" --identity-owner "$@" "$worker" "$target"
+      "$owner" --identity-owner "$@" "$worker" "$target" "$runtime"
       grep -qx 'max 1' "$worker/pids.events"
       ;;
     namespace-denied)
-      setpriv --bounding-set=-sys_admin -- "$owner" --identity-owner-namespace-denied "$@" "$worker" "$target"
+      setpriv --bounding-set=-sys_admin -- "$owner" --identity-owner-namespace-denied "$@" "$worker" "$target" "$runtime"
+      ;;
+    root-denied)
+      setpriv --bounding-set=-sys_chroot -- "$owner" --identity-owner-root-denied "$@" "$worker" "$target" "$runtime"
       ;;
     cgroup.*)
       chown 1001:1001 "$parent/$control"
-      "$owner" --identity-owner-refuses-migration "$@" "$worker" "$target" "$control"
+      "$owner" --identity-owner-refuses-migration "$@" "$worker" "$target" "$runtime" "$control"
       ;;
-    *) "$owner" "--identity-owner-$control" "$@" "$worker" "$target" ;;
+    *) "$owner" "--identity-owner-$control" "$@" "$worker" "$target" "$runtime" ;;
   esac
   rmdir "$worker" "$target" "$parent"
 done

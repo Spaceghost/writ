@@ -8,6 +8,7 @@
 #include <inttypes.h>
 #include <linux/landlock.h>
 #include <linux/magic.h>
+#include <linux/mount.h>
 #include <linux/openat2.h>
 #include <linux/sched.h>
 #include <poll.h>
@@ -73,7 +74,7 @@ int writ_supervisor_init(struct writ_supervisor *s, struct writ_policy *policy,
     s->policy_pidfd = -1;
     s->clock_timer = -1;
     s->worker_group = s->worker_group_kill = s->worker_group_events = -1;
-    s->worker_program = -1;
+    s->worker_program = s->worker_root = -1;
     if (!policy || !policy->live || policy->pid <= 0) errno = EINVAL;
     else {
         /* The policy owns this child and has not reaped it. */
@@ -144,6 +145,23 @@ int writ_supervisor_set_worker_identity(struct writ_supervisor *s, uid_t uid, gi
     return 0;
 }
 
+int writ_supervisor_set_worker_root(struct writ_supervisor *s, int dirfd)
+{
+    if (!s->worker_uid || s->contained || s->workers || s->worker_root >= 0) { errno = EPERM; return -1; }
+    struct stat directory, current_root;
+    if (fstat(dirfd, &directory) || stat("/", &current_root)) return -1;
+    if (!S_ISDIR(directory.st_mode)) { errno = ENOTDIR; return -1; }
+    if (directory.st_uid != 0 || (directory.st_mode & 0022) ||
+        (directory.st_dev == current_root.st_dev && directory.st_ino == current_root.st_ino)) {
+        errno = EACCES;
+        return -1;
+    }
+    int retained = fcntl(dirfd, F_DUPFD_CLOEXEC, 3);
+    if (retained < 0) return -1;
+    s->worker_root = retained;
+    return 0;
+}
+
 /* 0 when `worker` can be registered: nonzero, not yet registered, room left. */
 static int worker_room(const struct writ_supervisor *s, uint32_t worker)
 {
@@ -179,7 +197,8 @@ int writ_supervisor_release(struct writ_supervisor *s)
     if (s->worker_group >= 0) close(s->worker_group);
     s->worker_group = s->worker_group_kill = s->worker_group_events = -1;
     if (s->worker_program >= 0) close(s->worker_program);
-    s->worker_program = -1;
+    if (s->worker_root >= 0) close(s->worker_root);
+    s->worker_program = s->worker_root = -1;
     if (s->clock_timer >= 0) close(s->clock_timer);
     s->clock_timer = -1;
     if (s->policy_pidfd >= 0) close(s->policy_pidfd);
@@ -218,7 +237,7 @@ int writ_supervisor_add_worker(struct writ_supervisor *s, uint32_t worker, int p
    execve writes its errno there, and a successful execve closes it.
    `program` is the sealed memory file the role child executes. */
 struct child_fds { int input, channel, status, program; };
-struct worker_launch { int group, parent_thread, status, peer, program; uid_t uid; gid_t gid; };
+struct worker_launch { int group, root, parent_thread, status, peer, program; uid_t uid; gid_t gid; };
 
 static int write_exec_status(int fd, int status)
 {
@@ -306,6 +325,21 @@ static int restrict_worker_pathname_sockets(void)
     return 0;
 }
 
+/* Use a detached, nonrecursive mount. The configured directory becomes
+   the mount root, with no inherited submounts or mount propagation. */
+static int enter_worker_root(int dirfd)
+{
+    int tree = (int)syscall(SYS_open_tree, dirfd, "", AT_EMPTY_PATH | OPEN_TREE_CLONE | OPEN_TREE_CLOEXEC);
+    if (tree < 0) return -1;
+    const struct mount_attr attrs = { .attr_set = MOUNT_ATTR_NODEV | MOUNT_ATTR_NOSUID };
+    int bad = syscall(SYS_mount_setattr, tree, "", AT_EMPTY_PATH, &attrs, sizeof attrs) ||
+              fchdir(tree) || chroot(".") || chdir("/");
+    int saved = errno;
+    close(tree);
+    if (bad) { errno = saved; return -1; }
+    return 0;
+}
+
 /* In the child between clone3 and execve: only async-signal-safe calls.
    Every signal is still blocked (see spawn_child), so no handler inherited
    from the supervisor runs before the dispositions are reset. */
@@ -329,7 +363,8 @@ static _Noreturn void exec_child(pid_t parent, const char *path, char *const arg
     if (isolated) {
         /* Create empty network and IPC namespaces while the trusted
            prelude still has the capability to create them. */
-        if (syscall(SYS_unshare, CLONE_NEWNET | CLONE_NEWIPC)) child_failed(status);
+        if (syscall(SYS_unshare, CLONE_NEWNET | CLONE_NEWIPC) || enter_worker_root(worker->root))
+            child_failed(status);
         if (writ_drop_worker_identity(worker->uid, worker->gid, parent)) child_failed(status);
         /* A credential change clears PDEATHSIG. Check the original thread
            after rearming it, even if another thread has become our parent. */
@@ -337,9 +372,8 @@ static _Noreturn void exec_child(pid_t parent, const char *path, char *const arg
         int ready = poll(&launcher, 1, 0);
         if (ready > 0) errno = ESRCH;
         if (ready != 0) child_failed(status);
-        /* A working directory and a controlling tty are inherited even
-           when every descriptor is marked close-on-exec. */
-        if (chdir("/") || setsid() < 0) child_failed(status);
+        /* Closing descriptors leaves the inherited controlling tty. */
+        if (setsid() < 0) child_failed(status);
         if (!worker_migration_controls_protected(worker->group)) { errno = EACCES; child_failed(status); }
         if (worker_task_limit_protected(worker->group) || restrict_worker_pathname_sockets()) child_failed(status);
     }
@@ -435,9 +469,9 @@ int writ_supervisor_launch_worker(struct writ_supervisor *s, uint32_t worker, co
        workers stay registered for the owner's drain. */
     if (!s->provisioned || s->contained) { errno = EPERM; return -1; }
     if (worker_room(s, worker)) return -1;
-    if (s->worker_uid && s->worker_program < 0) { errno = EPERM; return -1; }
+    if (s->worker_uid && (s->worker_program < 0 || s->worker_root < 0)) { errno = EPERM; return -1; }
     if ((s->worker_uid && path) || (!s->worker_uid && !path)) { errno = EINVAL; return -1; }
-    struct worker_launch launch = { .group = s->worker_group, .parent_thread = -1, .status = -1, .peer = -1,
+    struct worker_launch launch = { .group = s->worker_group, .root = s->worker_root, .parent_thread = -1, .status = -1, .peer = -1,
                                     .program = s->worker_program, .uid = s->worker_uid, .gid = s->worker_gid };
     int status[2] = { -1, -1 };
     if (launch.uid) {

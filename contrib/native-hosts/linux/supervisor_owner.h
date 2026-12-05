@@ -107,7 +107,7 @@ struct writ_supervisor {
     int policy_pidfd;                  /* retained until release */
     int clock_timer;                   /* idle authority sampling timer */
     int worker_group, worker_group_kill, worker_group_events;
-    int worker_program;
+    int worker_program, worker_root;
     unsigned char worker_program_digest[32];
     uid_t worker_uid;
     gid_t worker_gid;
@@ -170,6 +170,14 @@ int writ_supervisor_set_worker_cgroup(struct writ_supervisor *s, int dirfd);
    It inherits no descriptors.
    Setup and exec failures are reported to the caller before launch succeeds. */
 int writ_supervisor_set_worker_identity(struct writ_supervisor *s, uid_t uid, gid_t gid);
+
+/* Supply a trusted runtime directory after setting the worker identity.
+   The supervisor retains its own fd and rejects the current root and
+   directories that root does not own or that group or other can write.
+   Each dedicated child uses the directory as its root in a detached
+   nonrecursive mount with nodev and nosuid. The host prepares and protects
+   the runtime files and any intentionally writable paths inside it. */
+int writ_supervisor_set_worker_root(struct writ_supervisor *s, int dirfd);
 
 /* A trusted caller pins one dedicated worker program after setting the
    worker identity and before launching workers. Resolves a regular file

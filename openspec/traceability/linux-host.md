@@ -470,12 +470,22 @@ Unix listener writable by the worker UID. The pathname listener check
 requires an `EACCES` response. `worker_identity_requires_landlock` makes
 Landlock unavailable and verifies that the prepared child is retired
 before any worker admission request or exec.
-`worker_identity_refuses_namespace_setup` removes `CAP_SYS_ADMIN` from the
-launcher and checks that namespace creation fails before the clock sample
-or worker executable runs. `worker_identity_reports_start_failure` also
+`worker_identity_refuses_privileged_setup` runs two launches with reduced
+capabilities. Without `CAP_SYS_ADMIN`, namespace creation fails. Without
+`CAP_SYS_CHROOT`, entering the runtime root fails. In both cases the
+child is retired before the clock sample or worker exec. `worker_identity_reports_start_failure` also
 checks exec failure, death before the readiness marker and timeout. Each failure enters
 fail-stop. The host remains responsible for the worker identity's
 delegation and any additional confinement.
+
+`worker_identity_requires_runtime_root` rejects the launcher's current root
+and a writable runtime directory and verifies that a sealed program cannot launch before a runtime root is
+configured. The executed image writes a receipt inside its runtime root
+and cannot open that file by its absolute host pathname. It observes
+no `/proc/self/exe` and scans the fixture's descriptor range for inherited
+handles. A real bind mount hides a marker file in the launcher. The
+worker sees the underlying marker and cannot read the file on the bind
+mount.
 
 The dedicated worker waits before exec for a private `WORKER_ADMITTED`
 reply. The Bend wire checks cover the exact running worker number, expiry

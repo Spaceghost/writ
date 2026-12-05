@@ -443,3 +443,26 @@ sampling the clock, requesting admission or executing the sealed image.
 All 24 dedicated launch checks passed in a disposable Fedora guest.
 Skipping the Landlock restriction made the pathname socket probe fail.
 See [Linux Landlock pathname Unix sockets](https://docs.kernel.org/userspace-api/landlock.html#pathname-unix-sockets-abi-9).
+
+## Dedicated worker runtime root
+
+The trusted launcher supplies a separate root-owned runtime directory.
+The prelude enters a detached, nonrecursive mount with `nodev` and
+`nosuid` and sets its working directory to the runtime root. It then
+drops capabilities and closes inherited descriptors on exec. The host
+prepares and protects the files inside the runtime directory.
+
+The Fedora fixture stages the dynamic loader and libraries in a disposable
+runtime tree. The authorized image writes its receipt through a path in
+that tree and cannot open the same file by its launcher-side pathname.
+It also finds no procfs inside the runtime and scans for inherited
+descriptors. The launcher rejects its own root and a writable directory.
+It denies a missing runtime root even after pinning an image, and fails
+before admission when `CAP_SYS_CHROOT` is unavailable. The fixture also
+overmounts a runtime directory in the launcher. The worker reads the
+underlying runtime file and cannot see the file supplied by the bind
+mount. All 26 dedicated launch checks passed in a disposable Fedora guest.
+Skipping the root change failed the host-path probe. Cloning the mount
+recursively failed the bind-mount probe.
+See [Linux detached mounts](https://man7.org/linux/man-pages/man2/open_tree.2.html)
+and [Linux pathname root changes](https://man7.org/linux/man-pages/man2/chroot.2.html).
