@@ -123,8 +123,10 @@ identity fixture transforms 8 MiB plus 17 bytes. The publication callback
 passes that descriptor to the private commit probe, which verifies the
 complete write and read-back. Separate callback cases verify denial closes
 the descriptor without containment and uncertainty closes it and stops the
-supervisor. The fixture uses a synthetic authority snapshot for the commit
-probe and a same-machine witness. A deployed monitor must supply its own
+supervisor. Those cases passed on Fedora 44 and Debian 12 userspace with the
+same Linux 7.1.10 kernel. The publication probe required additional room
+for nested Node processes in the Debian test service. The fixture uses a
+synthetic authority snapshot for the commit probe and a same-machine witness. A deployed monitor must supply its own
 live session, ledger and authority inputs and run publication and revocation
 through the same serialized owner. The probe does not exercise that
 deployment or a revocation interleaving at the durable commit point.

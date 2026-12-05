@@ -7,9 +7,17 @@ if (( $# < 5 || $# > 7 || EUID != 0 )); then
   exit 2
 fi
 
-exec systemd-run --wait --pipe --collect --property=Delegate=yes --property=KillMode=control-group --property=TasksMax=30 \
+task_limit=30
+runtime=60s
+if (( $# == 7 )); then
+  # The publication probe runs the owner, commit binding and witness together.
+  task_limit=48
+  runtime=90s
+fi
+
+exec systemd-run --wait --pipe --collect --property=Delegate=yes --property=KillMode=control-group --property=TasksMax="$task_limit" \
   --property=CPUAccounting=yes --property=MemoryAccounting=yes --property=OOMPolicy=continue \
-  --property=RuntimeMaxSec=60s --property=LimitNOFILE=1024 --property=PrivateMounts=yes --setenv="TMPDIR=${TMPDIR:?Set TMPDIR to the test build directory}" \
+  --property=RuntimeMaxSec="$runtime" --property=LimitNOFILE=1024 --property=PrivateMounts=yes --setenv="TMPDIR=${TMPDIR:?Set TMPDIR to the test build directory}" \
   bash -se -- "$@" <<'BASH'
 set -euo pipefail
 export TMP="$TMPDIR" TEMP="$TMPDIR"
