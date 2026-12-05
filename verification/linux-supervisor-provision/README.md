@@ -197,3 +197,13 @@ Mutant notes:
 - **Qualification:** no host qualification.
 
 These remain reviewed-only gaps under LH-011 to LH-017.
+
+## Provisioning reply validation
+
+The driver accepts `PROVISIONED` with a clear containment flag and an
+empty stop list. The malformed peer tests return `PROVISIONED` with a stop
+effect in one case and a containment flag in the other. Both replies
+cause `EPROTO` and a local fail-stop. The interpreter exits and both the
+worker and administrative role launch entry points stay closed.
+All 100 native checks passed in the delegated service. Both added cases
+failed when compiled against the preceding driver.

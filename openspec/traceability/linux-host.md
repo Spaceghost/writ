@@ -225,6 +225,9 @@ and owned-process boundary only:
   `second_provision_fail_stop`, `launch_registers_worker` and
   `launched_worker_clean`. The native refusals observe only
   `PROVISION_REFUSED`; which check refused is shown by the Bend checks.
+- `peer_provisioned_with_effect` and `peer_provisioned_with_containment`
+  verify that inconsistent success replies fail-stop before opening either
+  launch path.
 
 File ownership, mode and link count are local facts, not an authenticated
 operator; the foreign-owner refusal is checked in Bend only, since an

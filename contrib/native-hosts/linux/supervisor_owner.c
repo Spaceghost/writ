@@ -513,6 +513,7 @@ int writ_supervisor_provision(struct writ_supervisor *s, int dirfd, const char *
     size_t used = writ_owner_format_provision(&st, (uint32_t)geteuid(), bytes, length, frame);
     if (!used) return fail_stop(s);
     if (call(s, frame, used, reply, provision_outcome)) return -1;
+    if (reply->contain || reply->stops) { errno = EPROTO; return fail_stop(s); }
     s->provisioned = 1;
     return 0;
 }

@@ -1238,6 +1238,19 @@ static void provisioning(void)
     end(&s);
 }
 
+static void peer_provision_rejects_inconsistent_reply(const char *file, int contain, size_t stops,
+                                                       const char *name)
+{
+    struct scenario s;
+    begin_raw(&s, NULL, 0, 1, NULL);
+    struct writ_owner_reply r;
+    int failed = writ_supervisor_provision(&s.sup, records, file, &r) == -1 && errno == EPROTO;
+    check(failed && is(&r, WRIT_OWNER_PROVISIONED, contain, stops) && s.sup.sequence == 1 &&
+          !s.sup.provisioned && s.sup.failed && s.sup.contained && interpreter_killed(&s) && unlaunchable(&s),
+          name, "inconsistent provisioning success fails closed before worker or role launch");
+    end(&s);
+}
+
 static void launching(void)
 {
     struct scenario s;
@@ -1753,6 +1766,8 @@ int main(int argc, char **argv)
     role_launching();
     role_programs();
     provisioning();
+    peer_provision_rejects_inconsistent_reply("writable", 0, 1, "peer_provisioned_with_effect");
+    peer_provision_rejects_inconsistent_reply("linked", 1, 0, "peer_provisioned_with_containment");
     boottime();
     interrupted_exit_wait();
     containment_shares_wait_budget();

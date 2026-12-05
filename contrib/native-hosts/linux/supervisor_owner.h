@@ -133,11 +133,11 @@ int writ_supervisor_init(struct writ_supervisor *s, struct writ_policy *policy,
    /proc/self/fd to read its bytes, so a FIFO or device is never opened for
    I/O. It then sends one PROVISION frame: st_mode,
    st_nlink (saturated), st_uid, the effective user ID and the bytes. Bend
-   decides. 0 when the reply was PROVISIONED; -1 on fail-stop, which includes
-   PROVISION_REFUSED (then `reply` holds it), an open or read failure, and a
-   file of more than WRIT_CHANNEL_PAYLOAD_MAX bytes (errno EFBIG); in those
-   last cases nothing is sent. Bend refuses anything but the first frame, so
-   this must be the first call. */
+   decides. 0 for PROVISIONED with no containment or stop effects. Returns
+   -1 on fail-stop, including a refusal, inconsistent reply, open or read
+   failure, or a file of more than WRIT_CHANNEL_PAYLOAD_MAX bytes (errno
+   EFBIG). A local file failure sends no frame. This must be the first call
+   on the interpreter. */
 int writ_supervisor_provision(struct writ_supervisor *s, int dirfd, const char *name,
                               struct writ_owner_reply *reply);
 

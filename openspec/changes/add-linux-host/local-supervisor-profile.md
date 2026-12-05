@@ -282,6 +282,9 @@ rotating the pinned key and floor, and binding each worker lifetime and session 
 in-process approvals, the submitting role is not told a new approval's id, and
 the clock samples are scripted. A deployment must serialize every relevant
 authority/policy change or treat the owner as incomplete.
+The native driver opens worker and role launch only after a `PROVISIONED`
+reply with a clear containment flag and an empty effect list. A contradictory
+success reply triggers fail-stop before either launch path opens.
 
 Every accepted issuer revoke, including an unrelated one, immediately returns
 a sticky whole-instance containment directive after retaining the updated
