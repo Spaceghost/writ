@@ -63,6 +63,8 @@ static const char *const outcome_names[] = {
     [WRIT_OWNER_DELIVERY_REFUSED] = "DELIVERY_REFUSED",
     [WRIT_OWNER_RESULT_SEALED] = "RESULT_SEALED",
     [WRIT_OWNER_RESULT_REFUSED] = "RESULT_REFUSED",
+    [WRIT_OWNER_PUBLICATION_COMMITTED] = "PUBLICATION_COMMITTED",
+    [WRIT_OWNER_PUBLICATION_DENIED] = "PUBLICATION_DENIED",
 };
 
 struct writ_clock_sample writ_clock_boottime(void *unused)
@@ -927,19 +929,26 @@ static int drain_outcome(enum writ_owner_outcome o)
    out-of-sequence reply, or an outcome outside `expected` (which includes the
    interpreter-side ERROR, STOPPED and EXHAUSTED) is fail-stop. `reply` is
    filled whenever the reply was well formed. */
-static int call_until(struct writ_supervisor *s, const char *frame, size_t length,
-                      struct writ_owner_reply *reply, int (*expected)(enum writ_owner_outcome), int64_t deadline)
+static int call_with_file(struct writ_supervisor *s, const char *frame, size_t length,
+                          struct writ_owner_reply *reply, int (*expected)(enum writ_owner_outcome),
+                          int64_t deadline, int artifact)
 {
     if (s->failed || s->sequence == UINT32_MAX) { errno = EPROTO; return fail_stop(s); }
     char line[256];
-    int exchanged = deadline < 0 ? writ_policy_exchange(s->policy, frame, length, line) :
-                                  writ_policy_exchange_until(s->policy, frame, length, line, deadline);
+    int exchanged = artifact >= 0 ? writ_policy_exchange_publication(s->policy, frame, length, line, artifact) :
+                                   writ_policy_exchange_until(s->policy, frame, length, line, deadline);
     if (exchanged) return fail_stop(s);
     if (writ_owner_decode(line, s->sequence + 1, reply)) { errno = EPROTO; return fail_stop(s); }
     ++s->sequence;
     if (reply->contain) s->contained = 1;
     if (!expected(reply->outcome)) { errno = EPROTO; return fail_stop(s); }
     return 0;
+}
+
+static int call_until(struct writ_supervisor *s, const char *frame, size_t length,
+                      struct writ_owner_reply *reply, int (*expected)(enum writ_owner_outcome), int64_t deadline)
+{
+    return call_with_file(s, frame, length, reply, expected, deadline, -1);
 }
 
 static int call(struct writ_supervisor *s, const char *frame, size_t length,
@@ -1802,12 +1811,11 @@ static int seal_result_outcome(enum writ_owner_outcome outcome)
            outcome == WRIT_OWNER_CONTAINED;
 }
 
-static int register_result(struct writ_supervisor *s, size_t index, const unsigned char digest[32])
+static size_t result_frame(char *frame, size_t capacity, const char *operation,
+                           struct writ_worker_activation binding, struct writ_clock_sample sample,
+                           const unsigned char digest[32])
 {
-    if (delivery_lifetimes(s) || delivery_worker_identity(s, index)) return -1;
-    const struct writ_worker_activation binding = s->worker[index].activation;
-    struct writ_clock_sample sample = s->clock(s->clock_context);
-    if ((unsigned int)sample.kind > WRIT_CLOCK_OVERFLOW) { errno = EPROTO; return fail_stop(s); }
+    if ((unsigned int)sample.kind > WRIT_CLOCK_OVERFLOW) return 0;
     uint32_t now = sample.kind == WRIT_CLOCK_READING ? sample.now : 0;
     const uint32_t words[] = { binding.session, binding.host, binding.incarnation, binding.slot, binding.generation };
     unsigned char wire[sizeof words + 32];
@@ -1818,14 +1826,19 @@ static int register_result(struct writ_supervisor *s, size_t index, const unsign
                         (uint32_t)digest[i + 2] << 8 | (uint32_t)digest[i + 3];
         little_endian_word(wire + sizeof words + i, word);
     }
+    int prefix = snprintf(frame, capacity, "LINUXSUP1\t%s\t%" PRIu32 "\t0\t%u\t%" PRIu32 "\t",
+                          operation, binding.worker, (unsigned int)sample.kind, now);
+    if (prefix < 0 || (size_t)prefix + 2 * sizeof wire + 1 > capacity) return 0;
+    return append_hex(frame, (size_t)prefix, wire, sizeof wire);
+}
+
+static int register_result(struct writ_supervisor *s, size_t index, const unsigned char digest[32])
+{
+    if (delivery_lifetimes(s) || delivery_worker_identity(s, index)) return -1;
+    struct writ_clock_sample sample = s->clock(s->clock_context);
     char frame[164];
-    int prefix = snprintf(frame, sizeof frame, "LINUXSUP1\tSEAL_RESULT\t%" PRIu32 "\t0\t%u\t%" PRIu32 "\t",
-                          binding.worker, (unsigned int)sample.kind, now);
-    if (prefix < 0 || (size_t)prefix + 2 * sizeof wire + 1 > sizeof frame) {
-        errno = EPROTO;
-        return fail_stop(s);
-    }
-    size_t used = append_hex(frame, (size_t)prefix, wire, sizeof wire);
+    size_t used = result_frame(frame, sizeof frame, "SEAL_RESULT", s->worker[index].activation, sample, digest);
+    if (!used) { errno = EPROTO; return fail_stop(s); }
     struct writ_owner_reply reply;
     if (call(s, frame, used, &reply, seal_result_outcome)) return -1;
     if (reply.stops || reply.contain != (reply.outcome == WRIT_OWNER_CONTAINED)) {
@@ -1943,6 +1956,34 @@ int writ_supervisor_publish_result(struct writ_supervisor *s, uint32_t worker, u
     case WRIT_PUBLICATION_UNCERTAIN: errno = EIO; return fail_stop(s);
     default: errno = EPROTO; return fail_stop(s);
     }
+}
+
+static int publication_outcome(enum writ_owner_outcome outcome)
+{
+    return outcome == WRIT_OWNER_PUBLICATION_COMMITTED || outcome == WRIT_OWNER_PUBLICATION_DENIED ||
+           outcome == WRIT_OWNER_CONTAINED;
+}
+
+static enum writ_publication_status publish_in_owner(void *context, const struct writ_worker_activation *binding,
+                                                     const struct writ_worker_result *result)
+{
+    struct writ_supervisor *s = context;
+    char frame[164];
+    size_t used = result_frame(frame, sizeof frame, "PUBLISH", *binding,
+                              s->clock(s->clock_context), result->digest);
+    struct writ_owner_reply reply;
+    if (!used || call_with_file(s, frame, used, &reply, publication_outcome, -1, result->file))
+        return WRIT_PUBLICATION_UNCERTAIN;
+    if (reply.stops || reply.contain != (reply.outcome != WRIT_OWNER_PUBLICATION_DENIED) ||
+        (reply.contain && !s->worker_shutdown_started && contain_workers(s)))
+        return WRIT_PUBLICATION_UNCERTAIN;
+    return reply.outcome == WRIT_OWNER_PUBLICATION_COMMITTED ? WRIT_PUBLICATION_COMMITTED : WRIT_PUBLICATION_DENIED;
+}
+
+int writ_supervisor_publish_to_owner(struct writ_supervisor *s, uint32_t worker, uint32_t session)
+{
+    if (!s->policy || s->policy->publication < 0) { errno = ENOTSUP; return -1; }
+    return writ_supervisor_publish_result(s, worker, session, publish_in_owner, s);
 }
 
 static int release_worker_exec(struct writ_supervisor *s, uint32_t worker, int listener, int pidfd,

@@ -98,7 +98,9 @@ enum writ_owner_outcome {
     WRIT_OWNER_INPUT_DELIVERY,
     WRIT_OWNER_DELIVERY_REFUSED,
     WRIT_OWNER_RESULT_SEALED,
-    WRIT_OWNER_RESULT_REFUSED
+    WRIT_OWNER_RESULT_REFUSED,
+    WRIT_OWNER_PUBLICATION_COMMITTED,
+    WRIT_OWNER_PUBLICATION_DENIED
 };
 
 struct writ_worker_input_ref {
@@ -304,6 +306,11 @@ typedef enum writ_publication_status (*writ_publish_result)(
    No artifact descriptor escapes to the staging caller. */
 int writ_supervisor_publish_result(struct writ_supervisor *s, uint32_t worker, uint32_t session,
                                    writ_publish_result publish, void *context);
+
+/* Use the publication-enabled owner started by writ_policy_start_publication.
+   The sealed file crosses the private channel while the owner loop waits for
+   its result. A committed trial requires native containment and drain. */
+int writ_supervisor_publish_to_owner(struct writ_supervisor *s, uint32_t worker, uint32_t session);
 
 /* The serialized trusted broker resolves `input` on the receipt's session
    to the actual sealed regular file `source`. The file must have WRITE,

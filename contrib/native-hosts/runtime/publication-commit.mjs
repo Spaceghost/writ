@@ -1,7 +1,7 @@
 // One live transaction from the trusted, serialized monitor. Native code
 // handles only the sealed descriptor and compare-and-swap. Bend prepares and
 // confirms authorization. The witness transport has authenticated methods.
-import { readOutboxSnapshot, persistOutbox } from './publication-slot.mjs';
+import { discardPublication, readOutboxSnapshot, persistOutbox } from './publication-slot.mjs';
 import { finishPublication, list, observePublication } from './publication-recovery.mjs';
 
 function recordBytes(value) {
@@ -67,4 +67,22 @@ export function commitSupervisorPublication(binding, policy, {
   const retired = policy.finish(authorization, committed.state);
   if (retired.$ !== 'Some') throw Error('supervisor publication acknowledgement requires reconciliation');
   return { status: 'committed', owner: retired.value, ...committed };
+}
+
+// The launcher supplies an operator-owned profile with the live reader,
+// candidate and durable authority. Neither the worker nor the frame can
+// supply these inputs. Only the slot helper receives the actual result fd.
+export function supervisorPublicationHandler(binding, policy, authorityFor) {
+  return (owner, line, channel) => {
+    const parsed = policy.parse_request(line);
+    if (parsed.$ !== 'Some') throw Error('invalid supervisor publication request');
+    const { file, sample } = parsed.value;
+    const authority = authorityFor(owner, file, sample);
+    const result = commitSupervisorPublication(binding, policy, {
+      ...authority, owner, file, artifact: { channel },
+    });
+    if (result.status !== 'committed') discardPublication(binding.outbox, channel);
+    const outcome = { committed: 'CommittedResult', denied: 'DeniedResult', contain: 'ContainResult' };
+    return policy.publication_step(result.owner, { $: outcome[result.status] });
+  };
 }

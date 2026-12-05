@@ -202,3 +202,27 @@ def trial_retired(state: SW.State) -> Bool:
 
 def drain_trial(state: SW.State) -> SW.Step:
   SW.dispatch(state, WT.drain())
+
+def relay_start(state: SW.State, +issuer: Iss.State) -> SW.State:
+  match state:
+    case SW.State{owner, admission, _, stopped, ready, bound, anchor, delivery, pin}:
+      +reset = {SW.State{owner, admission, 0, stopped, ready, bound, anchor, delivery, pin} : SW.State}
+      SW.with_owner_state(reset, with_reader(SW.owner_state(reset), issuer))
+
+def relay_variant(+stages: JO.Stages, +digest: T.CodeId) -> ProcessFixture:
+  +world = JO.stage_world(stages)
+  +issuer = RT.sc_grant_rights(RT.sc_issuer(world), IT.subject_principal(), 5n, 7, 119n, reader_token())
+  ProcessFixture{relay_start(WT.delivered_wire(stages), issuer), SP.ResultFile{1n, 1n, WT.delivery_ref(), digest},
+    BT.candidate(), resources_for(RT.sc_ledger(world), descriptor(Iss.registry(issuer, IT.subject_principal(), 110n)), digest)}
+
+def relay_fixture(digest: T.CodeId) -> ProcessFixture:
+  relay_variant(JO.owner_stages(), digest)
+
+def relay_dispatch(state: SW.State, line: String) -> SW.Step:
+  SW.dispatch(state, line)
+
+def relay_next(step: SW.Step) -> SW.State:
+  SW.next(step)
+
+def relay_reply(step: SW.Step) -> String:
+  SW.reply(step)

@@ -202,6 +202,21 @@ the same owner loop that handles revocation. A denial closes the file.
 An uncertain outcome also contains the supervisor so it can reconcile
 the outbox before accepting further work.
 
+`writ_policy_start_publication` enables the interpreter's direct publication
+path with an absolute operator-owned profile and a publication deadline in
+milliseconds. Call `writ_supervisor_publish_to_owner` from the serialized
+owner loop. Its `PUBLISH` request carries the existing worker activation,
+clock sample and SHA-256. The sealed file travels as one `SCM_RIGHTS`
+descriptor on a private socket. The slot helper consumes it directly after
+authorization, and a refusal discards it. A committed reply stops the
+completed trial's workers before the caller drains its roots. An uncertain
+reply or timeout requires reconciliation before reuse.
+
+The profile supplies `supervisorPublicationHandler` with the retained
+reader authority, graph, ledger, witness and receiver registration. Its
+clock callback samples the same clock as the supervisor during preparation.
+The profile and generated policy are trusted bootstrap inputs.
+
 The private outbox can store the complete record beside an 8 MiB artifact
 in one file. Only the trusted publication monitor should supply its record
 bytes and artifact digest. After an interrupted install, read the current
@@ -293,7 +308,11 @@ slot and witness executables. Set `TMPDIR` on the filesystem under test.
 To exercise the retained supervisor owner through acknowledgement, generate
 `SupervisorPublicationTests.bend` from `hosts/linux/monitor` as a sixth
 module and pass its absolute path after the two executables. The optional
-probe also checks the completed trial's drain.
+probe also checks the completed trial's drain. Pass the absolute path to
+`supervisor-owner-test` as the final argument to exercise the native
+descriptor relay with a separately owned writer. This uses synthetic
+admission and reader authority, a real kernel pidfd and file seal, and
+the same interpreter for seal, publication, and drain.
 [Slot binding](../runtime/publication-slot.mjs) ·
 [Commit binding](../runtime/publication-commit.mjs) ·
 [Recovery binding](../runtime/publication-recovery.mjs) ·

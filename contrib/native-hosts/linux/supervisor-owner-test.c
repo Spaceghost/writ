@@ -1696,6 +1696,84 @@ static int finish_result_fixture(struct scenario *s, int pidfd, enum identity_pr
     return wrong_session && verified;
 }
 
+/* Synthetic admission with a real stdout stream, pidfd and parent cgroup
+   identity. Only the owned child is signaled. No cgroup controls are opened. */
+static int publication_relay(char **args)
+{
+    struct writ_policy policy;
+    struct writ_supervisor owner;
+    if (writ_policy_start_publication(&policy, args[0], args[1], args[2], args[3], 15000) ||
+        writ_supervisor_init(&owner, &policy, result_fixture_clock, NULL))
+        die("start publication relay owner");
+    owner.worker_group = open(args[4], O_PATH | O_DIRECTORY | O_CLOEXEC);
+    owner.worker_uid = getuid();
+    owner.worker_gid = getgid();
+    owner.provisioned = 1;
+    int artifact = open(args[5], O_RDONLY | O_CLOEXEC);
+    int stream[2];
+    if (artifact < 0 || owner.worker_group < 0 || pipe2(stream, O_CLOEXEC))
+        die("prepare publication relay worker");
+
+    pid_t parent = getpid(), child = fork();
+    if (child < 0) die("start publication relay worker");
+    if (!child) {
+        if (prctl(PR_SET_PDEATHSIG, SIGKILL) || getppid() != parent) _exit(3);
+        close(stream[0]);
+        /* The fixture writer has no control transport or result-channel fd. */
+        close(policy.input);
+        close(policy.output);
+        close(policy.publication);
+        unsigned char block[65536];
+        for (;;) {
+            ssize_t got = read(artifact, block, sizeof block);
+            if (got < 0 && errno == EINTR) continue;
+            if (got < 0) _exit(3);
+            if (!got) break;
+            for (ssize_t done = 0; done < got;) {
+                ssize_t sent = write(stream[1], block + done, (size_t)(got - done));
+                if (sent < 0 && errno == EINTR) continue;
+                if (sent <= 0) _exit(3);
+                done += sent;
+            }
+        }
+        close(stream[1]);
+        close(artifact);
+        for (;;) pause();
+    }
+    close(artifact);
+    close(stream[1]);
+    int pidfd = (int)syscall(SYS_pidfd_open, child, 0);
+    if (pidfd < 0 || writ_supervisor_add_worker(&owner, 1, pidfd)) die("register publication relay worker");
+    owner.worker[0].input_delivered = 1;
+    owner.worker[0].activation = (struct writ_worker_activation){1, 1, 60, 1, 1, 1};
+    owner.worker[0].result_reader = stream[0];
+    owner.worker[0].result_limit = (uint64_t)INPUT_FIXTURE_BYTES;
+    writ_sha256_init(&owner.worker[0].result_hash);
+    int status;
+    do status = writ_supervisor_publish_to_owner(&owner, 1, 1); while (!status);
+    int saved = errno;
+    int passed;
+    if (!strcmp(args[6], "committed")) {
+        struct writ_owner_reply reply;
+        passed = status == 1 && !owner.failed && owner.worker_shutdown_confirmed &&
+                 writ_supervisor_drain(&owner, &reply) == 0 && is(&reply, WRIT_OWNER_DRAIN_STEP, 1, 1) &&
+                 reply.stop[0] == 1 && writ_supervisor_drain(&owner, &reply) == 0 &&
+                 is(&reply, WRIT_OWNER_DRAIN_COMPLETE, 1, 0);
+    } else if (!strcmp(args[6], "denied")) {
+        passed = status == -1 && saved == EACCES && !owner.failed && !owner.contained && owner.sequence == 2;
+    } else {
+        passed = !strcmp(args[6], "uncertain") && status == -1 && saved == EIO &&
+                 owner.failed && owner.contained && owner.worker_shutdown_confirmed && owner.sequence == 1;
+    }
+    if (!passed) fprintf(stderr, "publication relay status=%d errno=%d sequence=%u failed=%d contained=%d\n",
+                         status, saved, owner.sequence, owner.failed, owner.contained);
+    if (writ_supervisor_release(&owner)) die("release publication relay");
+    close(pidfd);
+    while (waitpid(child, NULL, 0) < 0 && errno == EINTR) {}
+    writ_policy_stop(&policy);
+    return passed ? 0 : 1;
+}
+
 static void check_input_worker(struct scenario *s, int pidfd, int target, enum identity_probe probe)
 {
     siginfo_t info;
@@ -2863,6 +2941,11 @@ static void boottime(void)
 
 int main(int argc, char **argv)
 {
+    if (argc == 9 && !strcmp(argv[1], "--publication-relay")) {
+        signal(SIGPIPE, SIG_IGN);
+        alarm(TIMEOUT_SECONDS);
+        return publication_relay(argv + 2);
+    }
     if (argc == 2 && !strcmp(argv[1], "--worker")) worker_main(0);
     if (argc == 2 && !strcmp(argv[1], "--worker-tree")) worker_main(1);
     if (argc == 2 && !strcmp(argv[1], "--role")) role_main();

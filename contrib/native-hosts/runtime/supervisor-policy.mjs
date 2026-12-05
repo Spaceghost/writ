@@ -23,8 +23,12 @@ function stopped() {
 }
 
 async function run() {
-  if (process.argv.length !== 3 || !isAbsolute(process.argv[2])) throw Error();
-  const { default: policy } = await import(pathToFileURL(process.argv[2]).href);
+  const [module, profile] = process.argv.slice(2);
+  if ((process.argv.length !== 3 && process.argv.length !== 4) ||
+      !module || !isAbsolute(module) || (profile !== undefined && !isAbsolute(profile))) throw Error();
+  const { default: policy } = await import(pathToFileURL(module).href);
+  const publish = profile ? (await import(pathToFileURL(profile).href)).default : null;
+  if (profile && typeof publish !== 'function') throw Error();
   for (const name of ['initial', 'dispatch', 'next', 'reply']) {
     if (typeof policy[name] !== 'function') throw Error();
   }
@@ -40,7 +44,9 @@ async function run() {
         continue;
       }
       if (sequence === MAX_REQUESTS) throw Error();
-      const step = policy.dispatch(state, frame.toString('ascii', 0, length));
+      const line = frame.toString('ascii', 0, length);
+      const step = publish && line.startsWith('LINUXSUP1\tPUBLISH\t') ?
+        publish(state, line, 3) : policy.dispatch(state, line);
       state = policy.next(step);
       const reply = policy.reply(step);
       length = 0;

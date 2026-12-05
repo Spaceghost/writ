@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include "publication-channel.h"
 #include "publication-outbox.h"
 
 #include <errno.h>
@@ -119,30 +120,43 @@ static int recover(const unsigned char *request, size_t length)
     return status;
 }
 
-static int install(int from_outbox)
+static int recover_request(void)
 {
     unsigned char request[DIGEST + RECORD_LIMIT + 1];
     size_t length = read_request(request);
     if (!length) return FAILED;
-    return from_outbox ? recover(request, length) : store_slot(NULL, request, length, SOURCE_FD);
+    return recover(request, length);
 }
 
-static int replace(void)
+static int write_slot(int replace, int from_channel)
 {
     unsigned char expected[DIGEST], request[DIGEST + RECORD_LIMIT + 1];
-    if (fread(expected, 1, DIGEST, stdin) != DIGEST) return FAILED;
+    if (replace && fread(expected, 1, DIGEST, stdin) != DIGEST) return FAILED;
     size_t length = read_request(request);
     if (!length) return FAILED;
-    return store_slot(expected, request, length, SOURCE_FD);
+    int artifact = from_channel ? writ_publication_receive(SOURCE_FD) : SOURCE_FD;
+    if (artifact < 0) return FAILED;
+    int status = store_slot(replace ? expected : NULL, request, length, artifact);
+    if (from_channel) close(artifact);
+    return status;
 }
 
 int main(int argc, char **argv)
 {
-    if (argc == 2 && !strcmp(argv[1], "observe")) return read_slot(OBSERVE);
-    if (argc == 2 && !strcmp(argv[1], "copy")) return read_slot(COPY);
-    if (argc == 2 && !strcmp(argv[1], "install")) return install(0);
-    if (argc == 2 && !strcmp(argv[1], "recover")) return install(1);
-    if (argc == 2 && !strcmp(argv[1], "snapshot")) return read_slot(SNAPSHOT);
-    if (argc == 2 && !strcmp(argv[1], "replace")) return replace();
+    if (argc != 2) return FAILED;
+    if (!strcmp(argv[1], "observe")) return read_slot(OBSERVE);
+    if (!strcmp(argv[1], "copy")) return read_slot(COPY);
+    if (!strcmp(argv[1], "recover")) return recover_request();
+    if (!strcmp(argv[1], "snapshot")) return read_slot(SNAPSHOT);
+    if (!strcmp(argv[1], "install")) return write_slot(0, 0);
+    if (!strcmp(argv[1], "replace")) return write_slot(1, 0);
+    if (!strcmp(argv[1], "install-received")) return write_slot(0, 1);
+    if (!strcmp(argv[1], "replace-received")) return write_slot(1, 1);
+    if (!strcmp(argv[1], "discard-received")) {
+        int file = writ_publication_receive(SOURCE_FD);
+        if (file < 0) return FAILED;
+        close(file);
+        return 0;
+    }
     return FAILED;
 }

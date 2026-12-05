@@ -59,9 +59,16 @@ export function readOutboxSnapshot(binding) {
 export function persistOutbox(binding, { cookie, digest, record }, artifact) {
   const bytes = [digestBytes(digest), record];
   if (cookie) bytes.unshift(cookie);
-  const written = native(binding.helper, cookie ? 'replace' : 'install', binding.directory,
-    { input: Buffer.concat(bytes), artifact });
+  const operation = cookie ? 'replace' : 'install';
+  const received = typeof artifact === 'object';
+  const written = native(binding.helper, received ? `${operation}-received` : operation, binding.directory,
+    { input: Buffer.concat(bytes), artifact: received ? artifact.channel : artifact });
   if (written.status !== 0) throw Error('publication outbox write requires reconciliation');
+}
+
+export function discardPublication(binding, channel) {
+  const discarded = native(binding.helper, 'discard-received', binding.directory, { artifact: channel });
+  if (discarded.status !== 0) throw Error('publication descriptor could not be discarded');
 }
 
 function observe(binding) {

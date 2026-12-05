@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "policy_pipe.h"
+#include "publication-channel.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -19,6 +20,7 @@
 #define FRAME_MAX 131200u
 #define REPLY_MAX 256u
 #define CALL_MILLISECONDS 15000
+#define PUBLICATION_FD 3
 
 static int64_t milliseconds(void)
 {
@@ -127,12 +129,11 @@ static int decode(char *line, uint32_t expected, struct writ_reply *reply)
 
 /* Move pipe ends above the stdio targets even if the caller closed one.
    Every end must stay close-on-exec during concurrent launches. */
-static int private_pipe(int fds[2], int flags)
+static int move_above_targets(int fds[2])
 {
-    if (pipe2(fds, O_CLOEXEC | flags)) return -1;
     for (size_t i = 0; i < 2; ++i) {
-        if (fds[i] > STDERR_FILENO) continue;
-        int moved = fcntl(fds[i], F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
+        if (fds[i] > PUBLICATION_FD) continue;
+        int moved = fcntl(fds[i], F_DUPFD_CLOEXEC, PUBLICATION_FD + 1);
         if (moved < 0) {
             int error = errno;
             close(fds[0]);
@@ -146,8 +147,13 @@ static int private_pipe(int fds[2], int flags)
     return 0;
 }
 
+static int private_pipe(int fds[2], int flags)
+{
+    return pipe2(fds, O_CLOEXEC | flags) ? -1 : move_above_targets(fds);
+}
+
 static _Noreturn void exec_policy(const char *node, char *const argv[], char *const environment[],
-                        int input, int output, int status)
+                        int input, int output, int publication, int status)
 {
     /* Only async-signal-safe calls and the Linux close_range syscall here:
        the parent may have other threads. The status pipe closes on exec. */
@@ -155,7 +161,8 @@ static _Noreturn void exec_policy(const char *node, char *const argv[], char *co
         int errors = open("/dev/null", O_WRONLY | O_CLOEXEC);
         if (errors >= 0 &&
             (errors == STDERR_FILENO ? fcntl(errors, F_SETFD, 0) : dup2(errors, STDERR_FILENO)) >= 0 &&
-            !syscall(SYS_close_range, 3u, UINT_MAX, CLOSE_RANGE_CLOEXEC))
+            !syscall(SYS_close_range, 3u, UINT_MAX, CLOSE_RANGE_CLOEXEC) &&
+            (publication < 0 || dup2(publication, PUBLICATION_FD) >= 0))
             execve(node, argv, environment);
     }
     int error = errno;
@@ -165,12 +172,12 @@ static _Noreturn void exec_policy(const char *node, char *const argv[], char *co
 }
 
 static pid_t launch_policy(const char *node, char *const argv[], char *const environment[],
-                           int input, int output)
+                           int input, int output, int publication)
 {
     int status[2];
     if (private_pipe(status, 0)) return -1;
     pid_t child = fork();
-    if (!child) exec_policy(node, argv, environment, input, output, status[1]);
+    if (!child) exec_policy(node, argv, environment, input, output, publication, status[1]);
 
     int error = errno;
     close(status[1]);
@@ -189,30 +196,61 @@ static pid_t launch_policy(const char *node, char *const argv[], char *const env
     return child;
 }
 
-int writ_policy_start(struct writ_policy *p, const char *node,
-                      const char *bridge, const char *module)
+static int start_policy(struct writ_policy *p, const char *node,
+                        const char *bridge, const char *module, const char *profile, int publication_milliseconds)
 {
     memset(p, 0, sizeof *p);
-    p->input = p->output = -1;
+    p->input = p->output = p->publication = -1;
     p->pid = -1;
     if (pthread_mutex_init(&p->lock, NULL)) return -1;
     /* Absolute operator-owned executable/module paths are a launch precondition. */
-    if (*node != '/' || *bridge != '/' || *module != '/') { errno = EINVAL; return -1; }
-    int in[2], out[2];
+    if (*node != '/' || *bridge != '/' || *module != '/' || (profile && *profile != '/')) {
+        errno = EINVAL;
+        return -1;
+    }
+    int in[2], out[2], result[2] = {-1, -1};
     if (private_pipe(in, O_NONBLOCK)) return -1;
     if (private_pipe(out, O_NONBLOCK)) {
         int error = errno;
         close(in[0]); close(in[1]); errno = error; return -1;
     }
+    if (profile && (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, result) ||
+                    move_above_targets(result))) {
+        int error = errno;
+        close(in[0]); close(in[1]); close(out[0]); close(out[1]);
+        errno = error;
+        return -1;
+    }
     char *argv[] = { (char *)node, "--no-addons", "--disable-proto=throw",
-        "--max-old-space-size=256", (char *)bridge, (char *)module, NULL };
+        "--max-old-space-size=256", (char *)bridge, (char *)module, (char *)profile, NULL };
     char *environment[] = { "PATH=/usr/bin:/bin", "LANG=C", "LC_ALL=C", NULL };
-    p->pid = launch_policy(node, argv, environment, in[0], out[1]);
+    p->pid = launch_policy(node, argv, environment, in[0], out[1], result[1]);
     int error = errno;
     close(in[0]); close(out[1]);
-    if (p->pid < 0) { close(in[1]); close(out[0]); errno = error; return -1; }
+    if (result[1] >= 0) close(result[1]);
+    if (p->pid < 0) {
+        close(in[1]); close(out[0]);
+        if (result[0] >= 0) close(result[0]);
+        errno = error;
+        return -1;
+    }
+    p->publication = result[0];
+    p->publication_milliseconds = publication_milliseconds;
     p->input = in[1]; p->output = out[0]; p->live = 1;
     return 0;
+}
+
+int writ_policy_start(struct writ_policy *p, const char *node, const char *bridge, const char *module)
+{
+    return start_policy(p, node, bridge, module, NULL, 0);
+}
+
+int writ_policy_start_publication(struct writ_policy *p, const char *node,
+                                  const char *bridge, const char *module, const char *profile,
+                                  int publication_milliseconds)
+{
+    if (!profile || publication_milliseconds <= 0) { errno = EINVAL; return -1; }
+    return start_policy(p, node, bridge, module, profile, publication_milliseconds);
 }
 
 int writ_policy_call(struct writ_policy *p, const char *op,
@@ -252,20 +290,22 @@ done:
     return result;
 }
 
-int writ_policy_exchange_until(struct writ_policy *p, const char *frame, size_t length,
-                               char line[REPLY_MAX], int64_t until_ms)
+static int exchange(struct writ_policy *p, const char *frame, size_t length,
+                    char line[REPLY_MAX], int64_t until_ms, int artifact)
 {
     int locked = pthread_mutex_lock(&p->lock);
     if (locked) { errno = locked; return -1; }
     int result = -1;
     if (!p->live) { errno = EPIPE; goto done; }
+    if (artifact >= 0 && p->publication < 0) { errno = ENOTSUP; goto done; }
     if (!length || length > FRAME_MAX + 1 || frame[length - 1] != '\n' ||
         memchr(frame, '\n', length - 1)) { errno = EPROTO; goto broken; }
     int64_t now = milliseconds();
     if (now < 0) goto broken;
-    int64_t deadline = now + CALL_MILLISECONDS;
+    int64_t deadline = now + (artifact >= 0 ? p->publication_milliseconds : CALL_MILLISECONDS);
     if (until_ms >= 0 && until_ms < deadline) deadline = until_ms;
-    if (send_frame(p->input, frame, length, deadline) ||
+    if ((artifact >= 0 && writ_publication_send(p->publication, artifact)) ||
+        send_frame(p->input, frame, length, deadline) ||
         receive_line(p->output, line, deadline)) goto broken;
     result = 0;
     goto done;
@@ -280,6 +320,19 @@ broken:
 done:
     pthread_mutex_unlock(&p->lock);
     return result;
+}
+
+int writ_policy_exchange_until(struct writ_policy *p, const char *frame, size_t length,
+                               char line[REPLY_MAX], int64_t until_ms)
+{
+    return exchange(p, frame, length, line, until_ms, -1);
+}
+
+int writ_policy_exchange_publication(struct writ_policy *p, const char *frame, size_t length,
+                                     char line[REPLY_MAX], int artifact)
+{
+    if (artifact < 0) { errno = EINVAL; return -1; }
+    return exchange(p, frame, length, line, -1, artifact);
 }
 
 int writ_policy_exchange(struct writ_policy *p, const char *frame, size_t length,
@@ -302,7 +355,8 @@ void writ_policy_stop(struct writ_policy *p)
     p->live = 0;
     if (p->input >= 0) close(p->input);
     if (p->output >= 0) close(p->output);
-    p->input = p->output = -1;
+    if (p->publication >= 0) close(p->publication);
+    p->input = p->output = p->publication = -1;
     if (p->pid > 0) {
         kill(p->pid, SIGKILL);
         while (waitpid(p->pid, NULL, 0) < 0 && errno == EINTR) {}

@@ -163,8 +163,15 @@ from the matching preparation and retires the completed joint trial for
 drain. The process probe verifies the read-back digest of the same 8 MiB
 plus 17 byte sealed result, a denied reader with an empty outbox, and
 rejection of a pending state or substituted head at installation.
-Production wiring still needs to connect the live supervisor's borrowed
-descriptor and authenticated reader to this binding in the serialized loop.
+The publication-enabled supervisor now connects the borrowed descriptor
+to the same serialized interpreter through a private socket. The process
+probe starts an owned writer, checks its pidfd and cgroup identity
+through native staging, and reads the resulting acknowledged artifact
+back byte for byte. An interrupted witness advance stops the worker and
+leaves the receiver empty while the outbox retains the sealed result.
+The probe uses synthetic admission and reader
+authority. Deployment still needs an installed reader profile and
+authenticated witness outside the local rollback domain.
 [Owner entry point](../../hosts/linux/monitor/SupervisorPublication.bend) ·
 [Owner cases](../../hosts/linux/monitor/SupervisorPublicationTests.bend) ·
 [Runtime binding](../../contrib/native-hosts/runtime/publication-commit.mjs)

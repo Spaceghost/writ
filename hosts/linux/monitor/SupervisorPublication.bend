@@ -192,3 +192,40 @@ def finish(authorization: Authorization, acknowledged: D.State) -> Maybe<&2, SW.
         x => None{})
       run(Unit{})
     case _ _: None{}
+
+# Only the publication-enabled supervisor bridge consumes this private frame.
+# It describes the worker activation and digest, and carries no reader proof.
+type PublishRequest is Data:
+  PublishRequest{file: ResultFile, sample: LH.ClockSample}
+
+def unpack_request(worker: U32, sample: Maybe<&2, LH.ClockSample>, payload: LH.Packed) -> Maybe<&2, PublishRequest>:
+  match sample payload:
+    case Some{reading} LH.Packed{[session, host, incarnation, slot, generation, a, b, c, d, e, f, g, h]}:
+      Some{PublishRequest{ResultFile{U32.to_nat(worker), U32.to_nat(session),
+        HW.Ref{host, incarnation, slot, generation}, T.CodeId{a, b, c, d, e, f, g, h}}, reading}}
+    case _ _: None{}
+
+def request_payload(worker: U32, clock: U32, now: U32, payload: Maybe<&2, +List<U32>>) -> Maybe<&2, PublishRequest>:
+  match payload:
+    case Some{bytes}: unpack_request(worker, SW.sample(clock, now), LH.pack(bytes))
+    case None{}: None{}
+
+def parsed_request(parsed: Maybe<&2, SW.Request>) -> Maybe<&2, PublishRequest>:
+  match parsed:
+    case Some{SW.Request{"PUBLISH", worker, 0, clock, now, argument}}:
+      request_payload(worker, clock, now, SW.bounded_payload(argument, 52))
+    case _: None{}
+
+def parse_request(line: String) -> Maybe<&2, PublishRequest>:
+  parsed_request(SW.parse(line))
+
+type Disposition is Data:
+  CommittedResult{}
+  DeniedResult{}
+  ContainResult{}
+
+def publication_step(owner: SW.State, outcome: Disposition) -> SW.Step:
+  match outcome:
+    case CommittedResult{}: SW.Step{SW.advance(owner), "PUBLICATION_COMMITTED", True{}, "-"}
+    case DeniedResult{}: SW.Step{SW.advance(owner), "PUBLICATION_DENIED", False{}, "-"}
+    case ContainResult{}: SW.Step{SW.advance(owner), "CONTAINED", True{}, "-"}

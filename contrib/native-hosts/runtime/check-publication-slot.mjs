@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { closeSync, fstatSync, mkdirSync, mkdtempSync, openSync, readSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
+import { closeSync, copyFileSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { deliverToSlot, restoreFromSlot } from './publication-slot.mjs';
@@ -12,7 +12,7 @@ import { resumePublication } from './publication-recovery.mjs';
 import { commitPublication, commitSupervisorPublication } from './publication-commit.mjs';
 
 const [receiverPath, recoveryPath, commitPath, authorityPath, modelPath, slotHelper, witnessHelper,
-  artifactArgument, supervisorPath] = process.argv.slice(2);
+  artifactArgument, supervisorPath, relayHelper] = process.argv.slice(2);
 const artifact = Number(artifactArgument);
 const [receiver, recovery, commitModule, authority, model] = await Promise.all([receiverPath, recoveryPath, commitPath, authorityPath, modelPath]
   .map(async path => (await import(pathToFileURL(path).href)).default));
@@ -236,6 +236,72 @@ async function checkSupervisorCommit(path) {
   }
 }
 
+async function checkPublicationRelay() {
+  const { default: supervisor } = await import(pathToFileURL(supervisorPath).href);
+  const fixture = supervisor.relay_fixture(authority.parse_code(list(Buffer.from(sha).swap32())).value);
+  const runtime = dirname(fileURLToPath(import.meta.url));
+  const source = join(workspace, 'relay-source');
+  copyFileSync(`/proc/self/fd/${artifact}`, source);
+  const [, cgroup] = /^0::(\/[^\n]*)$/m.exec(readFileSync('/proc/self/cgroup', 'utf8'));
+  for (const outcome of ['denied', 'uncertain', 'committed']) {
+    const root = join(workspace, `relay-${outcome}`);
+    mkdirSync(root);
+    for (const name of ['sender', 'signer', 'recipient']) mkdirSync(join(root, name), { mode: 0o700 });
+    const store = randomBytes(32);
+    const anchor = { ...cold.witness.anchor, store: authority.parse_code(list(store)).value };
+    const config = { root, outcome, sha: sha.toString('hex'), store: store.toString('hex'), keyFile,
+      receiverPath, recoveryPath, commitPath, authorityPath, supervisorPath, runner, slotHelper, witnessHelper,
+      publicKey: Buffer.from(publicKey.export({ type: 'spki', format: 'der' })).subarray(-32).toString('hex') };
+    const profile = join(root, 'profile.mjs');
+    const loader = pathToFileURL(join(runtime, 'publication-relay-profile.mjs')).href;
+    writeFileSync(profile, `import { fixture } from ${JSON.stringify(loader)};\n` +
+      `export const { policy, publish } = await fixture(${JSON.stringify(config)});\nexport default publish;\n`);
+    const module = join(root, 'policy.mjs');
+    writeFileSync(module, "export { policy as default } from './profile.mjs';\n");
+    const signer = openSync(join(root, 'signer'), 'r');
+    const recipient = openSync(join(root, 'recipient'), 'r');
+    const sender = openSync(join(root, 'sender'), 'r');
+    try {
+      const invoke = (operation, bytes) => witness(operation, bytes, signer, store);
+      invoke('initialize', headBytes(fixture.resources.head));
+      run(relayHelper, ['--publication-relay', process.execPath, join(runtime, 'supervisor-policy.mjs'),
+        module, profile, join('/sys/fs/cgroup', cgroup), source, outcome], Buffer.alloc(0));
+      if (outcome === 'denied') {
+        for (const fd of [sender, recipient]) {
+          assert.equal(spawnSync(slotHelper, ['observe'], { stdio: ['ignore', 'pipe', 'pipe', fd] }).status, 3);
+        }
+        continue;
+      }
+      const stored = run(slotHelper, ['observe'], Buffer.alloc(0), sender);
+      assert.deepEqual(stored.subarray(0, 32), sha);
+      if (outcome === 'uncertain') {
+        assert.equal(spawnSync(slotHelper, ['observe'], { stdio: ['ignore', 'pipe', 'pipe', recipient] }).status, 3);
+        continue;
+      }
+      const record = stored.subarray(32);
+      const challenge = randomBytes(32);
+      const request = { $: 'Awaiting', anchor, challenge: authority.parse_code(list(challenge)).value };
+      const response = invoke('observe', challenge);
+      const { fact } = model['PublicationWitness:receive_store'](request, list(response), list(record));
+      assert.equal(fact.$, 'Stored');
+      const delivery = model['PublicationRecord:Record.delivery'](fact.record, fact.head);
+      const output = openSync(join(root, 'readback'), 'wx+', 0o600);
+      try {
+        assert.equal(restoreFromSlot({ ...binding, directory: recipient }, {
+          request, response, receiver, record, sink: delivery.sink, key: delivery.key, delivery,
+        }, output), true);
+        assert.equal(fstatSync(output).size, size);
+        assert.deepEqual(digestFile(output), sha);
+      } finally {
+        closeSync(output);
+      }
+    } finally {
+      for (const fd of [signer, recipient, sender]) closeSync(fd);
+    }
+  }
+  console.log(`PASS: native supervisor relayed ${size} sealed bytes into the same interpreter and drained the acknowledged worker`);
+}
+
 function query() {
   const challenge = randomBytes(32);
   return {
@@ -247,6 +313,7 @@ function query() {
 try {
   checkLiveCommit();
   if (supervisorPath) await checkSupervisorCommit(supervisorPath);
+  if (relayHelper) await checkPublicationRelay();
   witness('initialize', genesis);
   run(slotHelper, ['install'], Buffer.concat([sha, record]), outboxFd, artifact);
   const stored = run(slotHelper, ['observe'], Buffer.alloc(0), outboxFd);
