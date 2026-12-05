@@ -66,13 +66,16 @@ SHA-256 over the same bytes it decodes, then hands the record and witness
 to the existing confirmation or cold-restore checks. Tests refuse a
 different challenge, a different store, malformed frames and a substituted
 replay record. The native tests passed on Linux including Alpine on 6.18.54.
-A separate-process fixture read the large native outbox
-record, queried a fixture signer with a random challenge, confirmed and
-restored the record, and refused reuse of the response with a new
-challenge. The signer in that fixture uses a public test key and shares
-the test machine. Production still needs a witness service with independent
-key and head custody and verified commit serialization.
-[Witness adapter](../../PublicationWitness.bend) · [Tests](../../PublicationWitnessTests.bend)
+The Linux witness runner now uses a persistent head and an Ed25519 key
+supplied by its launcher. Its process tests on Btrfs and on Alpine with
+ZFS covered explicit bootstrap, restart, fresh signed observations, one
+winner across competing advances, exact retry, stale-parent refusal and
+corrupted head refusal. A separate large-artifact probe persisted a matching
+8 MiB-plus-17-byte outbox and head, then confirmed and restored the record
+in Bend using a fresh response. The probes run both stores on the test
+machine. Production still needs independent custody, an authenticated
+commit transport, and end-to-end authority serialization.
+[Verifier](../../PublicationWitness.bend) · [Witness authority](../../PublicationWitnessAuthority.bend) · [Process tests](../../contrib/native-hosts/runtime/check-publication-witness.mjs)
 
 Five ordinary laws cover the actual resolve/prepare/retry/restore entry points:
 `durable_unknown_emits_nothing`, `durable_unknown_preserves_current`,

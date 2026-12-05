@@ -42,9 +42,21 @@ outbox cookie tracks local replacement and remains separate from this digest.
 A cold read must verify the signature against its currently pending
 challenge and match the record bytes to the signed digest before decoding
 the record for recovery. The monitor consumes the challenge on any reply
-and treats a mismatch as unknown. A storage adapter still needs to advance
-and query the witness at the authority serialization point. Its current
-head and key must live outside the rollback domain of the outbox.
+and treats a mismatch as unknown.
+
+The Linux witness runner loads its store identity and head from private
+storage. An advance takes a complete canonical record from the trusted
+commit caller. Bend derives the successor only when the record names the
+exact current parent. The native store compares against the observed storage
+cookie, installs the new head and synchronizes storage. A lost reply can be
+retried against that exact record as long as it is still current. Observation
+starts from the stored head and signs it for the supplied challenge.
+
+The launcher provides the private witness storage and key. Deployment must
+put them outside the publication outbox's rollback domain, authenticate the
+commit caller and serialize all relevant authority changes through the
+witness. The local process runner requires a trusted launcher and leaves
+remote transport and commit serialization to that integration.
 
 ## Risks and trade-offs
 

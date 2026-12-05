@@ -145,6 +145,7 @@ actual kernel, library/runtime versions, source hashes and failed outcomes.
 | `channel-identity-test.c` | Unprivileged owned-process kernel test of `SCM_PIDFD` attribution across endpoint transfer and receive rejections ([record](../../../verification/linux-channel-identity/README.md)); no broker, mount or authority decision |
 | `supervisor_channel.c`, `supervisor_channel.h`, `supervisor-channel-test.c` | Bounded `SOCK_SEQPACKET` receiver that classifies one record by per-message `SCM_PIDFD` pidfs identity against a supervisor-provisioned role table (observations for `LocalChannel.bend`), and its unprivileged owned-process test; translates kernel facts only, makes no authority decision and does not qualify a host; refuses sender `SCM_RIGHTS` via `SO_PASSRIGHTS=0` (Linux 6.16+); matching on the pidfs `dev` is reviewed-only (one device for all unprivileged pidfds) |
 | `supervisor_owner.c`, `supervisor_owner.h`, `sha256.c`, `sha256.h`, `supervisor-owner-test.c`, `supervisor-owner-fake.mjs` | Supervisor driver for the Bend `SupervisorOwner`: forwards one received channel record's verdict number, role word and payload with one `CLOCK_BOOTTIME` sample over the private LINUXSUP1 pipe ([`SupervisorWire.bend`](../../../hosts/linux/monitor/SupervisorWire.bend), bridge [`runtime/supervisor-policy.mjs`](../runtime/supervisor-policy.mjs)), and applies accepted containment directives and exact drain stops through registered worker pidfds. An optional empty, dedicated cgroup v2 subtree is supplied by the trusted runtime before any worker is launched. The driver places workers with `CLONE_INTO_CGROUP`, retains its cgroup descriptors, and confirms `populated 0` after writing `cgroup.kill` during containment. The caller remains responsible for exclusive membership and denying migration out of that subtree. The driver retains the interpreter pidfd so `writ_supervisor_wait_one` can detect exit while the control channel is idle. On exit or a failed exchange the driver fails closed and attempts registered-worker shutdown. The `.mjs` is an explicitly malformed test peer with no policy. Provisioning: `writ_supervisor_provision` resolves one configuration file beneath a directory with `openat2` as `O_PATH` (no symlink, no escape), forwards its `fstat` facts and, for a regular file only, at most 4096 bytes read through a reopen, as LINUXSUP1 `PROVISION`, where Bend ([`SupervisorProvision.bend`](../../../hosts/linux/monitor/SupervisorProvision.bend)) decides. Through the API, workers are registered only by `writ_supervisor_launch_worker` after `PROVISIONED` (clone3 with `CLONE_PIDFD` with every signal blocked, then in the child default dispositions, parent-death `SIGKILL`, empty mask, descriptors 0 to 2 only, execve); the driver owns those pidfds until `writ_supervisor_release`. Control replies include `APPROVAL_ACCEPTED` and `APPROVAL_REFUSED` for approvals a role submits on the channel, decided in Bend ([`SupervisorApproval.bend`](../../../hosts/linux/monitor/SupervisorApproval.bend)); the driver parses no payload. Channel role processes are started only by `writ_supervisor_launch_role` after Bend replies `ROLE_ADMITTED` to LINUXSUP1 `ROLE` ([`SupervisorRoleLaunch.bend`](../../../hosts/linux/monitor/SupervisorRoleLaunch.bend)): the child gets the input as descriptor 0 and its channel end as descriptor 3 and nothing else beyond 1 and 2, a close-on-exec status pipe confirms `execve`, and its pidfs identity goes into the driver's own role table, which `writ_supervisor_serve_one` uses; a failure after admission is fail-stop. The program is resolved beneath a directory with `openat2` (no symlink), copied into a sealed memory file and hashed with SHA-256 (`sha256.c`, FIPS 180-4); `ROLE` carries its file facts and digest, Bend compares them with the record's pin, and the driver executes exactly that sealed copy with `execveat`. The record must carry an Ed25519 signature that Bend verifies under the operator key the provisioning module pins, and a signed serial no lower than the floor the module pins beside the key; the driver forwards the bytes, holds no key and keeps no serial. Its unprivileged owned-process test, which alone links libcrypto (building it needs the libcrypto headers and pkg-config file) to sign its SYNTHETIC records with the RFC 8032 TEST 1 secret key, runs against a module holding the synthetic canary issuer ([driver record](../../../verification/linux-supervisor-driver/README.md), [provisioning record](../../../verification/linux-supervisor-provision/README.md), [approval record](../../../verification/linux-supervisor-approvals/README.md), [role launch record](../../../verification/linux-supervisor-roles/README.md), [role program record](../../../verification/linux-supervisor-role-programs/README.md), [record signature record](../../../verification/linux-supervisor-record-signature/README.md), [record serial record](../../../verification/linux-supervisor-record-serial/README.md)); no real operator key, freshness above the pinned floor, installed issuer, clock alignment, mount or host qualification |
+| `witness-store.c`, `runtime/publication-witness.mjs` | The native helper carries bounded bytes to the outbox CAS. The runner invokes the Bend witness authority and signs only its head response under the launcher-supplied key. |
 | `publication-outbox.c`, `publication-outbox.h`, `publication-outbox-test.c` | Private durable single-slot storage for an opaque publication record and its sealed artifact. Compares the previous storage cookie under a directory lock, syncs the complete replacement before atomic rename, and syncs the directory before reporting success. Recovery can rebuild a non-executable sealed artifact against the digest supplied by the publication monitor. |
 | `crash_probe.c`, `Makefile` | Native lifecycle probe and build glue |
 
@@ -182,6 +183,36 @@ codec now supplies a canonical format for those record bytes. The monitor
 still needs to authenticate recovered records against an independent
 authority witness. [Record codec](../../../PublicationRecordCodec.bend)
 
+### Publication witness runner
+
+The witness has its own private state directory and Ed25519 key. A trusted
+launcher runs `publication-witness.mjs AUTHORITY_MODULE STORE_HELPER STORE_HEX OP`
+with the directory open on fd 3 and the PKCS#8 DER key open on fd 4 for
+`observe`. `STORE_HEX` is the configured 32-byte store identity in wire
+order. The key must be an owner-only regular file. Standard input contains
+one binary request per invocation.
+
+| Operation | Input and effect |
+| --- | --- |
+| `initialize` | An administrator supplies the 48-byte starting head and creates the witness only against an absent store. |
+| `advance` | The trusted commit caller supplies the canonical publication record after persisting its outbox. The witness derives and durably installs the successor of its exact current head. A retry of the record still at the current head succeeds. |
+| `observe` | A 32-byte challenge yields the 112-byte signed response for the durable head. |
+
+Exit 0 reports success, 2 reports a refused request, and 4 reports a storage
+comparison conflict. Exit 1 requires re-observation and reconciliation.
+Launchers must expose `initialize` only to the operator, restrict `advance`
+to the authenticated commit path, and keep witness state and key outside
+the publication outbox's rollback domain.
+
+Build the Linux Makefile's `$(OUT)/writ-witness-store` target and generate
+JavaScript modules from `PublicationWitnessAuthority.bend` and
+`PublicationWitnessAuthorityTests.bend`. Run the integration harness with
+those module paths and the store executable as its three arguments. Use
+`TMPDIR` on the filesystem under test. [Runner](../runtime/publication-witness.mjs) ·
+[Integration harness](../runtime/check-publication-witness.mjs)
+
+### Host events and profile limits
+
 Host events record the observed kernel identity, actor match, operation, handle,
 status and fixed reason code. They contain no raw filename or payload. Their
 in-memory queue is bounded at 256 entries; exhaustion stops serving bytes.
@@ -191,9 +222,9 @@ a process context is evidence of that operation, not a finding of human intent.
 The current profile does not qualify general applications, external grant
 issuance, multi-user authorization, durable publication/recovery, persistent
 audit, host-wide DLP, or hostile-administrator/kernel resistance. UID/PID values
-are local observations, never portable credentials. Physical GPU execution,
-musl/Alpine runtime compatibility and other CPU architectures are unverified.
-These gaps remain in the broader host specifications.
+are local observations, never portable credentials. Physical GPU execution and
+other CPU architectures are unverified. The witness runner has Alpine/musl
+coverage. The broader host runtime still needs that coverage.
 
 Primary interface references: [libfuse low-level API](https://libfuse.github.io/doxygen/structfuse__lowlevel__ops.html),
 [Landlock](https://docs.kernel.org/userspace-api/landlock.html),
