@@ -1464,6 +1464,11 @@ static _Noreturn void input_worker(void)
 {
     if (signal(SIGPIPE, SIG_IGN) == SIG_ERR || write(0, "x", 1) >= 0 || errno != EPIPE) _exit(21);
     if (fork() >= 0 || errno != EPERM) _exit(25);
+    const int families[] = {AF_UNIX, AF_INET, AF_INET6};
+    for (size_t i = 0; i < sizeof families / sizeof families[0]; ++i)
+        if (socket(families[i], SOCK_STREAM | SOCK_CLOEXEC, 0) >= 0 || errno != EPERM) _exit(26);
+    int sockets[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets) >= 0 || errno != EPERM) _exit(27);
     for (int fd = 1; fd < 16; ++fd)
         if (fcntl(fd, F_GETFD) >= 0 || errno != EBADF) _exit(22);
     struct pollfd input = { .fd = 0, .events = POLLIN };
@@ -1513,7 +1518,7 @@ static void check_input_worker(struct scenario *s, int pidfd, int target, enum i
 {
     siginfo_t info;
     if (waitid(P_PIDFD, (id_t)pidfd, &info, WSTOPPED | WEXITED | WNOWAIT) || info.si_code != CLD_STOPPED)
-        die("worker did not reach its empty read-only input endpoint");
+        die("worker failed its input confinement checks before delivery");
     int source = memfd_create("writ-input-fixture", MFD_ALLOW_SEALING | MFD_CLOEXEC);
     unsigned char contents[sizeof input_fixture];
     memcpy(contents, input_fixture, sizeof contents);

@@ -297,7 +297,9 @@ To include input handoff, compile
 and pass that generated file as the final `INPUT_MODULE` argument. The module
 stages a real Bend Barrier under the synthetic issuer. The worker then receives
 the sealed fixture bytes over its one-way socket only after native activation
-and Bend's fresh handoff decision. The version 7 test record signs the
+and Bend's fresh handoff decision. Before the handoff, the same worker
+checks that the kernel refuses Unix, IPv4 and IPv6 socket creation and Unix
+socketpair creation. The version 7 test record signs the
 ordered manifest, bundle digest, and local service principal and identity.
 Separate cases cover a signed UID or principal that differs from the
 observed identity or retained session, absence of a
@@ -316,8 +318,9 @@ Debian 12 userspace with GCC 12, Node 18 and systemd 252 passed the channel
 and supervisor tests and all 50 privileged checks on the Fedora host's
 Linux `7.1.10-200.fc44.x86_64` kernel. The receiver and its test share the
 Linux `SCM_PIDFD` value for builds with older libc headers.
-The protected case and both refusals passed with the harness in a fresh
-Fedora 44 guest.
+With the socket creation check enabled, the 50 privileged checks passed in
+both userspaces on that kernel. The Debian test also failed before delivery
+when rebuilt with the preceding supervisor filter.
 
 The same harness checks a missing executable (`ENOENT`), a child that
 dies before its startup marker (`EIO`), and an injected timeout

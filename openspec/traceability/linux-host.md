@@ -557,8 +557,10 @@ version in the reconciliation record.
 
 `worker_input_handoff` runs the compiled Bend owner and a separately
 confined process. The worker verifies its input is initially empty and
-receive-only and that fork is denied. The supervisor refuses a substituted
-session, generation and mutable file before asking Bend. The accepted case
+receive-only. Before reading any bytes, it verifies that fork, socket creation
+for Unix, IPv4 and IPv6, and Unix socketpair creation all return `EPERM`.
+The supervisor refuses a substituted session or generation and rejects a
+mutable file before asking Bend. The accepted case
 reads the exact sealed bytes, including an embedded zero, and then EOF.
 Without a Barrier, the worker sees only EOF. Lease expiry contains and
 preserves drain. A clock change after the effect is consumed stops the
