@@ -322,6 +322,14 @@ the same assertions and order. Native C generation passed for the full
 suite, and all 20 wire checks produced byte-identical native and Bend
 output.
 
+The activation fixture also scripts a clock change after Bend's first
+admission. A move from 111 to 112 requires a second admission before the
+first worker write. A move from 111 to the expiry at 120, or an unavailable
+second reading, leaves the receipt empty and preserves the `S1` drain.
+The handoff checks a trusted clock sample immediately before releasing the
+child. Bend owns the retained clock and authorization decision. All 12
+dedicated launch cases passed in a fresh Fedora 44 guest.
+
 ## Worker lifetime loss
 
 The wait loop observes a reaped worker's retained pidfd. In the ungrouped

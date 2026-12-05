@@ -179,6 +179,7 @@ int writ_supervisor_set_worker_identity(struct writ_supervisor *s, uid_t uid, gi
    started, or with a kernel launch error. A failed execve shows as the
    child exiting with status 127 in ordinary mode. A dedicated child waits
    for the supervisor to receive WORKER_ADMITTED from Bend before exec.
+   A clock change before permission is sent requires a new Bend decision.
    The native startup deadline is five seconds, and the policy exchange
    has its own bound. A valid denial returns EPERM after containment and
    preserves the interpreter for drain. Setup or exec failure enters

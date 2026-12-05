@@ -333,7 +333,9 @@ The dedicated launch waits on a close-on-exec socket. After the trusted
 prelude reports readiness, the supervisor samples the clock and sends
 `WORKER` over the private pipe. Bend admits only a current joint owner and
 a number that names exactly one running worker. The child executes its
-program only after an admission within the native startup window. Expiry or
+program only after an admission within the native startup window and a
+matching clock reading at handoff. An advanced or failed clock read goes
+back to Bend while the child waits. Expiry or
 a mismatched worker number requires containment with no effects. The driver
 reaps the tentative child and preserves the interpreter for drain on a
 valid containment reply. A refused prelude, failed exec, unconfirmed startup

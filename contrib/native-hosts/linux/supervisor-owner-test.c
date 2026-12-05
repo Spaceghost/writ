@@ -1111,13 +1111,13 @@ static _Noreturn void identity_worker(const char *target, const char *receipt)
     for (;;) pause();
 }
 
-static int identity_owner(char **args, uint32_t worker, uint32_t now, int start_error, const char *detail)
+static int identity_owner(char **args, uint32_t worker, const struct writ_clock_sample *samples,
+                          size_t sample_count, int start_error, const char *detail)
 {
     node = args[0]; bridge = args[1]; module = args[2]; fake = args[3];
     make_records();
     struct scenario s;
-    const struct writ_clock_sample sample = at(now);
-    begin_raw(&s, &sample, 1, start_error == EPROTO, NULL);
+    begin_raw(&s, samples, sample_count, start_error == EPROTO, NULL);
     struct writ_owner_reply reply;
     if (writ_supervisor_provision(&s.sup, records, "canary", &reply)) die("provision identity fixture");
     int group = open(args[4], O_PATH | O_DIRECTORY | O_CLOEXEC);
@@ -1150,7 +1150,8 @@ static int identity_owner(char **args, uint32_t worker, uint32_t now, int start_
     struct stat ran;
     if (start_error == EPERM) {
         int denied = pidfd == -1 && saved == EPERM && pid == -1 && s.sup.contained && !s.sup.failed &&
-                     s.policy.live && s.clock.next == 1 && s.sup.workers == 1 &&
+                     s.policy.live && s.clock.next == sample_count && s.sup.sequence == sample_count + 1 &&
+                     s.sup.workers == 1 &&
                      group_members(group) == 0 && group_members(target) == 0 &&
                      !fstat(receipt_fd, &ran) && ran.st_size == 0;
         if (denied && worker == 1)
@@ -1167,9 +1168,10 @@ static int identity_owner(char **args, uint32_t worker, uint32_t now, int start_
         if (pidfd < 0) { errno = saved; die("launch isolated worker"); }
         siginfo_t info;
         if (waitid(P_PIDFD, (id_t)pidfd, &info, WSTOPPED | WEXITED | WNOWAIT)) die("wait isolated worker probe");
-        check(info.si_code == CLD_STOPPED && s.clock.next == 1 && s.sup.sequence == 2 &&
+        check(info.si_code == CLD_STOPPED && s.clock.next == sample_count && s.sup.sequence == sample_count &&
               group_members(group) == 1 && group_members(target) == 0 && !fstat(receipt_fd, &ran) && ran.st_size == 1,
-              "worker_identity_denies_cgroup_controls", "dedicated credentials and no inherited handles deny the sibling migration controls");
+              sample_count == 2 ? "worker_identity_denies_cgroup_controls" : "worker_activation_rechecks_current_clock",
+              detail ? detail : "dedicated credentials and no inherited handles deny the sibling migration controls");
         if (info.si_code != CLD_STOPPED) fprintf(stderr, "isolated worker probe exit %d\n", info.si_status);
     }
     end(&s);
@@ -1178,6 +1180,18 @@ static int identity_owner(char **args, uint32_t worker, uint32_t now, int start_
     close(target);
     remove_records();
     return failures ? 1 : 0;
+}
+
+static int identity_at(char **args, uint32_t worker, uint32_t now, int error, const char *detail)
+{
+    const struct writ_clock_sample samples[] = { at(now), at(now) };
+    return identity_owner(args, worker, samples, error == EPERM ? 1u : 2u, error, detail);
+}
+
+static int identity_clock_changes(char **args, struct writ_clock_sample next, int error, const char *detail)
+{
+    const struct writ_clock_sample samples[] = { at(111), next, next };
+    return identity_owner(args, 1, samples, error ? 2u : 3u, error, detail);
 }
 
 static void release_retries_unconfirmed_exit(void)
@@ -1920,21 +1934,28 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--role")) role_main();
     if (argc == 7 && !strcmp(argv[1], "--crash-owner")) crash_owner(argv + 2);
     if (argc == 4 && !strcmp(argv[1], "--identity-worker")) identity_worker(argv[2], argv[3]);
-    if (argc == 8 && !strcmp(argv[1], "--identity-owner")) return identity_owner(argv + 2, 1, 111, 0, NULL);
+    if (argc == 8 && !strcmp(argv[1], "--identity-owner")) return identity_at(argv + 2, 1, 111, 0, NULL);
     if (argc == 9 && !strcmp(argv[1], "--identity-owner-refuses-migration"))
-        return identity_owner(argv + 2, 1, 111, EACCES, argv[8]);
+        return identity_at(argv + 2, 1, 111, EACCES, argv[8]);
     if (argc == 8 && !strcmp(argv[1], "--identity-owner-missing-program"))
-        return identity_owner(argv + 2, 1, 111, ENOENT, "execve failed");
+        return identity_at(argv + 2, 1, 111, ENOENT, "execve failed");
     if (argc == 8 && !strcmp(argv[1], "--identity-owner-early-exit"))
-        return identity_owner(argv + 2, 1, 111, EIO, "child died before readiness");
+        return identity_at(argv + 2, 1, 111, EIO, "child died before readiness");
     if (argc == 8 && !strcmp(argv[1], "--identity-owner-timeout"))
-        return identity_owner(argv + 2, 1, 111, ETIMEDOUT, "startup confirmation timed out");
+        return identity_at(argv + 2, 1, 111, ETIMEDOUT, "startup confirmation timed out");
     if (argc == 8 && !strcmp(argv[1], "--identity-owner-expired"))
-        return identity_owner(argv + 2, 1, 120, EPERM, "running worker lease expired at activation");
+        return identity_at(argv + 2, 1, 120, EPERM, "running worker lease expired at activation");
     if (argc == 8 && !strcmp(argv[1], "--identity-owner-unknown-worker"))
-        return identity_owner(argv + 2, 2, 111, EPERM, "worker number has no matching running record");
+        return identity_at(argv + 2, 2, 111, EPERM, "worker number has no matching running record");
     if (argc == 8 && !strcmp(argv[1], "--identity-owner-malformed-admission"))
-        return identity_owner(argv + 2, 1, 111, EPROTO, "peer returned inconsistent activation success");
+        return identity_at(argv + 2, 1, 111, EPROTO, "peer returned inconsistent activation success");
+    if (argc == 8 && !strcmp(argv[1], "--identity-owner-clock-advances"))
+        return identity_clock_changes(argv + 2, at(112), 0, "a later current sample needs a second admission");
+    if (argc == 8 && !strcmp(argv[1], "--identity-owner-clock-crosses-expiry"))
+        return identity_clock_changes(argv + 2, at(120), EPERM, "the lease expired after the first admission");
+    if (argc == 8 && !strcmp(argv[1], "--identity-owner-clock-unavailable"))
+        return identity_clock_changes(argv + 2, (struct writ_clock_sample){ WRIT_CLOCK_UNAVAILABLE, 0 },
+                                      EPERM, "the clock became unavailable after the first admission");
     setvbuf(stdout, NULL, _IOLBF, 0);
     alarm(TIMEOUT_SECONDS);
     if (argc < 5 || argc > 9 || argv[1][0] != '/' || argv[2][0] != '/' ||

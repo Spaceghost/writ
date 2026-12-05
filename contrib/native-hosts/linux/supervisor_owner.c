@@ -989,14 +989,9 @@ static int worker_admission_outcome(enum writ_owner_outcome outcome)
     return outcome == WRIT_OWNER_WORKER_ADMITTED || outcome == WRIT_OWNER_CONTAINED;
 }
 
-static int worker_startup(struct writ_supervisor *s, uint32_t worker, int fd, int *policy_contained)
+static int check_worker_sample(struct writ_supervisor *s, uint32_t worker, struct writ_clock_sample sample,
+                               int *policy_contained)
 {
-    int64_t started = stop_clock_ms();
-    if (started < 0) return EIO;
-    int error = worker_exec_status(fd, started, 0);
-    if (error) return error;
-
-    struct writ_clock_sample sample = s->clock(s->clock_context);
     if ((unsigned int)sample.kind > WRIT_CLOCK_OVERFLOW) return EPROTO;
     uint32_t now = sample.kind == WRIT_CLOCK_READING ? sample.now : 0;
     char frame[64];
@@ -1007,10 +1002,31 @@ static int worker_startup(struct writ_supervisor *s, uint32_t worker, int fd, in
     if (call(s, frame, (size_t)length, &reply, worker_admission_outcome)) return EPROTO;
     if (reply.stops || reply.contain != (reply.outcome == WRIT_OWNER_CONTAINED)) return EPROTO;
     if (reply.contain) { *policy_contained = 1; return EPERM; }
+    return sample.kind == WRIT_CLOCK_READING ? 0 : EPROTO;
+}
 
-    if (!stop_wait_remaining(started)) return ETIMEDOUT;
-    if (send(fd, "G", 1, MSG_NOSIGNAL | MSG_DONTWAIT) != 1) return EIO;
-    return worker_exec_status(fd, started, 1);
+static int worker_startup(struct writ_supervisor *s, uint32_t worker, int fd, int *policy_contained)
+{
+    int64_t started = stop_clock_ms();
+    if (started < 0) return EIO;
+    int error = worker_exec_status(fd, started, 0);
+    if (error) return error;
+
+    struct writ_clock_sample sample = s->clock(s->clock_context);
+    while (stop_wait_remaining(started)) {
+        error = check_worker_sample(s, worker, sample, policy_contained);
+        if (error) return error;
+        struct writ_clock_sample current = s->clock(s->clock_context);
+        if (current.kind == WRIT_CLOCK_READING && current.now == sample.now) {
+            /* Authorize against a sample that still matches at handoff.
+               Clock changes, including faults, must go back to Bend. */
+            if (!stop_wait_remaining(started)) return ETIMEDOUT;
+            if (send(fd, "G", 1, MSG_NOSIGNAL | MSG_DONTWAIT) != 1) return EIO;
+            return worker_exec_status(fd, started, 1);
+        }
+        sample = current;
+    }
+    return ETIMEDOUT;
 }
 
 static int wait_worker_exit(int pidfd, int64_t started)
