@@ -1,0 +1,13 @@
+7.2.11-ogc4.1.fc44.x86_64
+PASS worker_cgroup_non_cgroup_refused: fixture directory rejected without retaining descriptors
+PASS worker_cgroup_scopes_fork: worker and fork are born inside the dedicated group, roles outside
+PASS worker_cgroup_busy_refused: populated group cannot be adopted by a fresh supervisor
+PASS worker_cgroup_keeps_orphan: descendant remains after the worker pidfd reports exit
+PASS worker_cgroup_empties_on_containment: the orphan is gone before return and processes outside the group survive
+PASS worker_cgroup_preserves_drain: drain still accounts for the retired leader registration
+PASS worker_cgroup_drain_first_quiesces: the drain directive empties the group even while Bend cleanup is incomplete
+RESULT PASS (0 failures)
+FAIL worker_cgroup_empties_on_containment: the orphan is gone before return and processes outside the group survive
+FAIL worker_cgroup_preserves_drain: drain still accounts for the retired leader registration
+FAIL worker_cgroup_drain_first_quiesces: the drain directive empties the group even while Bend cleanup is incomplete
+RESULT FAIL (3 failures)

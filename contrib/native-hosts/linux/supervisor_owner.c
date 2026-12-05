@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
+#include <linux/magic.h>
 #include <linux/openat2.h>
 #include <linux/sched.h>
 #include <poll.h>
@@ -16,6 +17,7 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/timerfd.h>
+#include <sys/vfs.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -66,6 +68,7 @@ int writ_supervisor_init(struct writ_supervisor *s, struct writ_policy *policy,
     s->clock_context = clock_context;
     s->policy_pidfd = -1;
     s->clock_timer = -1;
+    s->worker_group = s->worker_group_kill = s->worker_group_events = -1;
     if (!policy || !policy->live || policy->pid <= 0) errno = EINVAL;
     else {
         /* The policy owns this child and has not reaped it. */
@@ -75,6 +78,53 @@ int writ_supervisor_init(struct writ_supervisor *s, struct writ_policy *policy,
     s->failed = 1;
     s->contained = 1;
     return -1;
+}
+
+/* The recursive populated flag stays set while any live member remains.
+   Accept only the kernel's complete populated line, even if other keys
+   are added to the control file. */
+static int group_populated(int events)
+{
+    char text[128];
+    ssize_t size = pread(events, text, sizeof text - 1, 0);
+    if (size < 0) return -1;
+    text[size] = 0;
+    for (const char *line = text; line;) {
+        if (!strncmp(line, "populated 0\n", 12)) return 0;
+        if (!strncmp(line, "populated 1\n", 12)) return 1;
+        line = strchr(line, '\n');
+        if (line) ++line;
+    }
+    errno = EPROTO;
+    return -1;
+}
+
+int writ_supervisor_set_worker_cgroup(struct writ_supervisor *s, int dirfd)
+{
+    if (s->contained || s->workers || s->worker_group >= 0) { errno = EPERM; return -1; }
+    struct statfs fs;
+    if (fstatfs(dirfd, &fs)) return -1;
+    if (fs.f_type != CGROUP2_SUPER_MAGIC) { errno = EINVAL; return -1; }
+    int group = fcntl(dirfd, F_DUPFD_CLOEXEC, 3);
+    if (group < 0) return -1;
+    int events = openat(group, "cgroup.events", O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    int kill_fd = -1;
+    if (events >= 0) {
+        int populated = group_populated(events);
+        if (populated > 0) errno = EBUSY;
+        if (populated == 0) kill_fd = openat(group, "cgroup.kill", O_WRONLY | O_CLOEXEC | O_NOFOLLOW);
+    }
+    if (kill_fd < 0) {
+        int saved = errno;
+        if (events >= 0) close(events);
+        close(group);
+        errno = saved;
+        return -1;
+    }
+    s->worker_group = group;
+    s->worker_group_kill = kill_fd;
+    s->worker_group_events = events;
+    return 0;
 }
 
 /* 0 when `worker` can be registered: nonzero, not yet registered, room left. */
@@ -99,6 +149,10 @@ static void register_worker(struct writ_supervisor *s, uint32_t worker, int pidf
    bound, so serving after release would see those processes as unknown. */
 void writ_supervisor_release(struct writ_supervisor *s)
 {
+    if (s->worker_group_events >= 0) close(s->worker_group_events);
+    if (s->worker_group_kill >= 0) close(s->worker_group_kill);
+    if (s->worker_group >= 0) close(s->worker_group);
+    s->worker_group = s->worker_group_kill = s->worker_group_events = -1;
     if (s->clock_timer >= 0) close(s->clock_timer);
     s->clock_timer = -1;
     if (s->policy_pidfd >= 0) close(s->policy_pidfd);
@@ -183,7 +237,7 @@ static _Noreturn void exec_child(pid_t parent, const char *path, char *const arg
 /* clone3 with every signal blocked in the caller across it; returns the
    child's pid with `*pidfd` set, or -1 with errno. */
 static long spawn_child(const char *path, char *const argv[], char *const envp[],
-                        const struct child_fds *fds, int *pidfd)
+                        const struct child_fds *fds, int cgroup, int *pidfd)
 {
     sigset_t all, old;
     sigfillset(&all);
@@ -193,6 +247,10 @@ static long spawn_child(const char *path, char *const argv[], char *const envp[]
     struct clone_args args;
     memset(&args, 0, sizeof args);
     args.flags = CLONE_PIDFD;
+    if (cgroup >= 0) {
+        args.flags |= CLONE_INTO_CGROUP;
+        args.cgroup = (uint64_t)cgroup;
+    }
     args.pidfd = (uint64_t)(uintptr_t)pidfd;
     args.exit_signal = SIGCHLD;
     long child = syscall(SYS_clone3, &args, sizeof args);
@@ -211,7 +269,7 @@ int writ_supervisor_launch_worker(struct writ_supervisor *s, uint32_t worker, co
     if (!s->provisioned || s->contained) { errno = EPERM; return -1; }
     if (worker_room(s, worker)) return -1;
     int pidfd;
-    long child = spawn_child(path, argv, envp, NULL, &pidfd);
+    long child = spawn_child(path, argv, envp, NULL, s->worker_group, &pidfd);
     if (child < 0) return -1;
     register_worker(s, worker, pidfd, 1);
     *pid = (pid_t)child;
@@ -624,7 +682,7 @@ int writ_supervisor_launch_role(struct writ_supervisor *s, uint32_t index, int c
     if (pipe2(status, O_CLOEXEC)) { close(program); return fail_stop(s); }
     struct child_fds fds = { input, channel, status[1], program };
     int pidfd;
-    long child = spawn_child(NULL, argv, envp, &fds, &pidfd);
+    long child = spawn_child(NULL, argv, envp, &fds, -1, &pidfd);
     int saved = errno;
     close(status[1]);
     close(program);
@@ -764,14 +822,32 @@ static int signal_worker_exit(int pidfd)
     return 0;
 }
 
+static int wait_group_empty(int fd)
+{
+    int64_t started = stop_clock_ms();
+    if (started < 0) return -1;
+    struct pollfd events = { .fd = fd, .events = POLLPRI | POLLERR };
+    for (;;) {
+        int populated = group_populated(fd);
+        if (populated <= 0) return populated;
+        int64_t now = stop_clock_ms();
+        if (now < started || now - started >= STOP_WAIT_MILLISECONDS) return -1;
+        int ready = poll(&events, 1, (int)(STOP_WAIT_MILLISECONDS - (now - started)));
+        if (ready < 0 && errno != EINTR) return -1;
+        if (ready == 0 || (events.revents & POLLNVAL)) return -1;
+    }
+}
+
 /* Send every signal before waiting. Keep the pidfds and their policy
    identities for any later drain and for the caller to reap. */
 static int contain_workers(struct writ_supervisor *s)
 {
     s->worker_shutdown_started = 1;
     int failed = 0;
+    if (s->worker_group_kill >= 0 && write(s->worker_group_kill, "1", 1) != 1) failed = 1;
     for (size_t i = 0; i < s->workers; ++i)
         if (signal_worker_exit(s->worker[i].pidfd)) failed = 1;
+    if (s->worker_group_events >= 0 && wait_group_empty(s->worker_group_events)) failed = 1;
     for (size_t i = 0; i < s->workers; ++i)
         if (writ_owner_wait_worker_exit(s->worker[i].pidfd)) failed = 1;
     return failed ? -1 : 0;
@@ -796,6 +872,9 @@ int writ_supervisor_drain(struct writ_supervisor *s, struct writ_owner_reply *re
 {
     static const char frame[] = "LINUXSUP1\tDRAIN\t0\t0\t0\t0\t-\n";
     if (call(s, frame, sizeof frame - 1, reply, drain_outcome)) return -1;
+    if (!reply->contain) { errno = EPROTO; return fail_stop(s); }
+    if (s->worker_group >= 0 && !s->worker_shutdown_started && contain_workers(s))
+        return fail_stop(s);
     for (size_t i = 0; i < reply->stops; ++i)
         if (stop_worker(s, reply->stop[i])) return fail_stop(s);
     return 0;

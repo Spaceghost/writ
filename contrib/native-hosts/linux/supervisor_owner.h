@@ -105,6 +105,7 @@ struct writ_supervisor {
     struct writ_policy *policy;        /* started with supervisor-policy.mjs */
     int policy_pidfd;                  /* retained until release */
     int clock_timer;                   /* idle authority sampling timer */
+    int worker_group, worker_group_kill, worker_group_events;
     uint32_t sequence;                 /* replies accepted so far */
     writ_clock_source clock;
     void *clock_context;
@@ -138,6 +139,15 @@ int writ_supervisor_init(struct writ_supervisor *s, struct writ_policy *policy,
    this must be the first call. */
 int writ_supervisor_provision(struct writ_supervisor *s, int dirfd, const char *name,
                               struct writ_owner_reply *reply);
+
+/* Opt into a fresh, dedicated, empty cgroup v2 subtree before launching workers.
+   The trusted caller supplies its directory fd and ensures exclusive
+   worker membership and that workers cannot migrate out. The supervisor
+   retains its own fds until release. Subsequent worker creation uses
+   CLONE_INTO_CGROUP, with no fallback if placement fails. Containment
+   requires the subtree to report empty as well as worker pidfd exit.
+   Administrative roles and the interpreter remain outside the group. */
+int writ_supervisor_set_worker_cgroup(struct writ_supervisor *s, int dirfd);
 
 /* Starts `path` with `argv` and `envp` as a child of this process (clone3
    with CLONE_PIDFD, then execve) and registers its pidfd as worker `worker`
@@ -195,7 +205,8 @@ int writ_supervisor_launch_role(struct writ_supervisor *s, uint32_t index, int c
                                 pid_t *pid, struct writ_owner_reply *reply);
 
 /* Closes the retained interpreter pidfd and every pidfd the supervisor owns
-   for launched workers and role processes. Kills and reaps nothing. End of life
+   for launched workers and role processes and the optional worker cgroup
+   descriptors. Kills and reaps nothing. End of life
    only: the interpreter still counts the released role indices as bound. */
 void writ_supervisor_release(struct writ_supervisor *s);
 

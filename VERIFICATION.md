@@ -1329,6 +1329,11 @@ covers phase-aligned timer arming and safe failure handling. All 84
 native supervisor checks pass. Restoring relative arming fails the
 alignment and clock-read-error checks.
 
+The [worker cgroup record](verification/linux-supervisor-containment-launch/README.md#worker-cgroup-containment)
+covers native containment of an orphaned descendant in a dedicated
+cgroup. All 91 native checks pass in the delegated test service.
+Removing the group signal fails three checks.
+
 The [linear stored-approval lookup record](verification/issuance-linear-lookup/README.md)
 replaces a quadratic duplicate scan in `Issuance.find_stored` with one pass
 that returns the same answer for every list. Six direct lookup checks and two

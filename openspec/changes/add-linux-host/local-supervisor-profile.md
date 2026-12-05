@@ -301,9 +301,13 @@ path without consuming the datagram or sampling the policy clock.
 A trusted drain can then retire recorded roots using
 `HostPublication.revoke`, returning only each call's actual new `StopEffects`
 and retaining the history. Failed or incomplete drain does not reopen the
-instance. The full host must also contain execution outside the driver's
-registered worker table, correlate lifetimes with sessions, and order all
-protected effect handoffs. Those host obligations remain open.
+instance. An opt-in cgroup v2 mode places workers into a dedicated subtree
+at clone time. During containment the native driver signals that subtree,
+checks that it is empty, and retains the worker pidfds for drain. The
+interpreter and administrative roles run outside it. The host must
+establish exclusive membership and block migration out. It must also
+correlate lifetimes with sessions and order protected effect handoffs.
+Those host obligations remain open.
 Joint-mode `LINUXMON1` replies redact ordinary details and all session tables;
 FAILSTOP remains visible. The line does not carry stop identities, so a
 line-only consumer cannot operate this variant. When the serialized

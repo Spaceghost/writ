@@ -181,3 +181,36 @@ real kernel timer.
 All 84 native supervisor checks passed. Restoring relative one-second
 arming failed exactly the alignment and clock-read-error checks.
 See the [captured cases](native-clock-boundary.txt).
+
+## Worker cgroup containment
+
+The optional worker cgroup uses Linux `CLONE_INTO_CGROUP` to place a
+worker at creation. Containment uses the retained group's
+`cgroup.kill` and waits for its recursive `populated` flag to clear.
+The supervisor retains the worker pidfds for drain and reaping. The
+trusted host must supply an empty, dedicated group, prevent migration
+out, and keep other processes outside. See the
+[Linux cgroup v2 documentation](https://docs.kernel.org/admin-guide/cgroup-v2.html).
+
+The owned-process test ran under a user systemd service with
+`Delegate=yes` and `TasksMax=30`. It created one dedicated child group,
+launched a worker that forked, and killed and reaped the registered
+leader. The remaining descendant occupied the group on its own.
+A real CONTROL revoke required containment. The descendant exited before
+the call returned. The roles and unregistered child survived. Drain
+still accounted for the registered leader. The driver rejected a normal
+filesystem directory and refused to adopt a populated group.
+
+Reproduce with the command above and append two absolute paths to
+fresh, empty cgroups in a disposable delegated service. The first is
+for the revoke case and the second is for the drain-first case. On
+Linux 7.2.11-ogc4.1.fc44.x86_64, an early test that reused the group
+after killing it observed a new child exit by SIGKILL. The final
+run uses a fresh group per scenario and removes each after the test.
+The drain-first case empties its group while Bend reports cleanup
+incomplete. These cases demonstrate cleanup of members of the supplied
+groups. Preventing migration and qualifying a protected host remain open.
+
+All 91 native checks passed in the delegated service. A variant that
+omitted the group signal failed three descendant and cleanup checks.
+See the [captured cases](worker-cgroup.txt).

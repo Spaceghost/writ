@@ -302,7 +302,7 @@ static void remove_records(void)
    SIGPIPE is still ignored (the test ignores it) and 11 if any signal is
    blocked (the test blocks SIGUSR2); otherwise stops itself once so the test
    sees the checks passed, then waits to be killed. */
-static _Noreturn void worker_main(void)
+static _Noreturn void worker_main(int tree)
 {
     int death = 0;
     if (prctl(PR_GET_PDEATHSIG, &death) || death != SIGKILL) _exit(12);
@@ -312,6 +312,14 @@ static _Noreturn void worker_main(void)
     if (sigaction(SIGPIPE, NULL, &old) || old.sa_handler != SIG_DFL) _exit(10);
     sigset_t mask;
     if (sigprocmask(SIG_SETMASK, NULL, &mask) || sigismember(&mask, SIGUSR2)) _exit(11);
+    if (tree) {
+        pid_t descendant = fork();
+        if (descendant < 0) _exit(13);
+        if (!descendant) {
+            alarm(30);
+            for (;;) pause();
+        }
+    }
     raise(SIGSTOP);
     for (;;) pause();
 }
@@ -509,7 +517,7 @@ struct scenario {
    check: stopped means it passed, exited means it failed. */
 static struct child launch(struct writ_supervisor *sup, uint32_t worker, int *clean)
 {
-    char *argv[] = { "supervisor-owner-worker", "--worker", NULL };
+    char *argv[] = { "supervisor-owner-worker", sup->worker_group >= 0 ? "--worker-tree" : "--worker", NULL };
     char *envp[] = { NULL };
     pid_t pid;
     int pidfd = writ_supervisor_launch_worker(sup, worker, "/proc/self/exe", argv, envp, &pid);
@@ -561,6 +569,7 @@ static int role_reports_clean(struct child *c)
 
 /* Cleared by role_programs: provision without launching roles 1 and 2. */
 static int launch_roles = 1;
+static int test_worker_cgroup = -1;
 
 static void begin_raw(struct scenario *s, const struct writ_clock_sample *samples, size_t count,
                       int with_fake, const char *provision)
@@ -584,6 +593,8 @@ static void begin_raw(struct scenario *s, const struct writ_clock_sample *sample
         s->provisioned = writ_supervisor_provision(&s->sup, records, provision, &r) == 0 &&
                          r.outcome == WRIT_OWNER_PROVISIONED && !r.contain && !r.stops;
         if (!s->provisioned) { errno = EPROTO; die("provision canary"); }
+        if (test_worker_cgroup >= 0 && writ_supervisor_set_worker_cgroup(&s->sup, test_worker_cgroup))
+            die("set worker cgroup");
         /* Workers and role processes can be launched only once provisioned. */
         s->w = launch(&s->sup, 1, &s->worker_clean);
         s->a = s->b = (struct child){ -1, -1, 1 };
@@ -881,6 +892,92 @@ static void idle_interpreter_loss(void)
           !alive(&s.w) && alive(&s.a) && alive(&s.b) && s.sup.sequence == sequence && s.clock.next == 1,
           "idle_wait_detects_interpreter_exit", "interpreter died without control traffic; worker exited and role processes stayed alive");
     end(&s);
+}
+
+static int group_members(int group)
+{
+    int fd = openat(group, "cgroup.procs", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) die("open test cgroup.procs");
+    FILE *file = fdopen(fd, "r");
+    if (!file) die("read test cgroup.procs");
+    int count = 0, pid;
+    while (fscanf(file, "%d", &pid) == 1) ++count;
+    if (ferror(file)) die("read cgroup membership");
+    fclose(file);
+    return count;
+}
+
+static void reject_non_cgroup(void)
+{
+    struct scenario s;
+    begin_raw(&s, NULL, 0, 0, NULL);
+    int before = count_own_fds();
+    check(writ_supervisor_set_worker_cgroup(&s.sup, records) == -1 && errno == EINVAL &&
+          s.sup.worker_group == -1 && count_own_fds() == before,
+          "worker_cgroup_non_cgroup_refused", "fixture directory rejected without retaining descriptors");
+    end(&s);
+}
+
+static void cgroup_descendant(const char *path)
+{
+    int group = open(path, O_PATH | O_DIRECTORY | O_CLOEXEC);
+    if (group < 0) die("open dedicated cgroup");
+    const struct writ_clock_sample sample = at(111);
+    struct scenario s;
+    test_worker_cgroup = group;
+    begin(&s, &sample, 1);
+    test_worker_cgroup = -1;
+
+    check(s.worker_clean && group_members(group) == 2 && alive(&s.w) &&
+          alive(&s.a) && alive(&s.b) && alive(&s.c),
+          "worker_cgroup_scopes_fork", "worker and fork are born inside the dedicated group, roles outside");
+    struct writ_supervisor probe;
+    if (writ_supervisor_init(&probe, &s.policy, scripted, &s.clock)) die("init occupied group probe");
+    check(writ_supervisor_set_worker_cgroup(&probe, group) == -1 && errno == EBUSY && probe.worker_group == -1,
+          "worker_cgroup_busy_refused", "populated group cannot be adopted by a fresh supervisor");
+    writ_supervisor_release(&probe);
+
+    int killed = syscall(SYS_pidfd_send_signal, s.w.pidfd, SIGKILL, NULL, 0) == 0 && reaped_by_kill(&s.w);
+    if (!killed) die("retire test worker leader");
+    settle(&s.w, killed);
+
+    check(group_members(group) == 1, "worker_cgroup_keeps_orphan", "descendant remains after the worker pidfd reports exit");
+    command(&s.a, 'r', "A revoke worker subtree");
+    struct writ_owner_reply r;
+    check(serve(&s, &r) == 0 && is(&r, WRIT_OWNER_REVOKE_APPLIED, 1, 0) && group_members(group) == 0 &&
+          alive(&s.a) && alive(&s.b) && alive(&s.c),
+          "worker_cgroup_empties_on_containment", "the orphan is gone before return and processes outside the group survive");
+    check(writ_supervisor_drain(&s.sup, &r) == 0 && is(&r, WRIT_OWNER_DRAIN_STEP, 1, 1) && r.stop[0] == 1,
+          "worker_cgroup_preserves_drain", "drain still accounts for the retired leader registration");
+    end(&s);
+    close(group);
+}
+
+static void cgroup_drain_first(const char *path)
+{
+    int group = open(path, O_PATH | O_DIRECTORY | O_CLOEXEC);
+    if (group < 0) die("open dedicated cgroup for drain");
+    struct scenario s;
+    test_worker_cgroup = group;
+    begin(&s, NULL, 0);
+    test_worker_cgroup = -1;
+    struct writ_owner_reply r;
+    if (!s.worker_clean) {
+        siginfo_t info;
+        memset(&info, 0, sizeof info);
+        if (waitid(P_PIDFD, (id_t)s.w.pidfd, &info, WEXITED | WNOHANG | WNOWAIT)) die("drain-first worker status");
+        printf("INFO drain-first worker status %d, code %d\n", info.si_status, info.si_code);
+    }
+    int before = group_members(group);
+    int drained = writ_supervisor_drain(&s.sup, &r);
+    int after = group_members(group);
+    check(before == 2 && drained == 0 && is(&r, WRIT_OWNER_DRAIN_INCOMPLETE, 1, 0) &&
+          after == 0 && !alive(&s.w),
+          "worker_cgroup_drain_first_quiesces", "the drain directive empties the group even while Bend cleanup is incomplete");
+    if (before != 2 || drained || !is(&r, WRIT_OWNER_DRAIN_INCOMPLETE, 1, 0) || after)
+        printf("INFO drain-first members %d to %d, result %d, outcome %d\n", before, after, drained, r.outcome);
+    end(&s);
+    close(group);
 }
 
 static void idle_grant_expiry(void)
@@ -1494,12 +1591,15 @@ static void boottime(void)
 
 int main(int argc, char **argv)
 {
-    if (argc == 2 && !strcmp(argv[1], "--worker")) worker_main();
+    if (argc == 2 && !strcmp(argv[1], "--worker")) worker_main(0);
+    if (argc == 2 && !strcmp(argv[1], "--worker-tree")) worker_main(1);
     if (argc == 2 && !strcmp(argv[1], "--role")) role_main();
     setvbuf(stdout, NULL, _IOLBF, 0);
     alarm(TIMEOUT_SECONDS);
-    if (argc != 5 || argv[1][0] != '/' || argv[2][0] != '/' || argv[3][0] != '/' || argv[4][0] != '/') {
-        fprintf(stderr, "usage: %s NODE BRIDGE MODULE FAKE (absolute)\n", argv[0]);
+    if (argc < 5 || argc > 7 || argv[1][0] != '/' || argv[2][0] != '/' ||
+        argv[3][0] != '/' || argv[4][0] != '/' || (argc >= 6 && argv[5][0] != '/') ||
+        (argc == 7 && argv[6][0] != '/')) {
+        fprintf(stderr, "usage: %s NODE BRIDGE MODULE FAKE [REVOKE_GROUP [DRAIN_GROUP]] (absolute)\n", argv[0]);
         return 1;
     }
     node = argv[1]; bridge = argv[2]; module = argv[3]; fake = argv[4];
@@ -1548,6 +1648,9 @@ int main(int argc, char **argv)
     clock_timer_failure(0);
     interpreter_exit_precedes_queued_control();
     malformed_peer();
+    reject_non_cgroup();
+    if (argc >= 6) cgroup_descendant(argv[5]);
+    if (argc == 7) cgroup_drain_first(argv[6]);
 
     check(count_own_fds() == baseline, "descriptor_cleanup", "descriptor count unchanged");
     close(inheritable);

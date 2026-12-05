@@ -418,6 +418,17 @@ of 100.875 seconds, fail-stop on clock or timer setup error, and
 descriptor cleanup on timer setup failure.
 See the [clock boundary record](../../verification/linux-supervisor-containment-launch/README.md#native-clock-boundary-alignment).
 
+### Native worker cgroup cleanup
+
+An opt-in worker group uses cgroup v2 to place workers at creation.
+Containment writes `cgroup.kill` and waits for `populated 0` alongside
+registered pidfd cleanup. A delegated service test on Linux verifies
+that a real descendant remains after its registered parent is reaped,
+then exits when a trusted revoke requires containment. The test keeps
+administrative roles and the unregistered child outside the group.
+Exclusive membership and migration controls remain host admission
+requirements. See the [cgroup evidence](../../verification/linux-supervisor-containment-launch/README.md#worker-cgroup-containment).
+
 ### Worker exit deadline
 
 Each stop uses a five-second exit wait. Poll interruptions consume that
