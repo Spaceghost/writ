@@ -4,11 +4,11 @@
 import { randomBytes } from 'node:crypto';
 import { readPublicationRecord, recoverToSlot } from './publication-slot.mjs';
 
-function list(bytes) {
+export function list(bytes) {
   return bytes.reduceRight((tail, head) => ({ $: 'Con', head, tail }), { $: 'Nil' });
 }
 
-function observe(witness, parseCode) {
+export function observePublication(witness, parseCode) {
   const nonce = randomBytes(32);
   const challenge = parseCode(list(nonce));
   if (challenge.$ !== 'Some') throw Error('invalid publication challenge');
@@ -23,15 +23,18 @@ export function resumePublication({ recovery, receiver, outbox, witness, freshHo
   const record = readPublicationRecord(outbox);
   if (!record) return null;
 
-  const first = observe(witness, outbox.parseCode);
+  const first = observePublication(witness, outbox.parseCode);
   const resumed = recovery.resume(freshHost, first.request, list(first.response), list(record));
   if (resumed.$ !== 'Resume') return null;
+  return finishPublication({ recovery, receiver, outbox, witness, slotFor }, resumed, record);
+}
 
+export function finishPublication({ recovery, receiver, outbox, witness, slotFor }, resumed, record) {
   const target = slotFor(resumed.delivery.key);
   if (!target) return null;
   const { directory, sink, key } = target;
   const slot = { helper: outbox.helper, parseCode: outbox.parseCode, directory };
-  const second = observe(witness, outbox.parseCode);
+  const second = observePublication(witness, outbox.parseCode);
   const receipt = recoverToSlot(slot, { ...second, receiver, record, sink, key, delivery: resumed.delivery },
     outbox.directory);
   if (!receipt) return null;

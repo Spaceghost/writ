@@ -28,23 +28,40 @@ function native(helper, operation, directory, { input, artifact, output = 'pipe'
   const descriptors = ['pipe', output, 'pipe', directory];
   if (artifact !== undefined) descriptors.push(artifact);
   const result = spawnSync(helper, [operation], {
-    input, stdio: descriptors, maxBuffer: digestLength + recordLimit + 1,
+    input, stdio: descriptors, maxBuffer: 2 * digestLength + recordLimit + 1,
   });
   if (result.error || result.signal) throw Error('publication slot unavailable');
   return result;
 }
 
-function snapshot({ helper, directory }) {
-  const seen = native(helper, 'observe', directory);
+function snapshot({ helper, directory }, withCookie = false) {
+  const seen = native(helper, withCookie ? 'snapshot' : 'observe', directory);
+  const prefix = withCookie ? 2 * digestLength : digestLength;
   if (seen.status === 3 && seen.stdout.length === 0) return null;
-  if (seen.status !== 0 || seen.stdout.length <= digestLength ||
-      seen.stdout.length > digestLength + recordLimit) throw Error('publication slot observation failed');
-  return { digest: seen.stdout.subarray(0, digestLength), record: seen.stdout.subarray(digestLength) };
+  if (seen.status !== 0 || seen.stdout.length <= prefix ||
+      seen.stdout.length > prefix + recordLimit) throw Error('publication slot observation failed');
+  return {
+    cookie: withCookie ? seen.stdout.subarray(0, digestLength) : null,
+    digest: seen.stdout.subarray(prefix - digestLength, prefix),
+    record: seen.stdout.subarray(prefix),
+  };
 }
 
 // Only for a trusted monitor. The bytes require current witness authentication.
 export function readPublicationRecord(binding) {
   return snapshot(binding)?.record ?? null;
+}
+
+export function readOutboxSnapshot(binding) {
+  return snapshot(binding, true);
+}
+
+export function persistOutbox(binding, { cookie, digest, record }, artifact) {
+  const bytes = [digestBytes(digest), record];
+  if (cookie) bytes.unshift(cookie);
+  const written = native(binding.helper, cookie ? 'replace' : 'install', binding.directory,
+    { input: Buffer.concat(bytes), artifact });
+  if (written.status !== 0) throw Error('publication outbox write requires reconciliation');
 }
 
 function observe(binding) {

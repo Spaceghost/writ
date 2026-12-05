@@ -1,5 +1,5 @@
-// Linux process probe. Pass the generated receiver, witness authority and
-// authority-test modules, both native helpers, and an inherited sealed
+// Linux process probe. Pass the generated receiver, recovery, commit,
+// witness authority and authority-test modules, both helpers, and a sealed
 // large-artifact fd (seekable, with at least 8 MiB and a partial final block).
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
@@ -9,10 +9,11 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { deliverToSlot, restoreFromSlot } from './publication-slot.mjs';
 import { resumePublication } from './publication-recovery.mjs';
+import { commitPublication } from './publication-commit.mjs';
 
-const [receiverPath, recoveryPath, authorityPath, modelPath, slotHelper, witnessHelper, artifactArgument] = process.argv.slice(2);
+const [receiverPath, recoveryPath, commitPath, authorityPath, modelPath, slotHelper, witnessHelper, artifactArgument] = process.argv.slice(2);
 const artifact = Number(artifactArgument);
-const [receiver, recovery, authority, model] = await Promise.all([receiverPath, recoveryPath, authorityPath, modelPath]
+const [receiver, recovery, commitModule, authority, model] = await Promise.all([receiverPath, recoveryPath, commitPath, authorityPath, modelPath]
   .map(async path => (await import(pathToFileURL(path).href)).default));
 const runner = join(dirname(fileURLToPath(import.meta.url)), 'publication-witness.mjs');
 assert.ok(process.env.TMPDIR?.startsWith('/'), 'set TMPDIR to the test workspace');
@@ -50,13 +51,14 @@ function prepare(digest) {
   const current = { ...model['DurablePublicationTests:initial'](), host: seal.state };
   const step = model['DurablePublication:prepare']({ $: 'Idle', current }, { $: 'Observed', head: current.head }, input);
   assert.equal(step.effects.head.$, 'Persist');
-  return step;
+  return { step, current, input };
 }
 
 const size = fstatSync(artifact).size;
 assert.ok(size >= 8 * 1024 * 1024 && size % 65536);
 const sha = digestFile(artifact);
-const pending = prepare(authority.parse_code(list(Buffer.from(sha).swap32())).value);
+const { step: pending, current: liveSnapshot, input: liveInput } =
+  prepare(authority.parse_code(list(Buffer.from(sha).swap32())).value);
 const prepared = pending.effects.head.record;
 const record = buffer(model['PublicationRecordCodec:encode'](prepared));
 const genesis = buffer(model['PublicationRecordCodec:bytes_of'](model['PublicationRecordCodec:write_head'](
@@ -87,9 +89,76 @@ function run(program, args, input, ...fds) {
   return child.stdout;
 }
 
-function witness(operation, input) {
-  return run(process.execPath, [runner, authorityPath, witnessHelper, store.toString('hex'), operation],
-    input, witnessFd, signingKey);
+function witness(operation, input, directory = witnessFd, identity = store) {
+  return run(process.execPath, [runner, authorityPath, witnessHelper, identity.toString('hex'), operation],
+    input, directory, signingKey);
+}
+
+function checkLiveCommit() {
+  const folders = ['live-outbox', 'live-witness', 'live-receiver'].map(name => join(workspace, name));
+  for (const folder of folders) mkdirSync(folder, { mode: 0o700 });
+  const [sender, signer, recipient] = folders.map(folder => openSync(folder, 'r'));
+  const liveOutput = openSync(join(workspace, 'live-staging'), 'wx+', 0o600);
+  const liveStore = randomBytes(32);
+  const invoke = (operation, bytes) => witness(operation, bytes, signer, liveStore);
+  const live = {
+    ...cold, commit: commitModule, outbox: { ...binding, directory: sender },
+    witness: {
+      anchor: { ...anchor, store: authority.parse_code(list(liveStore)).value },
+      observe: bytes => invoke('observe', bytes),
+      advance(bytes) {
+        assert.deepEqual(run(slotHelper, ['observe'], Buffer.alloc(0), sender), Buffer.concat([sha, bytes]));
+        const empty = spawnSync(slotHelper, ['observe'], { stdio: ['ignore', 'pipe', 'pipe', recipient] });
+        assert.equal(empty.status, 3);
+        invoke('advance', bytes);
+      },
+    },
+    slotFor(key) {
+      return { directory: recipient, sink: prepared.sink, key };
+    },
+  };
+  try {
+    invoke('initialize', genesis);
+    const beginning = { $: 'Genesis', head: prepared.parent };
+    assert.equal(commitPublication(live, liveSnapshot, { ...liveInput, expected_host: 0 }, beginning, artifact), null);
+    const empty = spawnSync(slotHelper, ['snapshot'], { stdio: ['ignore', 'pipe', 'pipe', sender] });
+    assert.equal(empty.status, 3);
+    const result = commitPublication(live, liveSnapshot, liveInput, beginning, artifact);
+    assert.equal(result.state.$, 'Acknowledged');
+    assert.deepEqual(run(slotHelper, ['observe'], Buffer.alloc(0), recipient), Buffer.concat([sha, record]));
+    assert.throws(() => commitPublication(live, liveSnapshot, liveInput, beginning, artifact), /requires reconciliation/);
+    const previous = { $: 'Previous', acknowledged: result.state };
+    const acknowledgedSnapshot = result.state.current;
+    const nextQuery = randomBytes(32);
+    const nextRequest = { $: 'Awaiting', anchor: live.witness.anchor, challenge: authority.parse_code(list(nextQuery)).value };
+    const refused = commitModule.begin(acknowledgedSnapshot, liveInput, previous,
+      { $: 'Some', value: list(record) }, nextRequest, list(invoke('observe', nextQuery)));
+    assert.equal(refused.$, 'Refused'); // Old invocation and revisions.
+    const staleCookie = Buffer.alloc(32);
+    const failed = spawnSync(slotHelper, ['replace'], {
+      input: Buffer.concat([staleCookie, sha, record]), stdio: ['pipe', 'pipe', 'pipe', sender, artifact],
+    });
+    assert.equal(failed.status, 4);
+    const readNonce = randomBytes(32);
+    const readRequest = { $: 'Awaiting', anchor: live.witness.anchor, challenge: authority.parse_code(list(readNonce)).value };
+    assert.equal(restoreFromSlot({ ...binding, directory: recipient }, {
+      receiver, request: readRequest, response: invoke('observe', readNonce), record,
+      sink: prepared.sink, key: result.delivery.key, delivery: result.delivery,
+    }, liveOutput), true);
+    assert.equal(fstatSync(liveOutput).size, size);
+    assert.deepEqual(digestFile(liveOutput), sha);
+    // Exercise the native replace frame against the real cookie. A monitor
+    // would send a different record here only for a Bend-prepared successor.
+    const snapshot = run(slotHelper, ['snapshot'], Buffer.alloc(0), sender);
+    assert.deepEqual(snapshot.subarray(32), Buffer.concat([sha, record]));
+    run(slotHelper, ['replace'], snapshot, sender, artifact);
+    const replaced = run(slotHelper, ['snapshot'], Buffer.alloc(0), sender);
+    assert.notDeepEqual(replaced.subarray(0, 32), snapshot.subarray(0, 32));
+    assert.deepEqual(replaced.subarray(32), snapshot.subarray(32));
+    console.log(`PASS: live admission persisted ${size} bytes before witness advance and read them back after receiver acknowledgement`);
+  } finally {
+    for (const fd of [sender, signer, recipient, liveOutput]) closeSync(fd);
+  }
 }
 
 function query() {
@@ -101,6 +170,7 @@ function query() {
 }
 
 try {
+  checkLiveCommit();
   witness('initialize', genesis);
   run(slotHelper, ['install'], Buffer.concat([sha, record]), outboxFd, artifact);
   const stored = run(slotHelper, ['observe'], Buffer.alloc(0), outboxFd);

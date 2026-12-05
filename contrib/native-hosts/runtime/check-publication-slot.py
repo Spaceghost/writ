@@ -8,8 +8,8 @@ import sys
 
 
 def main():
-    if len(sys.argv) != 7:
-        raise SystemExit("usage: check-publication-slot.py RECEIVER RECOVERY AUTHORITY TESTS SLOT_HELPER WITNESS_HELPER")
+    if len(sys.argv) != 8:
+        raise SystemExit("usage: check-publication-slot.py RECEIVER RECOVERY COMMIT AUTHORITY TESTS SLOT_HELPER WITNESS_HELPER")
     noexec_seal = getattr(os, "MFD_NOEXEC_SEAL", 0x0008)
     fd = os.memfd_create("writ-receiver-probe", os.MFD_ALLOW_SEALING | noexec_seal)
     with os.fdopen(fd, "wb") as artifact:

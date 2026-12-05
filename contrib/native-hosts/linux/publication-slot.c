@@ -11,6 +11,7 @@
    interprets the record in Bend before requesting a native effect. */
 enum { DIR_FD = 3, SOURCE_FD = 4, DIGEST = 32, RECORD_LIMIT = 65536 };
 enum { FAILED = 1, MISSING = 3, CONFLICT = 4 };
+enum read_mode { OBSERVE, COPY, SNAPSHOT };
 
 static int read_record(const struct writ_outbox_snapshot *snapshot, unsigned char *record)
 {
@@ -33,8 +34,9 @@ static size_t read_request(unsigned char request[DIGEST + RECORD_LIMIT + 1])
     return length - DIGEST;
 }
 
-static int observe(const struct writ_outbox_snapshot *snapshot, const unsigned char *record)
+static int observe(const struct writ_outbox_snapshot *snapshot, const unsigned char *record, int with_cookie)
 {
+    if (with_cookie && fwrite(snapshot->cookie, 1, DIGEST, stdout) != DIGEST) return FAILED;
     if (fwrite(snapshot->artifact_digest, 1, DIGEST, stdout) != DIGEST ||
         fwrite(record, 1, (size_t)snapshot->record_length, stdout) != snapshot->record_length ||
         fflush(stdout)) return FAILED;
@@ -72,7 +74,7 @@ static int copy_artifact(const struct writ_outbox_snapshot *snapshot, const unsi
     return status;
 }
 
-static int read_slot(int copy)
+static int read_slot(enum read_mode mode)
 {
     struct writ_outbox_snapshot snapshot;
     int status = writ_outbox_read(DIR_FD, &snapshot);
@@ -81,15 +83,15 @@ static int read_slot(int copy)
     unsigned char record[RECORD_LIMIT];
     status = FAILED;
     if (!read_record(&snapshot, record))
-        status = copy ? copy_artifact(&snapshot, record) : observe(&snapshot, record);
+        status = mode == COPY ? copy_artifact(&snapshot, record) : observe(&snapshot, record, mode == SNAPSHOT);
     close(snapshot.file);
     return status;
 }
 
-static int create_slot(const unsigned char *request, size_t length, int artifact)
+static int store_slot(const unsigned char *expected, const unsigned char *request, size_t length, int artifact)
 {
     unsigned char cookie[DIGEST];
-    int status = writ_outbox_install(DIR_FD, NULL, request + DIGEST, length, artifact, request, cookie);
+    int status = writ_outbox_install(DIR_FD, expected, request + DIGEST, length, artifact, request, cookie);
     if (status < 0) return FAILED;
     return status ? 0 : CONFLICT;
 }
@@ -112,7 +114,7 @@ static int recover(const unsigned char *request, size_t length)
     }
     close(snapshot.file);
     if (artifact < 0) return status;
-    status = create_slot(request, length, artifact);
+    status = store_slot(NULL, request, length, artifact);
     close(artifact);
     return status;
 }
@@ -122,14 +124,25 @@ static int install(int from_outbox)
     unsigned char request[DIGEST + RECORD_LIMIT + 1];
     size_t length = read_request(request);
     if (!length) return FAILED;
-    return from_outbox ? recover(request, length) : create_slot(request, length, SOURCE_FD);
+    return from_outbox ? recover(request, length) : store_slot(NULL, request, length, SOURCE_FD);
+}
+
+static int replace(void)
+{
+    unsigned char expected[DIGEST], request[DIGEST + RECORD_LIMIT + 1];
+    if (fread(expected, 1, DIGEST, stdin) != DIGEST) return FAILED;
+    size_t length = read_request(request);
+    if (!length) return FAILED;
+    return store_slot(expected, request, length, SOURCE_FD);
 }
 
 int main(int argc, char **argv)
 {
-    if (argc == 2 && !strcmp(argv[1], "observe")) return read_slot(0);
-    if (argc == 2 && !strcmp(argv[1], "copy")) return read_slot(1);
+    if (argc == 2 && !strcmp(argv[1], "observe")) return read_slot(OBSERVE);
+    if (argc == 2 && !strcmp(argv[1], "copy")) return read_slot(COPY);
     if (argc == 2 && !strcmp(argv[1], "install")) return install(0);
     if (argc == 2 && !strcmp(argv[1], "recover")) return install(1);
+    if (argc == 2 && !strcmp(argv[1], "snapshot")) return read_slot(SNAPSHOT);
+    if (argc == 2 && !strcmp(argv[1], "replace")) return replace();
     return FAILED;
 }

@@ -104,6 +104,19 @@ fresh host state, the slot registration and the same-machine witness.
 [Recovery checks](../../PublicationRecovery.bend) ·
 [Recovery binding](../../contrib/native-hosts/runtime/publication-recovery.mjs)
 
+The live private binding now checks a signed current head before running
+Bend preparation. A populated outbox must match the previous acknowledged
+record. Its cookie guards replacement. The large-file probe checked that
+the outbox was durable and the receiver still empty before witness advance,
+then read back all 8 MiB plus 17 bytes after acknowledgement. A wrong host
+revision left the outbox empty, a stale cookie lost the compare, and a
+second use of the genesis state was refused. The probe uses synthetic
+authority and tests the first authorized publication plus native CAS
+replacement. A second authorized publication, supervisor integration,
+and deployed independent witness transport still require evidence.
+[Commit checks](../../PublicationCommit.bend) ·
+[Live binding](../../contrib/native-hosts/runtime/publication-commit.mjs)
+
 Five ordinary laws cover the actual resolve/prepare/retry/restore entry points:
 `durable_unknown_emits_nothing`, `durable_unknown_preserves_current`,
 `durable_uncertain_blocks_preparation`, and

@@ -14,6 +14,14 @@ Implement the requested capability while preserving existing admission and verif
 
 Use a transaction or durable outbox to record the accepted intent, exact sealed artifact, output policy, session transition, and ledger consumption together. No output is exposed before this record is durable.
 
+The live binding checks the pinned bootstrap head against an absent outbox,
+or the complete previous acknowledgement against a witnessed outbox. It
+runs preparation against the monitor's current inputs and installs the
+exact record and sealed artifact using the observed storage cookie. The
+witness advance follows the synced install. Delivery starts only after
+Bend confirms the record against a fresh witness observation. A failure
+between these steps requires reconciliation before another transaction.
+
 ### Current authority at commit
 
 Immediately before that authorization point, obtain current state and rerun all backplane/facade checks. Revocation ordered before the commit blocks it; later revocation does not retroactively erase an already committed record.
