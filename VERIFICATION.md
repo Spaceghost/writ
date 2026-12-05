@@ -1309,6 +1309,11 @@ covers registered worker shutdown after interpreter loss and invalid
 replies. All 73 native supervisor checks pass. Removing local worker
 shutdown fails seven checks.
 
+The [idle interpreter lifetime record](verification/linux-supervisor-containment-launch/README.md#interpreter-lifetime-during-an-idle-wait)
+covers waiting for a channel record or interpreter exit in one native
+call. All 78 native supervisor checks pass. Ignoring the interpreter
+pidfd fails both exit checks.
+
 The [linear stored-approval lookup record](verification/issuance-linear-lookup/README.md)
 replaces a quadratic duplicate scan in `Issuance.find_stored` with one pass
 that returns the same answer for every list. Six direct lookup checks and two

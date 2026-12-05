@@ -374,6 +374,17 @@ claimed effects. This starts when the driver observes the failure.
 Continuous lifetime monitoring and recovery remain host work.
 See the [native cases](../../verification/linux-supervisor-containment-launch/README.md#registered-worker-shutdown-on-fail-stop).
 
+### Interpreter lifetime during an idle wait
+
+`writ_supervisor_wait_one` waits on the interpreter pidfd alongside the
+control channel. Its native tests cover timeout without state changes,
+one ordinary request, interpreter exit without a request, and exit
+winning when a control datagram is queued. The interpreter-exit cases
+observe the registered worker stop without an exchange or clock sample.
+This covers callers that drive the native wait interface. Clock expiry
+during silence and worker descendant containment remain separate host work.
+See the [native cases](../../verification/linux-supervisor-containment-launch/README.md#interpreter-lifetime-during-an-idle-wait).
+
 ### Worker exit deadline
 
 Each stop uses a five-second exit wait. Poll interruptions consume that

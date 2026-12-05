@@ -62,7 +62,16 @@ int writ_supervisor_init(struct writ_supervisor *s, struct writ_policy *policy,
     s->policy = policy;
     s->clock = clock;
     s->clock_context = clock_context;
-    return 0;
+    s->policy_pidfd = -1;
+    if (!policy || !policy->live || policy->pid <= 0) errno = EINVAL;
+    else {
+        /* The policy owns this child and has not reaped it. */
+        s->policy_pidfd = (int)syscall(SYS_pidfd_open, policy->pid, 0);
+        if (s->policy_pidfd >= 0) return 0;
+    }
+    s->failed = 1;
+    s->contained = 1;
+    return -1;
 }
 
 /* 0 when `worker` can be registered: nonzero, not yet registered, room left. */
@@ -87,6 +96,8 @@ static void register_worker(struct writ_supervisor *s, uint32_t worker, int pidf
    bound, so serving after release would see those processes as unknown. */
 void writ_supervisor_release(struct writ_supervisor *s)
 {
+    if (s->policy_pidfd >= 0) close(s->policy_pidfd);
+    s->policy_pidfd = -1;
     for (size_t i = 0; i < s->workers; ++i)
         if (s->worker[i].owned) close(s->worker[i].pidfd);
     s->workers = 0;
@@ -638,6 +649,25 @@ int writ_supervisor_serve_one(struct writ_supervisor *s, int fd, struct writ_own
         return fail_stop(s);
     }
     return writ_supervisor_control(s, &record, reply);
+}
+
+int writ_supervisor_wait_one(struct writ_supervisor *s, int fd, int timeout_ms,
+                             struct writ_owner_reply *reply)
+{
+    if (s->failed) return fail_stop(s);
+    if (fd < 0 || timeout_ms < 0) { errno = EINVAL; return -1; }
+    if (s->policy_pidfd < 0) { errno = EBADF; return fail_stop(s); }
+    struct pollfd ready[] = {
+        { .fd = s->policy_pidfd, .events = POLLIN },
+        { .fd = fd, .events = POLLIN },
+    };
+    int count = poll(ready, 2, timeout_ms);
+    if (count == 0) return 0;
+    if (count < 0) return errno == EINTR ? -1 : fail_stop(s);
+    /* In a simultaneous wake, an exited interpreter takes priority over
+       queued control traffic. Do not sample the clock or consume a frame. */
+    if (ready[0].revents) { errno = EPIPE; return fail_stop(s); }
+    return writ_supervisor_serve_one(s, fd, reply) < 0 ? -1 : 1;
 }
 
 static int64_t stop_clock_ms(void)

@@ -1,0 +1,9 @@
+PASS init_requires_live_interpreter: missing interpreter leaves the supervisor disabled
+PASS idle_wait_times_out: empty channel and live interpreter: no exchange or clock sample
+PASS idle_wait_serves_live_record: a queued record is processed once while the interpreter lives
+PASS idle_wait_detects_interpreter_exit: interpreter died without control traffic; worker exited and role processes stayed alive
+PASS interpreter_exit_precedes_control: exit wins a simultaneous wake; control datagram stays queued
+RESULT PASS (0 failures)
+FAIL idle_wait_detects_interpreter_exit: interpreter died without control traffic; worker exited and role processes stayed alive
+FAIL interpreter_exit_precedes_control: exit wins a simultaneous wake; control datagram stays queued
+RESULT FAIL (2 failures)

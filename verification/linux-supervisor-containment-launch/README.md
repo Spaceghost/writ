@@ -101,3 +101,22 @@ descendants remain open.
 All 73 native supervisor checks passed. Disabling the emergency worker
 shutdown failed seven checks, including interpreter loss and malformed
 replies. See the [captured cases](fail-stop-workers.txt).
+
+## Interpreter lifetime during an idle wait
+
+The serialized wait polls the retained interpreter pidfd and the control
+channel together. With the interpreter live, timeout leaves the clock and
+request sequence unchanged, and an available datagram is processed once.
+The idle-loss test terminates the interpreter through its pidfd while no
+datagram is sent. The driver fails closed and the registered worker exits.
+If the channel is also readable, the driver leaves its datagram queued
+and takes no clock sample. Initialization without a live interpreter
+leaves the supervisor disabled.
+
+The entry point handles callers that use it in the control loop. Grant
+expiry during silence, worker descendant containment, and recovery of
+the policy owner remain open.
+
+All 78 native supervisor checks passed. Ignoring the interpreter pidfd
+failed the idle-loss and simultaneous-readiness checks. See
+[the captured cases](idle-interpreter-lifetime.txt).

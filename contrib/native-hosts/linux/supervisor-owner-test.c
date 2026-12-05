@@ -563,7 +563,8 @@ static void begin_raw(struct scenario *s, const struct writ_clock_sample *sample
     if (count) memcpy(s->clock.sample, samples, count * sizeof *samples);
     s->clock.count = count;
     if (writ_policy_start(&s->policy, node, bridge, s->fake ? fake : module)) die("policy start");
-    writ_supervisor_init(&s->sup, &s->policy, scripted, &s->clock);
+    if (writ_supervisor_init(&s->sup, &s->policy, scripted, &s->clock))
+        die("retain interpreter pidfd");
     int ch[2];
     if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, ch)) die("socketpair channel");
     if (writ_channel_enable(ch[0])) die("channel enable");
@@ -822,6 +823,69 @@ static void interpreter_loss(void)
     check(extra_clean && !alive(&s.w) && !alive(&extra) && alive(&s.a) && alive(&s.b) && alive(&s.c),
           "interpreter_loss_quiesces_workers", "both registered workers exited, administrative roles and unregistered child survived");
     retire(&extra);
+    end(&s);
+}
+
+static void require_live_interpreter(void)
+{
+    struct writ_supervisor s;
+    check(writ_supervisor_init(&s, NULL, scripted, NULL) == -1 && errno == EINVAL &&
+          s.failed && s.contained && s.policy_pidfd == -1,
+          "init_requires_live_interpreter", "missing interpreter leaves the supervisor disabled");
+    writ_supervisor_release(&s);
+}
+
+static int interpreter_killed(struct scenario *s);
+
+static void idle_interpreter_loss(void)
+{
+    const struct writ_clock_sample samples[] = { at(111), at(112) };
+    struct scenario s;
+    begin(&s, samples, 2);
+    struct writ_owner_reply r;
+    uint32_t sequence = s.sup.sequence;
+
+    check(writ_supervisor_wait_one(&s.sup, s.channel, 0, &r) == 0 &&
+          s.sup.sequence == sequence && s.clock.next == 0 && alive(&s.w),
+          "idle_wait_times_out", "empty channel and live interpreter: no exchange or clock sample");
+
+    command(&s.b, 'r', "B revoke");
+    check(writ_supervisor_wait_one(&s.sup, s.channel, 5000, &r) == 1 &&
+          is(&r, WRIT_OWNER_REVOKE_REFUSED, 0, 0) && s.sup.sequence == sequence + 1 && s.clock.next == 1,
+          "idle_wait_serves_live_record", "a queued record is processed once while the interpreter lives");
+    sequence = s.sup.sequence;
+
+    pid_t killer = fork();
+    if (killer < 0) die("fork idle interpreter test");
+    if (killer == 0) {
+        struct timespec delay = { .tv_nsec = 50000000 };
+        if (nanosleep(&delay, NULL)) _exit(2);
+        _exit(syscall(SYS_pidfd_send_signal, s.sup.policy_pidfd, SIGKILL, NULL, 0) ? 3 : 0);
+    }
+    int lost = writ_supervisor_wait_one(&s.sup, s.channel, 5000, &r) == -1 && errno == EPIPE;
+    int status;
+    if (waitpid(killer, &status, 0) != killer) die("wait for idle interpreter test");
+    check(lost && WIFEXITED(status) && WEXITSTATUS(status) == 0 && s.sup.failed &&
+          !alive(&s.w) && alive(&s.a) && alive(&s.b) && s.sup.sequence == sequence && s.clock.next == 1,
+          "idle_wait_detects_interpreter_exit", "interpreter died without control traffic; worker exited and role processes stayed alive");
+    end(&s);
+}
+
+static void interpreter_exit_precedes_queued_control(void)
+{
+    const struct writ_clock_sample sample = at(111);
+    struct scenario s;
+    begin(&s, &sample, 1);
+    struct writ_owner_reply r;
+    uint32_t sequence = s.sup.sequence;
+    command(&s.a, 'r', "queue revoke before interpreter exit");
+    if (kill(s.policy.pid, SIGKILL)) die("kill own interpreter with queued datagram");
+    if (!interpreter_killed(&s)) die("await own interpreter exit");
+    int lost = writ_supervisor_wait_one(&s.sup, s.channel, 0, &r) == -1 && errno == EPIPE;
+    struct pollfd channel = { .fd = s.channel, .events = POLLIN };
+    check(lost && s.sup.failed && !alive(&s.w) && s.sup.sequence == sequence && s.clock.next == 0 &&
+          poll(&channel, 1, 0) == 1 && (channel.revents & POLLIN),
+          "interpreter_exit_precedes_control", "exit wins a simultaneous wake; control datagram stays queued");
     end(&s);
 }
 
@@ -1389,6 +1453,9 @@ int main(int argc, char **argv)
     unregistered_worker();
     incomplete_containment();
     interpreter_loss();
+    require_live_interpreter();
+    idle_interpreter_loss();
+    interpreter_exit_precedes_queued_control();
     malformed_peer();
 
     check(count_own_fds() == baseline, "descriptor_cleanup", "descriptor count unchanged");

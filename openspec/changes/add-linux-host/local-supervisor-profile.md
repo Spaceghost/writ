@@ -294,6 +294,10 @@ path available for cleanup. If a call loses its interpreter or receives
 an invalid reply, the driver fails the call and independently attempts
 one bounded shutdown of the registered workers. It does not replay the
 failed policy exchange or acknowledge any stop effects from it.
+A serialized caller using `writ_supervisor_wait_one` observes the
+interpreter's retained pidfd alongside channel readiness. Interpreter
+exit takes priority over a queued datagram and enters the same fail-stop
+path without consuming the datagram or sampling the policy clock.
 A trusted drain can then retire recorded roots using
 `HostPublication.revoke`, returning only each call's actual new `StopEffects`
 and retaining the history. Failed or incomplete drain does not reopen the

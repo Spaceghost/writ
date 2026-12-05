@@ -102,6 +102,7 @@ struct writ_owner_reply {
 
 struct writ_supervisor {
     struct writ_policy *policy;        /* started with supervisor-policy.mjs */
+    int policy_pidfd;                  /* retained until release */
     uint32_t sequence;                 /* replies accepted so far */
     writ_clock_source clock;
     void *clock_context;
@@ -116,7 +117,9 @@ struct writ_supervisor {
     int worker_shutdown_started;       /* native containment was attempted */
 };
 
-/* Prepares `s` over a started interpreter. Returns 0. */
+/* Prepares `s` over a started, unreaped interpreter. Returns 0 with its pidfd
+   retained, or -1 with the supervisor disabled. The caller owns policy-pipe
+   cleanup and must serialize initialization and release with its lifetime. */
 int writ_supervisor_init(struct writ_supervisor *s, struct writ_policy *policy,
                          writ_clock_source clock, void *clock_context);
 
@@ -189,8 +192,8 @@ int writ_supervisor_launch_role(struct writ_supervisor *s, uint32_t index, int c
                                 int dirfd, const char *name, char *const argv[], char *const envp[],
                                 pid_t *pid, struct writ_owner_reply *reply);
 
-/* Closes every pidfd the supervisor owns (launched workers and role
-   processes) and empties both tables. Kills and reaps nothing. End of life
+/* Closes the retained interpreter pidfd and every pidfd the supervisor owns
+   for launched workers and role processes. Kills and reaps nothing. End of life
    only: the interpreter still counts the released role indices as bound. */
 void writ_supervisor_release(struct writ_supervisor *s);
 
@@ -209,6 +212,14 @@ int writ_supervisor_control(struct writ_supervisor *s, const struct writ_channel
    (nothing queued) or EPIPE (peer closed) without contacting the
    interpreter; -1 otherwise on fail-stop. */
 int writ_supervisor_serve_one(struct writ_supervisor *s, int fd, struct writ_owner_reply *reply);
+
+/* Waits up to timeout_ms (nonnegative) for one record or for interpreter
+   exit. Returns 1 after serving one record, 0 on timeout, or -1. An interrupted
+   wait returns EINTR without changing state. Interpreter exit triggers
+   fail-stop even when the channel is idle, and wins if both are ready.
+   Use this entry point in the serialized control loop. */
+int writ_supervisor_wait_one(struct writ_supervisor *s, int fd, int timeout_ms,
+                             struct writ_owner_reply *reply);
 
 /* Sends one DRAIN and executes the returned StopEffects in order: SIGKILL
    through the worker's pidfd, then a wait of at most five seconds for that
