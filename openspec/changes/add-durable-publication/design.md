@@ -32,6 +32,13 @@ delivery before permitting a successor to advance the current-head witness.
 The slot binding covers the current record. Reading historical versions
 requires a separately authorized reader with durable record authentication.
 
+At cold start, the binding resumes a witnessed record using a trusted fresh
+host. The outbox provides the sealed bytes when the worker is gone. The
+native helper compares the exact admitted record and digest again on the
+open snapshot before copying any payload into the receiver. An outbox
+record that the witness has yet to confirm requires separate reconciliation.
+A local record alone cannot advance the witness during recovery.
+
 ### Protected metadata
 
 Persist source-origin records, operation rights, confidentiality/integrity labels, schema, and artifact identity inseparably from output. Object names, existence, length, and audit references receive their own appropriate access policy.

@@ -34,15 +34,25 @@ function native(helper, operation, directory, { input, artifact, output = 'pipe'
   return result;
 }
 
-function observe({ helper, directory, parseCode }) {
+function snapshot({ helper, directory }) {
   const seen = native(helper, 'observe', directory);
-  if (seen.status === 3 && seen.stdout.length === 0) return { $: 'Vacant' };
+  if (seen.status === 3 && seen.stdout.length === 0) return null;
   if (seen.status !== 0 || seen.stdout.length <= digestLength ||
       seen.stdout.length > digestLength + recordLimit) throw Error('publication slot observation failed');
-  const raw = seen.stdout.subarray(0, digestLength);
-  const digest = parseCode(list(Buffer.from(raw).swap32()));
+  return { digest: seen.stdout.subarray(0, digestLength), record: seen.stdout.subarray(digestLength) };
+}
+
+// Only for a trusted monitor. The bytes require current witness authentication.
+export function readPublicationRecord(binding) {
+  return snapshot(binding)?.record ?? null;
+}
+
+function observe(binding) {
+  const seen = snapshot(binding);
+  if (!seen) return { $: 'Vacant' };
+  const digest = binding.parseCode(list(Buffer.from(seen.digest).swap32()));
   if (digest?.$ !== 'Some') throw Error('invalid stored artifact digest');
-  return { $: 'Occupied', bytes: list(seen.stdout.subarray(digestLength)), digest: digest.value, raw };
+  return { $: 'Occupied', bytes: list(seen.record), digest: digest.value, raw: seen.digest };
 }
 
 function decide(slot, { receiver, request, response, record, sink, key, delivery }) {
@@ -50,17 +60,26 @@ function decide(slot, { receiver, request, response, record, sink, key, delivery
   return receiver.accept(request, list(response), list(record), slot, sink, key, delivery);
 }
 
-// Deliver only with a confirmed Bend delivery and a sealed artifact fd.
-// A receipt is returned only after a synced create or verified exact retry.
-// On conflict/unknown the monitor must obtain a new observation and challenge.
-export function deliverToSlot(binding, attempt, artifact) {
+function deliver(binding, attempt, operation, source) {
   const decision = decide(observe(binding), attempt);
   if (decision.$ === 'AlreadyStored') return decision.receipt;
   if (decision.$ !== 'Install') return null;
   const input = Buffer.concat([digestBytes(decision.digest), attempt.record]);
-  const written = native(binding.helper, 'install', binding.directory, { input, artifact });
+  const written = native(binding.helper, operation, binding.directory, { input, artifact: source });
   if (written.status !== 0) throw Error('publication slot write requires reconciliation');
   return decision.receipt;
+}
+
+// Deliver only with a confirmed Bend delivery and a sealed artifact fd.
+// On conflict/unknown the monitor must obtain a new observation and challenge.
+export function deliverToSlot(binding, attempt, artifact) {
+  return deliver(binding, attempt, 'install', artifact);
+}
+
+// Perform the same admitted effect using a persisted outbox. The native helper
+// rechecks the exact snapshot before rebuilding the sealed descriptor.
+export function recoverToSlot(binding, attempt, outboxDirectory) {
+  return deliver(binding, attempt, 'recover', outboxDirectory);
 }
 
 // Copy into a trusted, unpublished staging descriptor after the monitor has

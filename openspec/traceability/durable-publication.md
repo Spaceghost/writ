@@ -90,6 +90,20 @@ slot and the current witness head. Production still needs slot routing,
 monitor lifecycle integration, and authorized reads of older bucket versions.
 [Receiver checks](../../PublicationReceiver.bend) · [Integration probe](../../contrib/native-hosts/runtime/check-publication-slot.mjs)
 
+Cold recovery now resumes the receiver effect from the persisted outbox.
+The probe closes the original sealed artifact descriptor and opens the
+outbox and receiver directories again. Bend restores durable state from
+the current witness and issues the existing retry effect. The helper
+rechecks the admitted record bytes and digest against a pinned outbox
+snapshot, reseals the artifact and creates the receiver slot. The
+8 MiB-plus-17-byte artifact survives retry and read-back on Btrfs and
+Alpine/ZFS. A disk record swapped after witness verification leaves
+the receiver empty. An unwitnessed outbox fails before slot selection
+and requires external reconciliation. The probe still supplies the
+fresh host state, the slot registration and the same-machine witness.
+[Recovery checks](../../PublicationRecovery.bend) ·
+[Recovery binding](../../contrib/native-hosts/runtime/publication-recovery.mjs)
+
 Five ordinary laws cover the actual resolve/prepare/retry/restore entry points:
 `durable_unknown_emits_nothing`, `durable_unknown_preserves_current`,
 `durable_uncertain_blocks_preparation`, and

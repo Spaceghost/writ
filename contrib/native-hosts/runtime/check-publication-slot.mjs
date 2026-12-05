@@ -8,10 +8,11 @@ import { closeSync, fstatSync, mkdirSync, mkdtempSync, openSync, readSync, rmSyn
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { deliverToSlot, restoreFromSlot } from './publication-slot.mjs';
+import { resumePublication } from './publication-recovery.mjs';
 
-const [receiverPath, authorityPath, modelPath, slotHelper, witnessHelper, artifactArgument] = process.argv.slice(2);
+const [receiverPath, recoveryPath, authorityPath, modelPath, slotHelper, witnessHelper, artifactArgument] = process.argv.slice(2);
 const artifact = Number(artifactArgument);
-const [receiver, authority, model] = await Promise.all([receiverPath, authorityPath, modelPath]
+const [receiver, recovery, authority, model] = await Promise.all([receiverPath, recoveryPath, authorityPath, modelPath]
   .map(async path => (await import(pathToFileURL(path).href)).default));
 const runner = join(dirname(fileURLToPath(import.meta.url)), 'publication-witness.mjs');
 assert.ok(process.env.TMPDIR?.startsWith('/'), 'set TMPDIR to the test workspace');
@@ -73,6 +74,12 @@ const store = randomBytes(32);
 const anchor = { $: 'Anchor', store: authority.parse_code(list(store)).value,
   key: list(publicKey.export({ type: 'spki', format: 'der' }).subarray(-32)) };
 const binding = { helper: slotHelper, directory: receiverFd, parseCode: authority.parse_code };
+const cold = {
+  recovery, receiver, outbox: { ...binding, directory: outboxFd },
+  witness: { anchor, observe: nonce => witness('observe', nonce) },
+  freshHost: model['DurablePublicationTests:fresh_host'](),
+  slotFor() { throw Error('unwitnessed outbox must not select a slot'); },
+};
 
 function run(program, args, input, ...fds) {
   const child = spawnSync(program, args, { input, stdio: ['pipe', 'pipe', 'pipe', ...fds] });
@@ -103,6 +110,7 @@ try {
   const uncommitted = query();
   assert.equal(model['PublicationWitness:receive_store'](
     uncommitted.request, list(uncommitted.response), list(record)).fact.$, 'Unknown');
+  assert.equal(resumePublication(cold), null);
   witness('advance', stored.subarray(32));
   const initial = query();
   const fact = model['PublicationWitness:receive_store'](initial.request, list(initial.response), list(record));
@@ -125,35 +133,69 @@ try {
   assert.equal(restoreFromSlot(binding, { ...attempt, ...query() }, output), false);
   assert.equal(fstatSync(output).size, 0);
 
-  // Discard the first durable receipt to exercise the lost-acknowledgement path.
-  assert.equal(deliverToSlot(binding, { ...attempt, ...query() }, artifact).$, 'Receipt');
-  const current = join(paths[2], 'current');
-  const first = statSync(current, { bigint: true });
-  const overwrite = spawnSync(slotHelper, ['install'], {
-    input: Buffer.concat([sha, record]), stdio: ['pipe', 'pipe', 'pipe', receiverFd, artifact],
+  const overwrite = payload => spawnSync(slotHelper, ['recover'], {
+    input: payload, stdio: ['pipe', 'pipe', 'pipe', receiverFd, outboxFd],
   });
-  assert.equal(overwrite.status, 4);
+  assert.equal(overwrite(Buffer.concat([sha, changed])).status, 4);
 
-  const reopen = openSync(paths[2], 'r');
+  let reopened = openSync(paths[2], 'r');
+  const recoveredOutbox = openSync(paths[0], 'r');
+  closeSync(artifact);
+  const recoveryConfig = {
+    ...cold, outbox: { ...cold.outbox, directory: recoveredOutbox },
+    slotFor(key) {
+      assert.deepEqual(key, delivery.key);
+      return { directory: reopened, sink: prepared.sink, key: delivery.key };
+    },
+  };
   try {
-    const reopened = { ...binding, directory: reopen };
-    const recovered = model['DurablePublication:restore'](model['DurablePublicationTests:fresh_host'](), fact.fact, fact.witness);
-    assert.equal(recovered.$, 'Restored');
-    const retry = model['DurablePublication:retry'](recovered.state, fact.witness);
-    assert.equal(retry.effects.head.$, 'Deliver');
-    const receipt = deliverToSlot(reopened, { ...attempt, ...query(), delivery: retry.effects.head.envelope });
-    assert.equal(receipt.$, 'Receipt');
-    const ack = model['DurablePublication:acknowledge'](recovered.state, receipt, fact.witness);
-    assert.equal(ack.effects.head.$, 'RememberAcknowledgement');
+    // Replace one record byte after Bend verifies the current head. The
+    // native source comparison must catch the change before any copying.
+    const outboxFile = openSync(join(paths[0], 'current'), 'r+');
+    const recordTail = 64 + record.length - 1; // After the native outbox header.
+    let observed = 0;
+    const racing = {
+      ...recoveryConfig,
+      witness: { anchor, observe(nonce) {
+        const signed = witness('observe', nonce);
+        if (++observed === 2) {
+          assert.equal(writeSync(outboxFile, changed.subarray(-1), 0, 1, recordTail), 1);
+        }
+        return signed;
+      } },
+    };
+    try {
+      assert.throws(() => resumePublication(racing), /write requires reconciliation/);
+      assert.equal(writeSync(outboxFile, record.subarray(-1), 0, 1, recordTail), 1);
+    } finally {
+      closeSync(outboxFile);
+    }
+    const unreleased = spawnSync(slotHelper, ['observe'], { stdio: ['ignore', 'pipe', 'pipe', reopened] });
+    assert.equal(unreleased.status, 3);
+    assert.equal(unreleased.stdout.length, 0);
+    console.log('PASS: replacement after witness authentication cannot reach the receiver');
+
+    // Lose all worker descriptors and recover from the durable outbox.
+    // Discard the first acknowledged state as if its caller stopped here.
+    assert.equal(resumePublication(recoveryConfig).state.$, 'Acknowledged');
+    const current = join(paths[2], 'current');
+    const first = statSync(current, { bigint: true });
+    closeSync(reopened);
+    reopened = openSync(paths[2], 'r');
+    assert.equal(overwrite(Buffer.concat([sha, record])).status, 4);
+    assert.equal(resumePublication(recoveryConfig).state.$, 'Acknowledged');
     assert.equal(statSync(current, { bigint: true }).ino, first.ino);
-    assert.equal(restoreFromSlot(reopened, { ...attempt, ...query() }, output), true);
+    assert.equal(restoreFromSlot({ ...binding, directory: reopened }, { ...attempt, ...query() }, output), true);
     assert.equal(fstatSync(output).size, size);
     assert.deepEqual(digestFile(output), sha);
-    console.log(`PASS: ${size} bytes survived durable write, restart, exact retry, and read-back`);
+    console.log(`PASS: recovered ${size} bytes from the witnessed outbox without the worker fd, then retried and read them back`);
   } finally {
-    closeSync(reopen);
+    closeSync(reopened);
+    closeSync(recoveredOutbox);
   }
 
+  const current = join(paths[2], 'current');
+  const first = statSync(current, { bigint: true });
   const damaged = openSync(current, 'r+');
   try {
     const last = Buffer.alloc(1);
