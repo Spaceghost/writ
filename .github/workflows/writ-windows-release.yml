@@ -12,15 +12,6 @@ on:
       - 'contrib/rclone/bend/**'
       - 'verification/source-sha256.txt'
       - '.github/workflows/writ-windows-release.yml'
-  pull_request:
-    paths:
-      - '*.bend'
-      - 'lib/**'
-      - 'writfs/**'
-      - 'contrib/native-hosts/**'
-      - 'contrib/rclone/bend/**'
-      - 'verification/source-sha256.txt'
-      - '.github/workflows/writ-windows-release.yml'
   workflow_dispatch:
 
 permissions:
@@ -33,7 +24,8 @@ concurrency:
 jobs:
   policy:
     name: Verify source and generate Bend policy
-    runs-on: ubuntu-24.04
+    if: github.repository == 'Spaceghost/writ' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/windows/') || startsWith(github.ref, 'refs/heads/linux/') || startsWith(github.ref, 'refs/tags/desktop-v'))
+    runs-on: [self-hosted, Linux, X64, bak, incus, ubuntu-noble]
     timeout-minutes: 20
     outputs:
       artifact-id: ${{ steps.policy.outputs.artifact-id }}
@@ -64,7 +56,8 @@ jobs:
   windows:
     name: Build twice, exercise Cloud Files, install and uninstall
     needs: policy
-    runs-on: windows-2025-vs2026
+    if: github.repository == 'Spaceghost/writ' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/windows/') || startsWith(github.ref, 'refs/heads/linux/') || startsWith(github.ref, 'refs/tags/desktop-v'))
+    runs-on: [self-hosted, Windows, X64, writ-windows-desktop, writ-vs2026]
     timeout-minutes: 30
     outputs:
       artifact-id: ${{ steps.packages.outputs.artifact-id }}
@@ -159,7 +152,8 @@ jobs:
   linux:
     name: Build twice, exercise FUSE, install and uninstall
     needs: policy
-    runs-on: ubuntu-22.04
+    if: github.repository == 'Spaceghost/writ' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/windows/') || startsWith(github.ref, 'refs/heads/linux/') || startsWith(github.ref, 'refs/tags/desktop-v'))
+    runs-on: [self-hosted, Linux, X64, writ-ubuntu-jammy-vm, writ-fuse]
     timeout-minutes: 30
     outputs:
       artifact-id: ${{ steps.packages.outputs.artifact-id }}
@@ -219,9 +213,9 @@ jobs:
 
   publish:
     name: Publish verified Linux and Windows prerelease
-    if: startsWith(github.ref, 'refs/tags/desktop-v')
+    if: github.repository == 'Spaceghost/writ' && startsWith(github.ref, 'refs/tags/desktop-v')
     needs: [policy, windows, linux]
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, Linux, X64, bak, incus, ubuntu-noble, writ-release-publish]
     timeout-minutes: 10
     permissions:
       contents: write

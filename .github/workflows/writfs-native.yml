@@ -20,7 +20,13 @@ permissions:
 jobs:
   native:
     name: Native ${{ matrix.backend }}
-    runs-on: ubuntu-24.04
+    if: github.repository == 'Spaceghost/writ' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/writfs-native-ci')
+    runs-on:
+      - self-hosted
+      - Linux
+      - X64
+      - writ-ubuntu-noble-vm
+      - ${{ format('writ-{0}', matrix.backend) }}
     timeout-minutes: 30
     strategy:
       fail-fast: false

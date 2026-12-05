@@ -20,8 +20,9 @@ permissions:
 
 jobs:
   network-evidence:
+    if: github.repository == 'Spaceghost/writ' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/writfs-native-hosts-ci')
     name: Windows network evidence controls
-    runs-on: windows-2025
+    runs-on: [self-hosted, Windows, X64, writ-windows-native]
     timeout-minutes: 10
     defaults:
       run:
@@ -60,7 +61,8 @@ jobs:
 
   policy:
     name: Compile shared Bend mount policy
-    runs-on: ubuntu-24.04
+    if: github.repository == 'Spaceghost/writ' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/writfs-native-hosts-ci')
+    runs-on: [self-hosted, Linux, X64, bak, incus, ubuntu-noble]
     timeout-minutes: 20
     outputs:
       artifact-id: ${{ steps.policy.outputs.artifact-id }}
@@ -101,9 +103,10 @@ jobs:
           retention-days: 14
 
   windows:
+    if: github.repository == 'Spaceghost/writ' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/writfs-native-hosts-ci')
     name: WinFsp mount and LPAC public-canary probes
     needs: policy
-    runs-on: windows-2025
+    runs-on: [self-hosted, Windows, X64, writ-windows-native]
     timeout-minutes: 25
     defaults:
       run:

@@ -56,7 +56,7 @@ command hydrates a file. Uninstall must stop the running provider, unregister it
 root and remove the app while preserving hydrated bytes and backing state.
 Failed logs are retained; successful releases include verification logs.
 
-CI uses the hosted runner's account. Interactive Notepad/Explorer, a separate
+CI uses the disposable Windows runner's account. Interactive Notepad/Explorer, a separate
 standard-account desktop, and protected WinFsp qualification remain separate
 gates. The install probe never changes Windows service configuration; only the
 workflow prepares the existing Cloud Files filter on its disposable runner.

@@ -2,3 +2,17 @@ self-hosted-runner:
   labels:
     - writ-fedora
     - fedora-44
+    - bak
+    - incus
+    - ubuntu-noble
+    - writ-ubuntu-noble-vm
+    - writ-ubuntu-jammy-vm
+    - writ-fuse
+    - writ-btrfs
+    - writ-zfs
+    - writ-genode-tcg
+    - writ-windows-node
+    - writ-windows-native
+    - writ-windows-desktop
+    - writ-vs2026
+    - writ-release-publish

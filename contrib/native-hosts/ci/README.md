@@ -5,6 +5,32 @@ the native pipe transport probe, ordinary `PROOF.bend`, and strict OpenSpec
 validation on Fedora 44. Previously the repository had no Fedora CI lane.
 The lane does not replace the real Linux FUSE, Windows, or Genode lanes.
 
+## Runner routing
+
+Writ uses self-hosted CI on Bak and Fedora. Automatic checks run on the
+repository refs listed in each workflow. Manual dispatch uses those
+same ref constraints. Pull requests do not schedule these jobs.
+
+| Jobs | Runner requirements beyond the platform labels |
+| --- | --- |
+| Core, website package check, and Linux-generated Windows policy artifacts | Bak's disposable `bak`, `incus`, `ubuntu-noble` software pool |
+| Fedora CPU and transport | `writ-fedora`, `fedora-44` |
+| Linux public-canary mount | Disposable Ubuntu 24.04 VM with `writ-ubuntu-noble-vm` and `writ-fuse`, including the native worker controls |
+| Linux desktop package and smoke tests | Disposable Ubuntu 22.04 VM with `writ-ubuntu-jammy-vm` and `writ-fuse`, including the glibc 2.35 release baseline |
+| Native snapshot storage | Disposable `writ-ubuntu-noble-vm` with `writ-btrfs` or `writ-zfs` for the selected matrix row, with guest-only loop devices and storage |
+| Genode base-hw | Disposable `writ-ubuntu-noble-vm` with `writ-genode-tcg` and QEMU software emulation |
+| Windows policy execution | Disposable Windows x64 with `writ-windows-node` and native Windows Node |
+| Windows network and WinFsp canary | Disposable Windows x64 with `writ-windows-native` and the native network, WinFsp, LPAC, and administrator controls exercised by the jobs |
+| Windows desktop build and smoke tests | Disposable Windows x64 with `writ-windows-desktop`, `writ-vs2026`, and the required Cloud Files, NTFS, and interactive smoke environment |
+| Release publishing | Ubuntu software pool with `writ-release-publish` and GitHub CLI, after the existing Windows and Linux gates on a desktop release tag |
+
+Runner registration grants access to the named job profile. Assign a
+capability label only after verifying the disposable runner can execute
+its existing checks and meets the owner's host admission and isolation
+rules. Jobs without a matching runner queue. In particular, the Ubuntu
+software container does not have a native filesystem, Windows, or
+release-publish label.
+
 ## Installation
 
 Run from an authenticated controller with `incus`, `gh`, `jq`, and `flock`.

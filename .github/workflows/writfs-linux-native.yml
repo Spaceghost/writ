@@ -23,7 +23,8 @@ permissions:
 
 jobs:
   linux:
-    runs-on: ubuntu-24.04
+    if: github.repository == 'Spaceghost/writ' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/writfs-native-hosts-ci')
+    runs-on: [self-hosted, Linux, X64, writ-ubuntu-noble-vm, writ-fuse]
     timeout-minutes: 25
     env:
       BEND_NO_TELEMETRY: '1'
@@ -50,7 +51,7 @@ jobs:
           printf 'WRITFS_LINUX_BUILD=%s\nWRITFS_LINUX_LOGS=%s\n' \
             "$writfs_build" "$writfs_logs" >> "$GITHUB_ENV"
           {
-            printf 'Commit: %s\nRunner: %s %s\n' "$GITHUB_SHA" "$ImageOS" "$ImageVersion"
+            printf 'Commit: %s\nRunner: %s %s\n' "$GITHUB_SHA" "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
             uname -a
             cat /etc/os-release
             sudo apt-get update

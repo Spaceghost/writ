@@ -20,7 +20,8 @@ permissions:
 
 jobs:
   base-hw:
-    runs-on: ubuntu-24.04
+    if: github.repository == 'Spaceghost/writ' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/writfs-native-hosts-ci')
+    runs-on: [self-hosted, Linux, X64, writ-ubuntu-noble-vm, writ-genode-tcg]
     timeout-minutes: 40
     env:
       BEND_NO_TELEMETRY: '1'
@@ -37,7 +38,7 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/writfs-genode/logs"
           {
-            printf 'Commit: %s\nRunner: %s %s\n' "$GITHUB_SHA" "$ImageOS" "$ImageVersion"
+            printf 'Commit: %s\nRunner: %s %s\n' "$GITHUB_SHA" "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
             sudo apt-get update
             sudo apt-get install --yes --no-install-recommends \
               build-essential libfl2 libncurses-dev libgmp10 libzstd1 \

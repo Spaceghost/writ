@@ -1,9 +1,7 @@
 name: Writ core checks
 
-# Untrusted PR code runs only on disposable GitHub-hosted runners, without
-# secrets, deployment permissions, or access to the self-hosted native lanes.
+# Run on the admitted disposable software pool for repository-owned refs.
 on:
-  pull_request:
   push:
     branches: [master, lane/project-site]
   workflow_dispatch:
@@ -17,7 +15,8 @@ concurrency:
 
 jobs:
   core:
-    runs-on: ubuntu-24.04
+    if: github.repository == 'Spaceghost/writ' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/lane/project-site')
+    runs-on: [self-hosted, Linux, X64, bak, incus, ubuntu-noble]
     timeout-minutes: 20
     env:
       BEND_NO_TELEMETRY: '1'

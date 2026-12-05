@@ -23,7 +23,8 @@ permissions:
 jobs:
   build:
     name: Compile Bend policy tests to JavaScript
-    runs-on: [self-hosted, linux, x64, bak]
+    if: github.repository == 'Spaceghost/writ' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/writfs-native-ci')
+    runs-on: [self-hosted, Linux, X64, bak, incus, ubuntu-noble]
     timeout-minutes: 20
     outputs:
       artifact-id: ${{ steps.generated.outputs.artifact-id }}
@@ -109,7 +110,8 @@ jobs:
   windows:
     name: Run generated Bend tests on native Windows Node
     needs: build
-    runs-on: windows-2025
+    if: github.repository == 'Spaceghost/writ' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/writfs-native-ci')
+    runs-on: [self-hosted, Windows, X64, writ-windows-node]
     timeout-minutes: 15
     defaults:
       run:
