@@ -1418,8 +1418,76 @@ static struct writ_clock_sample lose_lifetime_after_admission(void *context)
 }
 
 enum identity_probe {
-    IDENTITY_NORMAL, IDENTITY_PRIVILEGED_SETUP_REFUSED, IDENTITY_MEMORY_LIMIT, IDENTITY_CPU_LIMIT
+    IDENTITY_NORMAL, IDENTITY_PRIVILEGED_SETUP_REFUSED, IDENTITY_MEMORY_LIMIT, IDENTITY_CPU_LIMIT,
+    IDENTITY_INPUT, IDENTITY_INPUT_REFUSED, IDENTITY_INPUT_EXPIRED, IDENTITY_INPUT_CLOCK
 };
+
+static const unsigned char input_fixture[] = {0x57, 0x72, 0x00, 0x69, 0x74};
+
+static _Noreturn void input_worker(void)
+{
+    if (signal(SIGPIPE, SIG_IGN) == SIG_ERR || write(0, "x", 1) >= 0 || errno != EPIPE) _exit(21);
+    if (fork() >= 0 || errno != EPERM) _exit(25);
+    for (int fd = 1; fd < 16; ++fd)
+        if (fcntl(fd, F_GETFD) >= 0 || errno != EBADF) _exit(22);
+    struct pollfd input = { .fd = 0, .events = POLLIN };
+    if (poll(&input, 1, 0) != 0 || raise(SIGSTOP)) _exit(23);
+    unsigned char bytes[sizeof input_fixture + 1];
+    ssize_t got = read(0, bytes, sizeof bytes);
+    if (!got) _exit(20);
+    if (got != sizeof input_fixture || memcmp(bytes, input_fixture, sizeof input_fixture) ||
+        read(0, bytes, sizeof bytes) != 0) _exit(24);
+    _exit(0);
+}
+
+static void check_input_worker(struct scenario *s, int pidfd, enum identity_probe probe)
+{
+    siginfo_t info;
+    if (waitid(P_PIDFD, (id_t)pidfd, &info, WSTOPPED | WEXITED | WNOWAIT) || info.si_code != CLD_STOPPED)
+        die("worker did not reach its empty read-only input endpoint");
+    int source = memfd_create("writ-input-fixture", MFD_ALLOW_SEALING | MFD_CLOEXEC);
+    if (source < 0 || write(source, input_fixture, sizeof input_fixture) != sizeof input_fixture)
+        die("create fixture input");
+    const struct writ_worker_input_ref input = {60, 1, 1, 1};
+    const struct writ_worker_input_ref other = {60, 1, 1, 2};
+    const uint32_t before = s->sup.sequence;
+    int validated = writ_supervisor_deliver_input(&s->sup, 1, 2, input, source) == -1 && errno == ESTALE &&
+                    writ_supervisor_deliver_input(&s->sup, 1, 1, other, source) == -1 && errno == ESTALE &&
+                    writ_supervisor_deliver_input(&s->sup, 1, 1, input, source) == -1 && errno == EACCES &&
+                    s->sup.sequence == before;
+    if (fcntl(source, F_ADD_SEALS, F_SEAL_WRITE | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL))
+        die("seal fixture input");
+    int result = writ_supervisor_deliver_input(&s->sup, 1, 1, input, source);
+    int error = errno;
+    int exhausted = s->sup.worker[0].input_sender < 0 && s->sup.sequence == before + 1;
+    int expected;
+    if (probe == IDENTITY_INPUT || probe == IDENTITY_INPUT_REFUSED) {
+        int delivered = probe == IDENTITY_INPUT;
+        expected = delivered ? result == 0 : result == -1 && error == EACCES;
+        expected = expected && writ_supervisor_deliver_input(&s->sup, 1, 1, input, source) == -1 &&
+                   errno == ENOENT && s->sup.sequence == before + 1 && !s->sup.contained;
+        if (syscall(SYS_pidfd_send_signal, pidfd, SIGCONT, NULL, 0)) die("continue input worker");
+        if (waitid(P_PIDFD, (id_t)pidfd, &info, WEXITED | WNOWAIT)) die("observe input worker");
+        expected = expected && info.si_code == CLD_EXITED && info.si_status == (delivered ? 0 : 20);
+    } else {
+        if (waitid(P_PIDFD, (id_t)pidfd, &info, WEXITED | WNOWAIT)) die("observe contained input worker");
+        expected = result == -1 && s->sup.contained && info.si_code == CLD_KILLED && info.si_status == SIGKILL;
+        if (probe == IDENTITY_INPUT_EXPIRED) {
+            struct writ_owner_reply reply;
+            expected = expected && error == EPERM && !s->sup.failed &&
+                       writ_supervisor_drain(&s->sup, &reply) == 0 && is(&reply, WRIT_OWNER_DRAIN_STEP, 1, 1) &&
+                       reply.stop[0] == 1;
+        } else {
+            expected = expected && error == ESTALE && s->sup.failed;
+        }
+    }
+    if (close(source)) die("close fixture input");
+    const char *detail = probe == IDENTITY_INPUT ? "exact immutable bytes received once through the confined input" :
+                         probe == IDENTITY_INPUT_REFUSED ? "a running worker without a Barrier saw only EOF" :
+                         probe == IDENTITY_INPUT_EXPIRED ? "lease expiry contained without delivery and preserved drain" :
+                         "a clock change after Bend consumed the effect stopped before delivery";
+    check(validated && exhausted && expected, "worker_input_handoff", detail);
+}
 
 static void check_memory_worker_exit(struct scenario *s, int group, int pidfd, uint32_t worker)
 {
@@ -1442,6 +1510,7 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
                           enum identity_probe probe)
 {
     int privileged_setup_refused = probe == IDENTITY_PRIVILEGED_SETUP_REFUSED;
+    int with_input = probe >= IDENTITY_INPUT;
     node = args[0]; bridge = args[1]; module = args[2]; fake = args[3];
     make_records();
     struct scenario s;
@@ -1567,6 +1636,7 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
     pid_t pid = -1;
     char *worker_mode = "--identity-worker";
     if (probe == IDENTITY_MEMORY_LIMIT) worker_mode = "--identity-worker-memory";
+    if (with_input) worker_mode = "--identity-worker-input";
     if (probe == IDENTITY_CPU_LIMIT) {
         const struct sched_param batch = {0};
         if (sched_setscheduler(0, SCHED_BATCH, &batch)) die("set launcher batch scheduling");
@@ -1583,7 +1653,8 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
     if (start_error == ENOTTY) deny_fixture_syscall(SYS_seccomp, ENOTTY);
     if (start_error == ENODEV) deny_fixture_seccomp_allowlist();
     uint32_t before = s.sup.sequence;
-    int pidfd = writ_supervisor_launch_worker(&s.sup, worker, NULL, argv, envp, &pid);
+    int pidfd = with_input ? writ_supervisor_launch_input_worker(&s.sup, worker, argv, envp, &pid) :
+                             writ_supervisor_launch_worker(&s.sup, worker, NULL, argv, envp, &pid);
     int saved = errno;
     injected_start_error = 0;
     watch_start_policy_wait = 0;
@@ -1624,6 +1695,8 @@ static int identity_owner(char **args, uint32_t worker, const struct writ_clock_
         die("launch isolated worker");
     } else if (probe == IDENTITY_MEMORY_LIMIT) {
         check_memory_worker_exit(&s, group, pidfd, worker);
+    } else if (with_input) {
+        check_input_worker(&s, pidfd, probe);
     } else {
         siginfo_t info;
         if (waitid(P_PIDFD, (id_t)pidfd, &info, WSTOPPED | WEXITED | WNOWAIT)) die("wait isolated worker probe");
@@ -1663,6 +1736,13 @@ static int identity_at(char **args, uint32_t worker, uint32_t now, int error, co
     return identity_owner(args, worker, samples, error == EPERM ? 1u : 2u, error, detail, 0, NULL, IDENTITY_NORMAL);
 }
 
+static int identity_input(char **args, enum identity_probe probe)
+{
+    struct writ_clock_sample samples[] = { at(111), at(111), at(112), at(112) };
+    if (probe == IDENTITY_INPUT_EXPIRED) samples[2] = at(120);
+    if (probe == IDENTITY_INPUT_CLOCK) samples[3] = at(113);
+    return identity_owner(args, 1, samples, sizeof samples / sizeof samples[0], 0, NULL, 0, NULL, probe);
+}
 static int identity_unapproved_image(char **args, const char *record, const char *detail)
 {
     const struct writ_clock_sample samples[] = { at(111) };
@@ -2276,7 +2356,13 @@ static void reply_decoding(void)
     char deliver[] = "LINUXSUP1\t3\tSERVED\t0\tD1:60:1:1:1";
     char reconcile[] = "LINUXSUP1\t3\tSERVED\t0\tC1:1:2:3:4:5:6:7:8:2:3";
     check(writ_owner_decode(deliver, 3, &r) && writ_owner_decode(reconcile, 3, &r),
-          "decode_refuses_unimplemented_effects", "input delivery and reconciliation require a native consumer");
+          "decode_refuses_unexpected_effects", "SERVED cannot carry input delivery or reconciliation");
+    char exact_delivery[] = "LINUXSUP1\t3\tINPUT_DELIVERY\t0\tD7:60:2:3:4";
+    char bad_delivery[] = "LINUXSUP1\t3\tINPUT_DELIVERY\t0\tD7:60:2:3:4,S7";
+    check(writ_owner_decode(exact_delivery, 3, &r) == 0 && is(&r, WRIT_OWNER_INPUT_DELIVERY, 0, 0) &&
+          r.delivery_worker == 7 && r.delivery_input.host == 60 && r.delivery_input.incarnation == 2 &&
+          r.delivery_input.slot == 3 && r.delivery_input.generation == 4 && writ_owner_decode(bad_delivery, 3, &r),
+          "decode_input_delivery", "exact delivery decoded and a mixed list refused");
     char activation[] = "LINUXSUP1\t3\tWORKER_ADMITTED\t0\tA7:9:60:2:3:4";
     check(writ_owner_decode(activation, 3, &r) == 0 && is(&r, WRIT_OWNER_WORKER_ADMITTED, 0, 0) &&
           r.activation.worker == 7 && r.activation.session == 9 && r.activation.host == 60 &&
@@ -2464,6 +2550,7 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--role")) role_main();
     if (argc == 7 && !strcmp(argv[1], "--crash-owner")) crash_owner(argv + 2);
     if (argc == 4 && !strcmp(argv[1], "--identity-worker-cpu")) identity_worker_cpu();
+    if (argc == 4 && !strcmp(argv[1], "--identity-worker-input")) input_worker();
     if (argc == 4 && !strcmp(argv[1], "--identity-worker-memory")) identity_worker_memory();
     if (argc == 4 && !strcmp(argv[1], "--identity-worker"))
         identity_worker(argv[2], argv[3], NULL, NULL, NULL);
@@ -2539,6 +2626,14 @@ int main(int argc, char **argv)
     }
     if (argc == 9 && !strcmp(argv[1], "--identity-owner-clock-advances"))
         return identity_clock_changes(argv + 2, at(112), 0, "a later current sample needs a second admission");
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-input-delivery"))
+        return identity_input(argv + 2, IDENTITY_INPUT);
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-input-refused"))
+        return identity_input(argv + 2, IDENTITY_INPUT_REFUSED);
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-input-expired"))
+        return identity_input(argv + 2, IDENTITY_INPUT_EXPIRED);
+    if (argc == 9 && !strcmp(argv[1], "--identity-owner-input-clock"))
+        return identity_input(argv + 2, IDENTITY_INPUT_CLOCK);
     if (argc == 9 && !strcmp(argv[1], "--identity-owner-clock-crosses-expiry"))
         return identity_clock_changes(argv + 2, at(120), EPERM, "the lease expired after the first admission");
     if (argc == 9 && !strcmp(argv[1], "--identity-owner-clock-unavailable"))

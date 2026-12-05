@@ -99,8 +99,8 @@ import ../../../contrib/rclone/bend/Wire.bend as Wire
 # that frame itself, so through the bridge the transport stops instead.
 #
 # Gap: the issuer the owner retains is still synthetic. `initial()` lives in a
-# provisioning module; today only the test module SupervisorDriverModule.bend
-# supplies one, holding the canary issuer and no role map.
+# provisioning module. The native test modules start with the canary issuer
+# and no role map.
 
 type Delivery is Data:
   NoDelivery{}

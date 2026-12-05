@@ -2,8 +2,8 @@
 # Run in a disposable Fedora guest with fixture UID and GID 1001 reserved.
 set -euo pipefail
 
-if (( $# != 5 || EUID != 0 )); then
-  echo "usage: $0 OWNER_TEST NODE BRIDGE MODULE FAKE (as root in a disposable guest)" >&2
+if (( $# < 5 || $# > 6 || EUID != 0 )); then
+  echo "usage: $0 OWNER_TEST NODE BRIDGE MODULE FAKE [INPUT_MODULE] (as root in a disposable guest)" >&2
   exit 2
 fi
 
@@ -19,6 +19,12 @@ root="/sys/fs/cgroup${relative%/launcher}"
 printf '+pids +memory +cpu\n' > "$root/cgroup.subtree_control"
 owner=$1
 shift
+input_module=${5-}
+set -- "${@:1:4}"
+input_cases=()
+if [[ -n $input_module ]]; then
+  input_cases=(input-delivery input-refused input-expired input-clock)
+fi
 
 trees=$(mktemp -d "$TMPDIR/writ-runtime.XXXXXXXX")
 runtime="$trees/runtime"
@@ -46,7 +52,7 @@ for control in protected cgroup.procs cgroup.threads missing-task-limit unlimite
                missing-cpu-limit unlimited-cpu-limit writable-cpu-limit writable-cpu-burst cpu-scheduler-unavailable cpu-throttle \
                namespace-denied root-denied landlock-unavailable exec-listener-unavailable seccomp-unavailable missing-image-pin different-image-pin invalid-program early-exit timeout \
                policy-timeout expired unknown-worker malformed-admission wrong-worker-receipt changed-input-receipt \
-               clock-advances clock-crosses-expiry clock-unavailable worker-exit interpreter-exit role-exit; do
+               clock-advances clock-crosses-expiry clock-unavailable worker-exit interpreter-exit role-exit "${input_cases[@]}"; do
   parent="$root/writ-$control"
   worker="$parent/worker"
   target="$parent/target"
@@ -98,6 +104,9 @@ for control in protected cgroup.procs cgroup.threads missing-task-limit unlimite
     chown 1001:1001 "$worker/pids.max"
   fi
   case $control in
+    input-delivery|input-expired|input-clock)
+      "$owner" "--identity-owner-$control" "$1" "$2" "$input_module" "$4" "$worker" "$target" "$runtime"
+      ;;
     protected)
       "$owner" --identity-owner "$@" "$worker" "$target" "$runtime"
       grep -qx 'max 1' "$worker/pids.events"

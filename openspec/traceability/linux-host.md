@@ -553,8 +553,17 @@ A repeated Barrier or handoff, missing worker admission, absent Barrier, and
 wrong session or input generation each produce no delivery effect. The expiry
 and revocation fixtures contain before handoff and preserve the worker's drain
 path. The codec also checks all eight code words and the destination object
-version in the reconciliation record. Both effect types still require a native
-consumer.
+version in the reconciliation record.
+
+`worker_input_handoff` runs the compiled Bend owner and a separately
+confined process. The worker verifies its input is initially empty and
+receive-only and that fork is denied. The supervisor refuses a substituted
+session, generation and mutable file before asking Bend. The accepted case
+reads the exact sealed bytes, including an embedded zero, and then EOF.
+Without a Barrier, the worker sees only EOF. Lease expiry contains and
+preserves drain. A clock change after the effect is consumed stops the
+instance before sending bytes. The fixture uses synthetic authority and
+object binding.
 
 `worker_cgroup_empties_on_release` verifies that terminal release confirms
 the exit of an orphan whose registered parent was already reaped.

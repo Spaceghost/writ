@@ -137,19 +137,22 @@ def payload_hex(+bytes: +List<U32>) -> String:
         SCon{Wire.hex_digit((byte % 16 : U32)), payload_hex(rest)}}
 
 # The wire frame matches the joint-owner fixture's trusted Barrier facts.
-def delivery_fact_frame(fact: LH.LinuxFact, +request: +List<U32>) -> String:
+def delivery_fact_payload(fact: LH.LinuxFact, +request: +List<U32>) -> String:
   match fact:
     case LH.LinuxFact{subject, token, incarnation, launch, peer, LH.Launched{}, families, controls, []}:
       +tail = {0 <> 0 <> families <> controls <> 0 <>
         U32.from_nat(List.length(&2, U32, request)) <> request : +List<U32>}
       +body = {1 <> U32.from_nat(subject) <> LT.synthetic_words_of_token(token, U32.from_nat(incarnation) <>
         LT.synthetic_words_of_credential(launch, LT.synthetic_words_of_credential(peer, tail))) : +List<U32>}
-      frame("FRAME", "0", "0", "0", "110", payload_hex(LT.synthetic_framed(LH.frame_barrier(), body)))
+      payload_hex(LT.synthetic_framed(LH.frame_barrier(), body))
     case _: ""
 
-def delivery_frame(input: HW.Ref) -> String:
+def delivery_payload(input: HW.Ref) -> String:
   +use = {HW.Use{input, HW.operation_execute(), 4, HW.ClaimedSubject{0}} : HW.Message}
-  delivery_fact_frame(JO.fact(), HW.encode_bytes(use))
+  delivery_fact_payload(JO.fact(), HW.encode_bytes(use))
+
+def delivery_frame(input: HW.Ref) -> String:
+  frame("FRAME", "0", "0", "0", "110", delivery_payload(input))
 
 def delivery_ref() -> HW.Ref:
   HW.Ref{60, 1, 1, 1}

@@ -330,13 +330,23 @@ confirmation. Bend rechecks the current clock, worker lease, selected grant,
 issue lineage, Frontend descriptor and transfer. On success it consumes the
 retained delivery before returning the exact effect. A retry returns no effect.
 Containment discards pending delivery and leaves the recorded worker for drain.
-The native driver still needs to connect this exchange to startup confirmation
-and an input handle for the same running worker.
+
+`writ_supervisor_launch_input_worker` leaves one receive-only Unix packet
+socket on descriptor 0. The input worker cannot create another task or pass
+the endpoint. The supervisor owns the only sender and keeps it empty through
+startup. `writ_supervisor_deliver_input` compares the broker's session and
+reference with the activation receipt retained on the pidfd. It pins a file
+of 1 to 4096 bytes with write, growth and shrink seals. After the exact Bend
+effect it reads the bytes and checks liveness and the clock again before
+sending one packet. The sender closes on delivery,
+refusal, or containment. An uncertain handoff after consumption stops the
+instance without retransmission. An authenticated broker must still bind the
+live Barrier facts and exact sealed source to the authorized object. The
+privileged fixture supplies these bindings from synthetic provisioning.
 
 A reconciliation effect includes the invocation, all eight words of the code
-digest and the destination object version. The native driver currently
-supports stop effects and enters fail-stop on a delivery or reconciliation
-record.
+digest and the destination object version. Reconciliation still requires a
+native consumer.
 
 A root supervisor can configure a dedicated worker UID and GID through
 `writ_supervisor_set_worker_identity` after configuring the group and

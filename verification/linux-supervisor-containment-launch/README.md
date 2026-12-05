@@ -291,6 +291,14 @@ different migration control on the common ancestor is writable by the
 worker UID. The launch call reports `EACCES` and reaps the tentative child
 before returning. This checks the supplied mount at launch time. Other mounted
 views and later permission changes remain host responsibilities.
+
+To include input handoff, compile
+`bend hosts/linux/monitor/SupervisorInputDriverModule.bend -o "$TMPDIR/supervisor-input-driver.mjs"`
+and pass that generated file as the final `INPUT_MODULE` argument. The module
+stages a real Bend Barrier under the synthetic issuer. The worker then receives
+the sealed fixture bytes over its one-way socket only after native activation
+and Bend's fresh handoff decision. Separate cases cover absence of a Barrier,
+lease expiry, and a clock change after the authorization reply.
 The protected case and both refusals passed with the harness in a fresh
 Fedora 44 guest.
 

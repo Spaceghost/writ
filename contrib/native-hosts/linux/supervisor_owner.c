@@ -58,6 +58,8 @@ static const char *const outcome_names[] = {
     [WRIT_OWNER_ROLE_REFUSED] = "ROLE_REFUSED",
     [WRIT_OWNER_CLOCK_CURRENT] = "CLOCK_CURRENT",
     [WRIT_OWNER_WORKER_ADMITTED] = "WORKER_ADMITTED",
+    [WRIT_OWNER_INPUT_DELIVERY] = "INPUT_DELIVERY",
+    [WRIT_OWNER_DELIVERY_REFUSED] = "DELIVERY_REFUSED",
 };
 
 struct writ_clock_sample writ_clock_boottime(void *unused)
@@ -184,6 +186,7 @@ static void register_worker(struct writ_supervisor *s, uint32_t worker, int pidf
     s->worker[s->workers].worker = worker;
     s->worker[s->workers].pidfd = pidfd;
     s->worker[s->workers].owned = owned;
+    s->worker[s->workers].input_sender = -1;
     s->worker[s->workers].activation = (struct writ_worker_activation){0};
     ++s->workers;
 }
@@ -238,7 +241,8 @@ int writ_supervisor_add_worker(struct writ_supervisor *s, uint32_t worker, int p
 #define PIDFD_THREAD O_EXCL
 #endif
 
-/* A worker keeps only 0 to 2, or none in dedicated-identity mode. A role process gets
+/* A worker keeps only 0 to 2, or its optional input on 0 in dedicated-identity
+   mode. A role process gets
    `input` as descriptor 0 and `channel` (its end of the supervisor channel)
    as descriptor 3, keeps 1 and 2, and nothing else. Both are first copied
    above 3 so that neither dup2 overwrites the other's source. `status` is
@@ -246,7 +250,11 @@ int writ_supervisor_add_worker(struct writ_supervisor *s, uint32_t worker, int p
    execve writes its errno there, and a successful execve closes it.
    `program` is the sealed memory file the role child executes. */
 struct child_fds { int input, channel, status, program; };
-struct worker_launch { int group, root, parent_thread, status, peer, program; uid_t uid; gid_t gid; };
+struct worker_launch {
+    int group, root, parent_thread, status, peer, program, input, input_sender;
+    uid_t uid;
+    gid_t gid;
+};
 
 static int write_exec_status(int fd, int status)
 {
@@ -425,7 +433,7 @@ static int install_worker_exec_listener(void)
     BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (n), 0, 1), \
     BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW)
 
-static int install_worker_filter(void)
+static int install_worker_filter(int input_worker)
 {
 #if defined(__x86_64__) && !defined(__ILP32__)
     const uint32_t clone_flags = (uint32_t)(SIGCHLD | CLONE_VM | CLONE_FS | CLONE_FILES |
@@ -439,8 +447,8 @@ static int install_worker_filter(void)
         /* x32 shares AUDIT_ARCH_X86_64 but uses another syscall table. */
         BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, 0x40000000u, 0, 1),
         BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
-        /* libc can fall back to clone. Allow ordinary forks and threads
-           under the existing namespaces and cgroup. */
+        /* Ordinary workers can fork under the existing namespaces and
+           cgroup. The input endpoint stays with one lifetime. */
         BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_clone3, 0, 1),
         BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | ENOSYS),
         BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_clone, 0, 7),
@@ -449,7 +457,7 @@ static int install_worker_filter(void)
         BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0])),
         BPF_STMT(BPF_ALU | BPF_AND | BPF_K, ~clone_flags),
         BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 1),
-        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+        BPF_STMT(BPF_RET | BPF_K, input_worker ? SECCOMP_RET_ERRNO | EPERM : SECCOMP_RET_ALLOW),
         BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM),
         /* Resource queries are for the current process only. */
         BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_prlimit64, 0, 8),
@@ -515,6 +523,7 @@ static int install_worker_filter(void)
     const struct sock_fprog program = { .len = sizeof filter / sizeof filter[0], .filter = filter };
     return (int)syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, 0, &program);
 #else
+    (void)input_worker;
     errno = EOPNOTSUPP;
     return -1;
 #endif
@@ -584,10 +593,13 @@ static _Noreturn void exec_child(pid_t parent, const char *path, char *const arg
     /* An isolated worker must not inherit a supervisor-opened control file,
        even if a caller placed it in a standard descriptor slot. */
     if (isolated) {
+        if (worker->input_sender >= 0) close(worker->input_sender);
         if (syscall(SYS_close_range, 0u, ~0u, CLOSE_RANGE_CLOEXEC)) child_failed(status);
+        if (worker->input >= 0 &&
+            (dup2(worker->input, STDIN_FILENO) < 0 || fcntl(STDIN_FILENO, F_SETFD, 0))) child_failed(status);
         int listener = install_worker_exec_listener();
         if (listener < 0 || send_worker_listener(status, listener)) child_failed(status);
-        if (close(listener) || install_worker_filter()) child_failed(status);
+        if (close(listener) || install_worker_filter(worker->input >= 0)) child_failed(status);
         if (write_exec_status(status, 0)) _exit(127);
         syscall(SYS_execveat, (long)worker->program, worker_exec_path, argv, envp, (long)AT_EMPTY_PATH);
         child_failed(status);
@@ -649,8 +661,8 @@ static int reject_worker_start(struct writ_supervisor *s, int pidfd, pid_t child
     return -1;
 }
 
-int writ_supervisor_launch_worker(struct writ_supervisor *s, uint32_t worker, const char *path,
-                                  char *const argv[], char *const envp[], pid_t *pid)
+static int launch_worker(struct writ_supervisor *s, uint32_t worker, const char *path,
+                         char *const argv[], char *const envp[], pid_t *pid, int input, int sender)
 {
     /* An accepted containment directive closes worker intake. Existing
        workers stay registered for the owner's drain. */
@@ -659,7 +671,8 @@ int writ_supervisor_launch_worker(struct writ_supervisor *s, uint32_t worker, co
     if (s->worker_uid && (s->worker_program < 0 || s->worker_root < 0)) { errno = EPERM; return -1; }
     if ((s->worker_uid && path) || (!s->worker_uid && !path)) { errno = EINVAL; return -1; }
     struct worker_launch launch = { .group = s->worker_group, .root = s->worker_root, .parent_thread = -1, .status = -1, .peer = -1,
-                                    .program = s->worker_program, .uid = s->worker_uid, .gid = s->worker_gid };
+                                    .program = s->worker_program, .input = input, .input_sender = sender,
+                                    .uid = s->worker_uid, .gid = s->worker_gid };
     int status[2] = { -1, -1 };
     if (launch.uid) {
         launch.parent_thread = (int)syscall(SYS_pidfd_open, syscall(SYS_gettid), PIDFD_THREAD);
@@ -696,6 +709,29 @@ int writ_supervisor_launch_worker(struct writ_supervisor *s, uint32_t worker, co
     return pidfd;
 }
 
+int writ_supervisor_launch_worker(struct writ_supervisor *s, uint32_t worker, const char *path,
+                                  char *const argv[], char *const envp[], pid_t *pid)
+{
+    return launch_worker(s, worker, path, argv, envp, pid, -1, -1);
+}
+
+int writ_supervisor_launch_input_worker(struct writ_supervisor *s, uint32_t worker,
+                                       char *const argv[], char *const envp[], pid_t *pid)
+{
+    if (!s->worker_uid) { errno = EPERM; return -1; }
+    int input[2];
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, input)) return -1;
+    int pidfd = -1;
+    if (!shutdown(input[0], SHUT_WR) && !shutdown(input[1], SHUT_RD))
+        pidfd = launch_worker(s, worker, NULL, argv, envp, pid, input[0], input[1]);
+    int saved = errno;
+    close(input[0]);
+    if (pidfd < 0) close(input[1]);
+    else s->worker[s->workers - 1].input_sender = input[1];
+    errno = saved;
+    return pidfd;
+}
+
 static int canonical_u32(const char *text, size_t length, uint32_t *result)
 {
     if (!length || length > 10 || (text[0] == '0' && length > 1)) return -1;
@@ -726,20 +762,33 @@ static int decode_effects(const char *field, struct writ_owner_reply *reply)
     }
 }
 
-static int decode_activation(const char *field, struct writ_worker_activation *activation)
+static int decode_words(const char *field, char prefix, uint32_t *const fields[], size_t count)
 {
-    if (*field++ != 'A') return -1;
-    uint32_t *fields[] = { &activation->worker, &activation->session, &activation->host,
-                           &activation->incarnation, &activation->slot, &activation->generation };
-    const size_t count = sizeof fields / sizeof fields[0];
+    if (*field++ != prefix) return -1;
     for (size_t i = 0; i < count; ++i) {
         size_t length = strcspn(field, ":");
         if (canonical_u32(field, length, fields[i])) return -1;
         field += length;
-        if (i + 1 == count) return !*field && activation->worker && activation->session ? 0 : -1;
+        if (i + 1 == count) return *field ? -1 : 0;
         if (*field++ != ':') return -1;
     }
     return -1;
+}
+
+static int decode_activation(const char *field, struct writ_worker_activation *activation)
+{
+    uint32_t *fields[] = { &activation->worker, &activation->session, &activation->host,
+                           &activation->incarnation, &activation->slot, &activation->generation };
+    if (decode_words(field, 'A', fields, sizeof fields / sizeof fields[0])) return -1;
+    return activation->worker && activation->session ? 0 : -1;
+}
+
+static int decode_delivery(const char *field, struct writ_owner_reply *reply)
+{
+    struct writ_worker_input_ref *ref = &reply->delivery_input;
+    uint32_t *fields[] = { &reply->delivery_worker, &ref->host, &ref->incarnation, &ref->slot, &ref->generation };
+    if (decode_words(field, 'D', fields, sizeof fields / sizeof fields[0])) return -1;
+    return reply->delivery_worker ? 0 : -1;
 }
 
 #ifndef WRIT_OWNER_TESTING
@@ -767,9 +816,14 @@ int writ_owner_decode(char *line, uint32_t sequence, struct writ_owner_reply *re
     else if (!strcmp(field[3], "1")) reply->contain = 1;
     else return -1;
     reply->activation = (struct writ_worker_activation){0};
+    reply->delivery_worker = 0;
     if (reply->outcome == WRIT_OWNER_WORKER_ADMITTED) {
         reply->stops = 0;
         return reply->contain ? -1 : decode_activation(field[4], &reply->activation);
+    }
+    if (reply->outcome == WRIT_OWNER_INPUT_DELIVERY) {
+        reply->stops = 0;
+        return reply->contain ? -1 : decode_delivery(field[4], reply);
     }
     return decode_effects(field[4], reply);
 }
@@ -1090,6 +1144,14 @@ int writ_supervisor_set_worker_program(struct writ_supervisor *s, int dirfd, con
         close(program);
         errno = EACCES;
         return -1;
+    }
+    /* The input-worker entry reserves descriptor 0 for its receiver. */
+    if (program == STDIN_FILENO) {
+        int moved = fcntl(program, F_DUPFD_CLOEXEC, 3);
+        int saved = errno;
+        close(program);
+        if (moved < 0) { errno = saved; return -1; }
+        program = moved;
     }
     s->worker_program = program;
     memcpy(s->worker_program_digest, digest, sizeof digest);
@@ -1440,6 +1502,144 @@ static int check_activation_lifetimes(struct writ_supervisor *s, int *policy_con
     return ESTALE;
 }
 
+static int same_input(struct writ_worker_input_ref a, struct writ_worker_input_ref b)
+{
+    return a.host == b.host && a.incarnation == b.incarnation && a.slot == b.slot &&
+           a.generation == b.generation;
+}
+
+static int delivery_outcome(enum writ_owner_outcome outcome)
+{
+    return outcome == WRIT_OWNER_INPUT_DELIVERY || outcome == WRIT_OWNER_DELIVERY_REFUSED ||
+           outcome == WRIT_OWNER_CONTAINED;
+}
+
+static int delivery_lifetimes(struct writ_supervisor *s)
+{
+    int contained = 0;
+    int error = check_activation_lifetimes(s, &contained);
+    if (!error) return 0;
+    errno = error;
+    return contained ? -1 : fail_stop(s);
+}
+
+static void close_worker_input(struct writ_supervisor *s, size_t index)
+{
+    if (s->worker[index].input_sender >= 0) close(s->worker[index].input_sender);
+    s->worker[index].input_sender = -1;
+}
+
+static int send_input(struct writ_supervisor *s, size_t index, int source, size_t length,
+                      struct writ_clock_sample sample)
+{
+    unsigned char bytes[WRIT_OWNER_INPUT_MAX];
+    ssize_t got;
+    do got = pread(source, bytes, length, 0); while (got < 0 && errno == EINTR);
+    int result = -1;
+    if (got != (ssize_t)length) {
+        if (got >= 0) errno = EIO;
+        result = fail_stop(s);
+    } else if (!delivery_lifetimes(s)) {
+        struct writ_clock_sample current = s->clock(s->clock_context);
+        if (current.kind != WRIT_CLOCK_READING || current.now != sample.now) {
+            errno = ESTALE;
+            result = fail_stop(s);
+        } else {
+            ssize_t sent = send(s->worker[index].input_sender, bytes, length, MSG_DONTWAIT | MSG_NOSIGNAL);
+            if (sent == (ssize_t)length) {
+                close_worker_input(s, index);
+                result = 0;
+            } else {
+                if (sent >= 0) errno = EIO;
+                result = fail_stop(s);
+            }
+        }
+    }
+    explicit_bzero(bytes, sizeof bytes);
+    return result;
+}
+
+static int deliver_file(struct writ_supervisor *s, size_t index, int source, size_t length,
+                        struct writ_worker_input_ref input)
+{
+    struct writ_worker_activation binding = s->worker[index].activation;
+    if (delivery_lifetimes(s)) return -1;
+    struct writ_clock_sample sample = s->clock(s->clock_context);
+    if ((unsigned int)sample.kind > WRIT_CLOCK_OVERFLOW) { errno = EPROTO; return fail_stop(s); }
+    uint32_t now = sample.kind == WRIT_CLOCK_READING ? sample.now : 0;
+    const uint32_t words[] = { binding.session, input.host, input.incarnation, input.slot, input.generation };
+    unsigned char wire[sizeof words];
+    for (size_t i = 0; i < sizeof words / sizeof words[0]; ++i)
+        for (size_t b = 0; b < 4; ++b)
+            wire[4 * i + b] = (unsigned char)(words[i] >> (8 * b));
+    char frame[96];
+    int prefix = snprintf(frame, sizeof frame, "LINUXSUP1\tDELIVER\t%" PRIu32 "\t0\t%u\t%" PRIu32 "\t",
+                          binding.worker, (unsigned int)sample.kind, now);
+    if (prefix < 0 || (size_t)prefix + 2 * sizeof wire + 1 > sizeof frame) {
+        errno = EPROTO;
+        return fail_stop(s);
+    }
+    size_t used = append_hex(frame, (size_t)prefix, wire, sizeof wire);
+    struct writ_owner_reply reply;
+    if (call(s, frame, used, &reply, delivery_outcome)) return -1;
+    if (reply.stops || reply.contain != (reply.outcome == WRIT_OWNER_CONTAINED)) {
+        errno = EPROTO;
+        return fail_stop(s);
+    }
+    if (reply.contain) {
+        if (apply_control_reply(s, &reply)) return -1;
+        errno = EPERM;
+        return -1;
+    }
+    if (reply.outcome == WRIT_OWNER_DELIVERY_REFUSED) {
+        close_worker_input(s, index);
+        errno = EACCES;
+        return -1;
+    }
+    if (sample.kind != WRIT_CLOCK_READING || reply.delivery_worker != binding.worker ||
+        !same_input(reply.delivery_input, input)) {
+        errno = EPROTO;
+        return fail_stop(s);
+    }
+    return send_input(s, index, source, length, sample);
+}
+
+static ssize_t sealed_input_length(int source)
+{
+    int seals = fcntl(source, F_GET_SEALS);
+    if (seals < 0) return -1;
+    const int required = F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK;
+    if ((seals & required) != required) { errno = EACCES; return -1; }
+    struct stat st;
+    if (fstat(source, &st)) return -1;
+    if (!S_ISREG(st.st_mode) || st.st_size <= 0 || st.st_size > WRIT_OWNER_INPUT_MAX) {
+        errno = EINVAL;
+        return -1;
+    }
+    return st.st_size;
+}
+
+int writ_supervisor_deliver_input(struct writ_supervisor *s, uint32_t worker, uint32_t session,
+                                  struct writ_worker_input_ref input, int source)
+{
+    if (!s->provisioned || s->contained) { errno = EPERM; return -1; }
+    size_t i = 0;
+    while (i < s->workers && s->worker[i].worker != worker) ++i;
+    if (i == s->workers || s->worker[i].input_sender < 0) { errno = ENOENT; return -1; }
+    const struct writ_worker_activation binding = s->worker[i].activation;
+    const struct writ_worker_input_ref bound = { binding.host, binding.incarnation, binding.slot, binding.generation };
+    if (session != binding.session || !same_input(input, bound)) { errno = ESTALE; return -1; }
+    /* Pin the open file description for the complete snapshot read. */
+    int retained = fcntl(source, F_DUPFD_CLOEXEC, 3);
+    if (retained < 0) return -1;
+    ssize_t length = sealed_input_length(retained);
+    int result = length < 0 ? -1 : deliver_file(s, i, retained, (size_t)length, input);
+    int saved = errno;
+    close(retained);
+    errno = saved;
+    return result;
+}
+
 static int release_worker_exec(struct writ_supervisor *s, uint32_t worker, int listener, uint64_t request,
                                int64_t started, int *policy_contained, struct writ_worker_activation *activation)
 {
@@ -1528,6 +1728,7 @@ static int wait_group_empty(int fd, int64_t started)
 static int contain_workers(struct writ_supervisor *s)
 {
     s->worker_shutdown_started = 1;
+    for (size_t i = 0; i < s->workers; ++i) close_worker_input(s, i);
     int failed = 0;
     if (s->worker_group_kill >= 0 && write(s->worker_group_kill, "1", 1) != 1) failed = 1;
     for (size_t i = 0; i < s->workers; ++i)

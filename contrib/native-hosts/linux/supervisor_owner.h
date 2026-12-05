@@ -9,7 +9,9 @@
    interpreter. A valid CONTROL containment directive stops all registered
    worker processes through their retained pidfds before success. A DRAIN
    still applies the returned StopEffects to their exact registrations.
-   Any other effect, an unregistered worker, a malformed or
+   DELIVER sends a sealed input snapshot to the exact worker's dedicated
+   receive-only endpoint on the matching INPUT_DELIVERY reply.
+   An unsupported effect, an unregistered worker, a malformed or
    out-of-sequence reply, or an interpreter failure is fail-stop: the driver
    marks itself failed and contained, kills the interpreter and attempts
    shutdown of its registered workers once using the retained pidfds. It
@@ -20,9 +22,8 @@
    Provisioning: the interpreter starts with no role map. The first call must
    be writ_supervisor_provision, which forwards one protected configuration
    file's fstat facts and bytes; Bend decides whether the file is protected
-   and the record acceptable. Through this API workers are registered only
-   by writ_supervisor_launch_worker, as the supervisor starts them, and only
-   after PROVISIONED; the struct's fields are not an enforcement boundary.
+   and the record acceptable. The worker launch calls register pidfds as
+   this supervisor starts its own workers after PROVISIONED.
    Likewise a channel role index names only a process the supervisor
    started with writ_supervisor_launch_role after Bend admitted that index
    and the program's digest against the record's pin (ROLE_ADMITTED); the
@@ -30,8 +31,8 @@
    caller-supplied one.
    Not established here: an authenticated operator (file ownership and mode
    are local facts), an installed issuer (the issuer the interpreter retains
-   comes from its provisioning module; the only one is a synthetic test
-   module), alignment of the host clock with the issuer's time base, restart
+   comes from its provisioning module; existing modules supply test data),
+   alignment of the host clock with the issuer's time base, restart
    continuity, monitor frames from a broker (LINUXSUP1 FRAME is not sent by
    this driver), and host qualification. */
 #ifndef WRIT_SUPERVISOR_OWNER_H
@@ -46,6 +47,7 @@
 
 #define WRIT_OWNER_WORKERS 8
 #define WRIT_OWNER_STOPS 8
+#define WRIT_OWNER_INPUT_MAX 4096
 /* "LINUXSUP1\tCONTROL\t" + four U32 fields + payload hex + LF. */
 #define WRIT_OWNER_FRAME_CAP (64u + 2u * WRIT_CHANNEL_PAYLOAD_MAX)
 /* The largest role program the driver copies and hashes. */
@@ -92,7 +94,13 @@ enum writ_owner_outcome {
     WRIT_OWNER_ROLE_ADMITTED,
     WRIT_OWNER_ROLE_REFUSED,
     WRIT_OWNER_CLOCK_CURRENT,
-    WRIT_OWNER_WORKER_ADMITTED
+    WRIT_OWNER_WORKER_ADMITTED,
+    WRIT_OWNER_INPUT_DELIVERY,
+    WRIT_OWNER_DELIVERY_REFUSED
+};
+
+struct writ_worker_input_ref {
+    uint32_t host, incarnation, slot, generation;
 };
 
 struct writ_worker_activation {
@@ -106,6 +114,8 @@ struct writ_owner_reply {
     size_t stops;                      /* StopEffects returned, in order */
     uint32_t stop[WRIT_OWNER_STOPS];
     struct writ_worker_activation activation; /* only WORKER_ADMITTED */
+    uint32_t delivery_worker;                 /* only INPUT_DELIVERY */
+    struct writ_worker_input_ref delivery_input;
 };
 
 struct writ_supervisor {
@@ -124,6 +134,7 @@ struct writ_supervisor {
     struct {
         uint32_t worker;
         int pidfd, owned;
+        int input_sender;
         struct writ_worker_activation activation; /* retained after dedicated startup confirmation */
     } worker[WRIT_OWNER_WORKERS];
     struct writ_roles roles;           /* role processes this supervisor launched */
@@ -235,6 +246,21 @@ int writ_supervisor_set_worker_program(struct writ_supervisor *s, int dirfd, con
    for the caller to reap. Bend still decides the recorded stop effects. */
 int writ_supervisor_launch_worker(struct writ_supervisor *s, uint32_t worker, const char *path,
                                   char *const argv[], char *const envp[], pid_t *pid);
+
+/* Dedicated launch with a receive-only input endpoint on fd 0. It starts
+   empty. The supervisor retains the only writer until handoff or shutdown. */
+int writ_supervisor_launch_input_worker(struct writ_supervisor *s, uint32_t worker,
+                                       char *const argv[], char *const envp[], pid_t *pid);
+
+/* The serialized trusted broker resolves `input` on the receipt's session
+   to the actual sealed regular file `source`. The file must have WRITE,
+   GROW and SHRINK seals and contain 1..WRIT_OWNER_INPUT_MAX bytes. On a
+   fresh exact Bend effect, send the complete snapshot as one packet to
+   the bound worker, then close its endpoint. The caller owns `source`.
+   A local input error leaves handoff open. Bend refusal closes the input.
+   A transport error or lost handoff after consumption triggers fail-stop. */
+int writ_supervisor_deliver_input(struct writ_supervisor *s, uint32_t worker, uint32_t session,
+                                  struct writ_worker_input_ref input, int source);
 
 /* Asks Bend whether the program `name` (resolved beneath `dirfd`) may be
    started as channel role `index`, and starts it only on ROLE_ADMITTED.

@@ -1,13 +1,10 @@
 # Linux host trust inventory (add-linux-host)
 
-Status: this tree contains a model-tested Bend adapter for the direct Linux
-target. It does not include a protected-worker native broker or launcher.
-Partial WIP sources exist only on the separate `lane/linux-host` branch and
-are not qualified. The [plan](../../docs/superpowers/plans/2026-11-05-linux-host.md)
-still requires native identity, confinement and failure evidence. Protected
-execution is unavailable for this profile (LH-001). Existing native
-WritFS public-canary evidence covers a separate, bounded contribution; it
-does not qualify this adapter.
+Status: this tree contains a tested Bend adapter and a native Linux supervisor
+with bounded lifecycle, containment and input handoff evidence. The
+[local supervisor profile](../../openspec/changes/add-linux-host/local-supervisor-profile.md)
+records the remaining authenticated broker, production authority and recovery
+requirements for LH-001.
 
 This file lists Linux host model and binding code. The Bend monitor composes
 shared policy transitions and adds host-specific checks; it is not a second
@@ -22,7 +19,10 @@ grants, accounting rules or an alternate release decision.
 
 | File | Role | Run by |
 | --- | --- | --- |
-| `hosts/linux/monitor/LinuxHost.bend` | Linux monitor, fact translators, launch credential retention and shared-transition dispatch. Its separate synthetic Rendezvous owner retains issuer/selection/Frontend lineage, applies current checks and returns sticky containment plus exact shared drain effects. | imported by model tests; no native consumer of the joint variant exists |
+| `hosts/linux/monitor/LinuxHost.bend` | Linux monitor, fact translators, launch credential retention and shared-transition dispatch. Its separate synthetic Rendezvous owner retains issuer/selection/Frontend lineage, applies current checks and returns sticky containment plus exact shared drain effects. | imported by model and native supervisor fixtures |
+| `hosts/linux/monitor/SupervisorWire.bend` | Private-pipe protocol, retained input effect and handoff decision | compiled to JavaScript for the native supervisor |
+| `hosts/linux/monitor/SupervisorInputDriverModule.bend` | Synthetic Barrier provisioning for native input tests | privileged Fedora fixture |
+| `contrib/native-hosts/linux/supervisor_owner.c` | Owns pidfds and one-way input sockets, snapshots the sealed object supplied by the trusted broker, and sends bytes after a correlated Bend reply | native supervisor |
 | `hosts/linux/monitor/LinuxJointAuthority.bend` | Synthetic retained Rendezvous-owner records and pure projection, lineage and capacity checks; no effect transition | imported by the monitor and joint-owner tests |
 | `hosts/linux/monitor/LinuxJointOwnerTests.bend` | Synthetic selected-worker issue, delivery, reader currency, containment and actual stop-drain controls | `Tests.bend` as `LinuxJointOwner` |
 | `hosts/linux/monitor/LinuxHostTests.bend` | Model tests on SYNTHETIC broker facts, and the replay of the 37 portable-host conformance vectors through a Linux adapter fixture | `Tests.bend` as `LinuxHost` |
@@ -31,10 +31,8 @@ grants, accounting rules or an alternate release decision.
 | `HostAdmissionCurrentTests.bend` | Shared synthetic admission and Linux/HostHandoff direct-guard checks | `Tests.bend` as `HostAdmissionCurrent` |
 | `hosts/linux/monitor/LinuxClockTests.bend` | Synthetic trusted-sample watermark, poison, cleanup and guarded-branch checks | `Tests.bend` as `LinuxClock` |
 
-No C, JavaScript, or other native file is in `hosts/linux/`. This tree does
-not include the separate branch’s unfinished protected-worker broker or
-launcher. The existing `contrib/native-hosts/linux/` sources implement the
-distinct public WritFS canary and have their own native inventory and evidence.
+Native bindings are in `contrib/native-hosts/linux/`, alongside the separate
+public WritFS canary and its own inventory and evidence.
 
 The shared `open_session_result` exposes the session returned by the same
 identity transition. Linux Launch returns that value in memory as `Opened`;
@@ -80,7 +78,8 @@ failure behavior. Those public records and subjectless read/write grants do not
 prove one current issuer or subject; a real owner must establish and serialize
 that provenance. LinuxHost's read-only Checked/Granted result still does not
 perform this live admission check and must never be treated as a release permit.
-No current native consumer, host clock, FUSE gate or full bridge is established.
+The native input driver consumes only the joint procedure's exact effect.
+Its synthetic issuer fixtures use a scripted clock.
 The additional registry, Frontend and Transfer traversals have no new explicit
 size cap; real owners must bound snapshot processing without silently dropping
 records, and no unlimited-resource claim is made.
