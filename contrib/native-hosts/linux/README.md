@@ -177,8 +177,10 @@ The private outbox can store the complete record beside an 8 MiB artifact
 in one file. Only the trusted publication monitor should supply its record
 bytes and artifact digest. After an interrupted install, read the current
 outbox to obtain a synced observation. The returned cookie identifies the
-whole local file and its storage generation. Recovery still requires the
-authenticated record codec and independent authority witness.
+whole local file and its storage generation. The Bend publication record
+codec now supplies a canonical format for those record bytes. The monitor
+still needs to authenticate recovered records against an independent
+authority witness. [Record codec](../../../PublicationRecordCodec.bend)
 
 Host events record the observed kernel identity, actor match, operation, handle,
 status and fixed reason code. They contain no raw filename or payload. Their

@@ -8,7 +8,7 @@ is not qualified on a native host. The shared protocol in
 
 | Requirement | Implemented model evidence | Native acceptance still needed |
 | --- | --- | --- |
-| DP-001 Durable before visibility | Preparation emits only conditional Persist; original host/session/ledger remain current; exact durable record plus witness admits one Deliver; missing witness and unknown outcome emit none | Canonical bounded record codec, authenticated atomic storage of payload/policy/session/ledger/replay/audit, actual crash and failed-append tests |
+| DP-001 Durable before visibility | Preparation emits only conditional Persist; original host/session/ledger remain current; exact durable record plus witness admits one Deliver; missing witness and unknown outcome emit none | Authenticate and wire the bounded record codec and atomic outbox into the monitor, then verify crash behavior through delivery |
 | DP-002 Current revisions | Existing live host/capability gate reused once; waiting and uncertain states block concurrent preparation; changed head on absence requires reconciliation | Global serialized CAS including every authority mutation, concurrent independent monitor attempts |
 | DP-003 Commit/revocation order | Revoked registry rejected before preparation; post-commit retry uses stored result and never reauthorizes | Real revocation/store race; current protocol blocks head changes until authoritative reconciliation, which remains unimplemented |
 | DP-004 Exact recovery | Record equality binds complete plan/output policy, label, backend, artifact/locator, sink identity/generation, next session/ledger, host replay projection and event/policy; substitutions rejected at confirmation, private receiver reconciliation and acknowledgement; cold restore requires an empty newer host incarnation | Authenticated reload with no caller-controlled record, artifact re-opening/sealing, actual cross-process recovery |
@@ -16,6 +16,25 @@ is not qualified on a native host. The shared protocol in
 | DP-006 Inherited policy | Full origin rules and audit influences retained and compared; stripped origins, changed labels or audit policy rejected | Inseparable payload/policy storage and protected copy/rename/reload |
 | DP-007 Rollback resistance | Stale, missing, inconsistent or newer independent witness blocks local recovery; same revision/different digest refused; unknown cannot become fresh authorization | Independent current witness custody, authenticated hash chain, backup restoration, witness loss and compromise tests |
 | DP-008 Unsupported sinks | Unsupported contract, wrong backend or unregistered receiver refused | Versioned, administrator-owned registration and verification of each real receiver contract |
+
+The version 1 publication codec writes the complete typed record using
+little-endian words and explicit variant tags. Its bounds are 64 KiB of
+metadata, 512 entries per list, 32 levels of label policy and 48-bit natural
+numbers. Artifact bytes remain in the outbox payload. The codec fixture
+round-trips a record emitted by `DurablePublication.prepare`, checks that
+re-encoding returns the same bytes, and uses the decoded record for
+confirmation and cold restore. Mutations cover origin payments and approved
+code, balances, spent receipts, host replay state, labels and audit policy.
+The same codec checks passed with generated JavaScript and generated native C,
+including the native suite on Alpine with Linux 6.18.54.
+[Codec](../../PublicationRecordCodec.bend) · [Tests](../../PublicationRecordCodecTests.bend)
+
+A cross-process integration probe prepared a synthetic publication with the
+actual SHA-256 of an 8 MiB-plus-17-byte artifact. Generated Bend JavaScript
+encoded the prepared record, the native Linux outbox stored and reopened
+the bytes and restored the matching sealed artifact, and Bend confirmed and
+cold-restored the decoded record with a fixture witness. The fixture stops
+before external publishing.
 
 The Linux outbox implements the private file operations for DP-001, DP-002,
 DP-004 and DP-006. Its fixture writes an opaque record and **8 MiB plus 17 bytes** of
@@ -36,9 +55,9 @@ run it with `TMPDIR` on the filesystem under test.
 The fixture uses opaque record bytes and native process loss. It covers
 neither a power cut nor authentication of a Bend publication record.
 The file layer's cookie supports local comparison and includes both
-record and artifact bytes. Authority still depends on the canonical record
-codec, independent witness, end-to-end monitor serialization, and a verified
-receiver contract. No task box is promoted by the file-layer evidence.
+record and artifact bytes. Authority still depends on connecting the codec to the monitor,
+authenticating the independent witness, serializing every authority
+mutation, and verifying the receiver contract. No task box is promoted by the file-layer evidence.
 
 Five ordinary laws cover the actual resolve/prepare/retry/restore entry points:
 `durable_unknown_emits_nothing`, `durable_unknown_preserves_current`,

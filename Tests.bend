@@ -55,6 +55,7 @@ import ./IssuanceTests.bend as Issuance
 import ./IssuanceBoundaryTests.bend as IssuanceBoundary
 import ./AuditTests.bend as Audit
 import ./DurablePublicationTests.bend as DurablePublication
+import ./PublicationRecordCodecTests.bend as PublicationRecordCodec
 import ./RendezvousTests.bend as Rendezvous
 import ./RendezvousBoundaryTests.bend as RendezvousBoundary
 import ./PropertyTests.bend as Properties
@@ -133,6 +134,7 @@ def main() -> IO(Unit):
     IssuanceBoundary.main()
     Audit.main()
     DurablePublication.main()
+    PublicationRecordCodec.main()
     Rendezvous.main()
     RendezvousBoundary.main()
     Properties.main()
