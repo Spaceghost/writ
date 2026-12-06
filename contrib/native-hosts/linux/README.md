@@ -217,14 +217,12 @@ reader authority, graph, ledger, witness and receiver registration. Its
 clock callback samples the same clock as the supervisor during preparation.
 The profile and generated policy are trusted bootstrap inputs.
 
-The private outbox can store the complete record beside an 8 MiB artifact
-in one file. Only the trusted publication monitor should supply its record
-bytes and artifact digest. After an interrupted install, read the current
-outbox to obtain a synced observation. The returned cookie identifies the
-whole local file and its storage generation. The Bend publication record
-codec now supplies a canonical format for those record bytes. The monitor
-still needs to authenticate recovered records against an independent
-authority witness. [Record codec](../../../PublicationRecordCodec.bend)
+The private outbox stores the complete canonical record beside its sealed
+artifact in one file. A candidate file preserves the last witnessed current
+file until its successor is confirmed. Each observation syncs the directory
+and returns a cookie over the complete file and its storage generation.
+The monitor authenticates recovered records against an independent witness.
+[Record codec](../../../PublicationRecordCodec.bend)
 
 ### Publication witness runner
 
@@ -282,21 +280,22 @@ as `ReaderCaller`. Bend re-resolves that descriptor, checks its rights and
 requires the exact same plan before the final capability commit. At bootstrap
 the monitor provides
 the pinned genesis head and an empty outbox. For a successor it provides the
-previous acknowledged state. The helper's outbox-only `snapshot` operation
-prefixes the observed record frame with the 32-byte storage cookie.
-`replace` takes that cookie before the artifact digest and record, and
-compares it atomically. The receiver still uses create-only effects. Writ
-asks the witness to advance only after the outbox is durable, then checks
-a fresh observation before resuming delivery. When an outcome is uncertain,
-the monitor must reconcile it before admitting more work.
+previous acknowledged state. The helper's `snapshot` and `candidate`
+observations prefix the record frame with the 32-byte storage cookie.
+`stage` takes the optional current cookie before the digest and record.
+Writ asks the witness to advance after staging is durable, then checks
+a fresh observation. `promote` compares both cookies and atomically
+replaces current with the witnessed candidate before the create-only
+receiver effect.
 
 `resumePublication` needs a trusted fresh host and a pinned witness anchor
-and observation transport. It verifies the stored record before resolving
-a registered receiver slot. It obtains a new challenge response before the
-receiver effect. A successful recovery returns the sender's acknowledged
-state in memory. The durable receiver slot supports the same acknowledgement
-after another restart. Absent or unconfirmed records cannot resume delivery,
-and a refusal by itself grants no authority to start new work.
+and observation transport. It matches the signed head to the exact
+candidate or current record. If the head matches the candidate, recovery
+promotes it. If it matches current while a candidate is still present,
+recovery returns the acknowledged current result with
+`pendingReconciliation` and preserves the candidate. The writer refuses
+new work while that file remains. Recovery obtains another challenge
+response before the receiver effect and never advances the witness.
 
 Build `$(OUT)/writ-publication-slot` and `$(OUT)/writ-witness-store`. Generate
 `.mjs` modules from `PublicationReceiver.bend`, `PublicationRecovery.bend`,

@@ -1,8 +1,8 @@
 // One live transaction from the trusted, serialized monitor. Native code
 // handles only the sealed descriptor and compare-and-swap. Bend prepares and
 // confirms authorization. The witness transport has authenticated methods.
-import { discardPublication, readOutboxSnapshot, persistOutbox } from './publication-slot.mjs';
-import { finishPublication, list, observePublication } from './publication-recovery.mjs';
+import { discardPublication, promoteOutbox, readOutboxCandidate, readOutboxSnapshot, stageOutbox } from './publication-slot.mjs';
+import { finishPublication, list, observePublication, recordOption } from './publication-recovery.mjs';
 
 function recordBytes(value) {
   const bytes = Buffer.alloc(65536);
@@ -23,19 +23,20 @@ function recordBytes(value) {
 // before the monitor admits new work.
 function performPublication(binding, artifact, prepare) {
   const { commit, outbox, witness } = binding;
+  if (readOutboxCandidate(outbox)) throw Error('publication candidate requires reconciliation');
   const existing = readOutboxSnapshot(outbox);
-  const stored = existing ? { $: 'Some', value: list(existing.record) } : { $: 'None' };
   const first = observePublication(witness, outbox.parseCode);
-  const pending = prepare(stored, first.request, list(first.response));
+  const pending = prepare(recordOption(existing), first.request, list(first.response));
   if (pending.$ === 'Refused') return null;
   if (pending.$ !== 'Persist') throw Error('publication authority requires reconciliation');
 
   const record = recordBytes(pending.record);
-  persistOutbox(outbox, { cookie: existing?.cookie, digest: pending.digest, record }, artifact);
+  const candidate = stageOutbox(outbox, { cookie: existing?.cookie, digest: pending.digest, record }, artifact);
   witness.advance(record);
   const second = observePublication(witness, outbox.parseCode);
   const confirmed = commit.confirm(pending.state, second.request, list(second.response), list(record));
   if (confirmed.$ !== 'Resume') throw Error('publication commit could not be confirmed');
+  promoteOutbox(outbox, existing?.cookie, candidate);
 
   const result = finishPublication(binding, confirmed, record);
   if (!result) throw Error('publication delivery requires reconciliation');

@@ -2,10 +2,14 @@
 // anchor and transport, a fresh host state, and the receiver registration.
 // No process, capability or source fd from the old host is reused.
 import { randomBytes } from 'node:crypto';
-import { readPublicationRecord, recoverToSlot } from './publication-slot.mjs';
+import { promoteOutbox, readOutboxCandidate, readOutboxSnapshot, recoverToSlot } from './publication-slot.mjs';
 
 export function list(bytes) {
   return bytes.reduceRight((tail, head) => ({ $: 'Con', head, tail }), { $: 'Nil' });
+}
+
+export function recordOption(snapshot) {
+  return snapshot ? { $: 'Some', value: list(snapshot.record) } : { $: 'None' };
 }
 
 export function observePublication(witness, parseCode) {
@@ -20,13 +24,20 @@ export function observePublication(witness, parseCode) {
 // A missing or unwitnessed outbox cannot resume a delivery. A durable receiver
 // receipt is checked in Bend before returning the acknowledged state.
 export function resumePublication({ recovery, receiver, outbox, witness, freshHost, slotFor }) {
-  const record = readPublicationRecord(outbox);
-  if (!record) return null;
-
+  const current = readOutboxSnapshot(outbox);
+  const candidate = readOutboxCandidate(outbox);
+  if (!current && !candidate) return null;
   const first = observePublication(witness, outbox.parseCode);
-  const resumed = recovery.resume(freshHost, first.request, list(first.response), list(record));
-  if (resumed.$ !== 'Resume') return null;
-  return finishPublication({ recovery, receiver, outbox, witness, slotFor }, resumed, record);
+  const selected = recovery.select(freshHost, first.request, list(first.response),
+    recordOption(current), recordOption(candidate));
+  const binding = { recovery, receiver, outbox, witness, slotFor };
+  if (selected.$ === 'FromCandidate') {
+    promoteOutbox(outbox, current?.cookie, candidate.cookie);
+    return finishPublication(binding, selected.recovery, candidate.record);
+  }
+  if (selected.$ !== 'FromCurrent') return null;
+  const result = finishPublication(binding, selected.recovery, current.record);
+  return result && candidate ? { ...result, pendingReconciliation: true } : result;
 }
 
 export function finishPublication({ recovery, receiver, outbox, witness, slotFor }, resumed, record) {

@@ -118,9 +118,9 @@ static int complete_artifact(struct writ_sha256 *artifact, const unsigned char e
     return -1;
 }
 
-static int read_current(int directory, struct writ_outbox_snapshot *snapshot)
+static int read_slot(int directory, const char *name, struct writ_outbox_snapshot *snapshot)
 {
-    int file = openat(directory, "current", O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    int file = openat(directory, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (file < 0) return errno == ENOENT ? 0 : -1;
     struct stat st;
     if (fstat(file, &st)) return close_with_status(file, -1);
@@ -157,13 +157,13 @@ static int read_current(int directory, struct writ_outbox_snapshot *snapshot)
     return 1;
 }
 
-int writ_outbox_read(int dirfd, struct writ_outbox_snapshot *snapshot)
+static int observe(int dirfd, const char *name, struct writ_outbox_snapshot *snapshot)
 {
     if (!snapshot) { errno = EINVAL; return -1; }
     int directory = lock_directory(dirfd);
     if (directory < 0) return -1;
     struct writ_outbox_snapshot found;
-    int status = read_current(directory, &found);
+    int status = read_slot(directory, name, &found);
     /* A previous process may have crashed just after rename. Persist the
        directory before reporting the observed name or its absence. */
     if (status >= 0 && fsync(directory)) {
@@ -172,6 +172,16 @@ int writ_outbox_read(int dirfd, struct writ_outbox_snapshot *snapshot)
     }
     if (status == 1) *snapshot = found;
     return close_with_status(directory, status);
+}
+
+int writ_outbox_read(int dirfd, struct writ_outbox_snapshot *snapshot)
+{
+    return observe(dirfd, "current", snapshot);
+}
+
+int writ_outbox_read_candidate(int dirfd, struct writ_outbox_snapshot *snapshot)
+{
+    return observe(dirfd, "candidate", snapshot);
 }
 
 static int build_pending(int file, uint64_t generation, const void *record, size_t length,
@@ -197,10 +207,24 @@ static int build_pending(int file, uint64_t generation, const void *record, size
     return 0;
 }
 
-int writ_outbox_install(int dirfd, const unsigned char expected[32], const void *record, size_t record_length,
-                        int artifact, const unsigned char artifact_digest[32], unsigned char cookie[32])
+static int compare_slot(int directory, const char *name, const unsigned char expected[32], uint64_t *generation)
 {
-    if (!record || !record_length || !artifact_digest || !cookie) { errno = EINVAL; return -1; }
+    struct writ_outbox_snapshot found;
+    int status = read_slot(directory, name, &found);
+    if (status < 0) return -1;
+    if (!status) {
+        *generation = 0;
+        return expected ? 0 : 1;
+    }
+    close(found.file);
+    *generation = found.generation;
+    return expected && !memcmp(found.cookie, expected, 32);
+}
+
+static int store(int dirfd, const char *name, const unsigned char expected[32], const void *record,
+                 size_t record_length, int artifact, const unsigned char digest[32], unsigned char cookie[32])
+{
+    if (!record || !record_length || !digest || !cookie) { errno = EINVAL; return -1; }
     int seals = fcntl(artifact, F_GET_SEALS);
     const int required = F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK;
     if (seals < 0) return -1;
@@ -213,26 +237,26 @@ int writ_outbox_install(int dirfd, const unsigned char expected[32], const void 
 
     int directory = lock_directory(dirfd);
     if (directory < 0) return -1;
-    struct writ_outbox_snapshot current;
-    int status = read_current(directory, &current);
-    if (status < 0) return close_with_status(directory, -1);
-    if (status == 1) close(current.file);
-    if ((status == 0 && expected) || (status == 1 && (!expected || memcmp(expected, current.cookie, 32))))
+    /* A cooperating writer must reconcile the candidate before any write. */
+    struct stat candidate;
+    if (!fstatat(directory, "candidate", &candidate, AT_SYMLINK_NOFOLLOW))
         return close_with_status(directory, 0);
-    uint64_t parent = status ? current.generation : 0;
+    if (errno != ENOENT) return close_with_status(directory, -1);
+    uint64_t parent;
+    int status = compare_slot(directory, "current", expected, &parent);
+    if (status != 1) return close_with_status(directory, status);
     if (parent == UINT64_MAX) { errno = EOVERFLOW; return close_with_status(directory, -1); }
 
-    /* Only an abandoned workspace file can exist here under this lock.
-       Recovery always starts from current. */
+    /* Pending is only a workspace file. Recovery observes current and candidate. */
     if (unlinkat(directory, "pending", 0) && errno != ENOENT) return close_with_status(directory, -1);
     int pending = openat(directory, "pending", O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
     if (pending < 0) return close_with_status(directory, -1);
     unsigned char next[32];
     status = build_pending(pending, parent + 1, record, record_length, artifact,
-                           (uint64_t)st.st_size, artifact_digest, next);
+                           (uint64_t)st.st_size, digest, next);
     if (status) close_with_status(pending, status);
     else if (close(pending)) status = -1;
-    if (status || renameat(directory, "pending", directory, "current")) {
+    if (status || renameat(directory, "pending", directory, name)) {
         int saved = errno;
         (void)unlinkat(directory, "pending", 0);
         errno = saved;
@@ -240,6 +264,35 @@ int writ_outbox_install(int dirfd, const unsigned char expected[32], const void 
     }
     if (fsync(directory)) return close_with_status(directory, -1);
     memcpy(cookie, next, sizeof next);
+    return close_with_status(directory, 1);
+}
+
+int writ_outbox_install(int dirfd, const unsigned char expected[32], const void *record, size_t record_length,
+                        int artifact, const unsigned char digest[32], unsigned char cookie[32])
+{
+    return store(dirfd, "current", expected, record, record_length, artifact, digest, cookie);
+}
+
+int writ_outbox_stage(int dirfd, const unsigned char expected[32], const void *record, size_t record_length,
+                      int artifact, const unsigned char digest[32], unsigned char cookie[32])
+{
+    return store(dirfd, "candidate", expected, record, record_length, artifact, digest, cookie);
+}
+
+int writ_outbox_promote(int dirfd, const unsigned char expected[32], const unsigned char candidate[32])
+{
+    if (!candidate) { errno = EINVAL; return -1; }
+    int directory = lock_directory(dirfd);
+    if (directory < 0) return -1;
+    uint64_t current_generation, candidate_generation;
+    int status = compare_slot(directory, "current", expected, &current_generation);
+    if (status != 1) return close_with_status(directory, status);
+    status = compare_slot(directory, "candidate", candidate, &candidate_generation);
+    if (status != 1) return close_with_status(directory, status);
+    if (current_generation == UINT64_MAX || candidate_generation != current_generation + 1)
+        return close_with_status(directory, 0);
+    if (renameat(directory, "candidate", directory, "current") || fsync(directory))
+        return close_with_status(directory, -1);
     return close_with_status(directory, 1);
 }
 

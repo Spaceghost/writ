@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { closeSync, copyFileSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { deliverToSlot, restoreFromSlot } from './publication-slot.mjs';
+import { deliverToSlot, readOutboxCandidate, readOutboxSnapshot, restoreFromSlot, stageOutbox } from './publication-slot.mjs';
 import { resumePublication } from './publication-recovery.mjs';
 import { commitPublication, commitSupervisorPublication } from './publication-commit.mjs';
 
@@ -99,11 +99,12 @@ function witness(operation, input, directory = witnessFd, identity = store) {
     input, directory, signingKey);
 }
 
-function checkLiveCommit() {
-  const folders = ['live-outbox', 'live-witness', 'live-receiver'].map(name => join(workspace, name));
+function checkLiveCommit(interruption) {
+  const prefix = interruption ?? 'live';
+  const folders = ['outbox', 'witness', 'receiver'].map(name => join(workspace, `${prefix}-${name}`));
   for (const folder of folders) mkdirSync(folder, { mode: 0o700 });
   const [sender, signer, recipient] = folders.map(folder => openSync(folder, 'r'));
-  const liveOutput = openSync(join(workspace, 'live-staging'), 'wx+', 0o600);
+  const liveOutput = openSync(join(workspace, `${prefix}-readback`), 'wx+', 0o600);
   const liveStore = randomBytes(32);
   const invoke = (operation, bytes) => witness(operation, bytes, signer, liveStore);
   const live = {
@@ -112,10 +113,13 @@ function checkLiveCommit() {
       anchor: { ...anchor, store: authority.parse_code(list(liveStore)).value },
       observe: bytes => invoke('observe', bytes),
       advance(bytes) {
-        assert.deepEqual(run(slotHelper, ['observe'], Buffer.alloc(0), sender), Buffer.concat([sha, bytes]));
+        assert.deepEqual(readOutboxCandidate(live.outbox)?.record, bytes);
+        assert.equal(readOutboxSnapshot(live.outbox), null);
         const empty = spawnSync(slotHelper, ['observe'], { stdio: ['ignore', 'pipe', 'pipe', recipient] });
         assert.equal(empty.status, 3);
+        if (interruption === 'before-witness') throw Error('interrupted before witness advance');
         invoke('advance', bytes);
+        if (interruption === 'after-witness') throw Error('interrupted after witness advance');
       },
     },
     slotFor(key) {
@@ -132,7 +136,25 @@ function checkLiveCommit() {
       ref: model['HostPrimitivesTests:root_ref']() };
     const wrongCaller = { ...reader, session: model['HostPrimitivesTests:session_worker']() };
     assert.equal(commitPublication(live, liveSnapshot, liveInput, beginning, artifact, wrongCaller), null);
-    const result = commitPublication(live, liveSnapshot, liveInput, beginning, artifact, reader);
+    let result;
+    if (interruption) {
+      assert.throws(() => commitPublication(live, liveSnapshot, liveInput, beginning, artifact, reader), /interrupted/);
+      assert.equal(readOutboxSnapshot(live.outbox), null);
+      assert.deepEqual(readOutboxCandidate(live.outbox).record, record);
+      result = resumePublication(live);
+      if (interruption === 'before-witness') {
+        assert.equal(result, null);
+        assert.equal(spawnSync(slotHelper, ['observe'], { stdio: ['ignore', 'pipe', 'pipe', recipient] }).status, 3);
+        assert.throws(() => commitPublication(live, liveSnapshot, liveInput, beginning, artifact, reader),
+          /candidate requires reconciliation/);
+        console.log('PASS: an unwitnessed candidate survives restart without reaching the receiver');
+        return;
+      }
+      assert.equal(readOutboxCandidate(live.outbox), null);
+      console.log('PASS: restart promotes and delivers the exact witnessed candidate');
+    } else {
+      result = commitPublication(live, liveSnapshot, liveInput, beginning, artifact, reader);
+    }
     assert.equal(result.state.$, 'Acknowledged');
     assert.deepEqual(run(slotHelper, ['observe'], Buffer.alloc(0), recipient), Buffer.concat([sha, record]));
     assert.throws(() => commitPublication(live, liveSnapshot, liveInput, beginning, artifact), /requires reconciliation/);
@@ -164,6 +186,23 @@ function checkLiveCommit() {
     const replaced = run(slotHelper, ['snapshot'], Buffer.alloc(0), sender);
     assert.notDeepEqual(replaced.subarray(0, 32), snapshot.subarray(0, 32));
     assert.deepEqual(replaced.subarray(32), snapshot.subarray(32));
+    // A canonical local candidate naming the witnessed head as its parent
+    // must leave the acknowledged record recoverable.
+    const unwitnessed = buffer(model['PublicationRecordCodec:encode']({
+      ...prepared, parent: result.state.current.head,
+    }));
+    const digest = receiver.digest_bytes(prepared.recovery.sealed);
+    assert.equal(digest.$, 'Some');
+    const cookie = stageOutbox(live.outbox, {
+      cookie: replaced.subarray(0, 32), digest: digest.value, record: unwitnessed,
+    }, artifact);
+    const restored = resumePublication(live);
+    assert.equal(restored.state.$, 'Acknowledged');
+    assert.equal(restored.pendingReconciliation, true);
+    assert.deepEqual(readOutboxCandidate(live.outbox).cookie, cookie);
+    assert.deepEqual(readOutboxSnapshot(live.outbox).record, record);
+    assert.throws(() => commitPublication(live, acknowledgedSnapshot, liveInput, previous, artifact, reader),
+      /candidate requires reconciliation/);
     console.log(`PASS: live admission persisted ${size} bytes before witness advance and read them back after receiver acknowledgement`);
   } finally {
     for (const fd of [sender, signer, recipient, liveOutput]) closeSync(fd);
@@ -272,12 +311,15 @@ async function checkPublicationRelay() {
         }
         continue;
       }
-      const stored = run(slotHelper, ['observe'], Buffer.alloc(0), sender);
-      assert.deepEqual(stored.subarray(0, 32), sha);
       if (outcome === 'uncertain') {
+        const outbox = { ...binding, directory: sender };
+        assert.equal(readOutboxSnapshot(outbox), null);
+        assert.deepEqual(readOutboxCandidate(outbox).digest, sha);
         assert.equal(spawnSync(slotHelper, ['observe'], { stdio: ['ignore', 'pipe', 'pipe', recipient] }).status, 3);
         continue;
       }
+      const stored = run(slotHelper, ['observe'], Buffer.alloc(0), sender);
+      assert.deepEqual(stored.subarray(0, 32), sha);
       const record = stored.subarray(32);
       const challenge = randomBytes(32);
       const request = { $: 'Awaiting', anchor, challenge: authority.parse_code(list(challenge)).value };
@@ -312,6 +354,8 @@ function query() {
 
 try {
   checkLiveCommit();
+  checkLiveCommit('before-witness');
+  checkLiveCommit('after-witness');
   if (supervisorPath) await checkSupervisorCommit(supervisorPath);
   if (relayHelper) await checkPublicationRelay();
   witness('initialize', genesis);

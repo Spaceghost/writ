@@ -144,6 +144,41 @@ static void concurrent_install(int directory, int artifact, const unsigned char 
     require(winners == 1, "exactly one process installed against the shared cookie");
 }
 
+static void staged_replacement(int dir, int artifact, const unsigned char current_cookie[32])
+{
+    unsigned char candidate_cookie[32], discarded[32], wrong[32] = {0};
+    struct writ_outbox_snapshot current, candidate;
+    require(writ_outbox_stage(dir, current_cookie, record_b, sizeof record_b, artifact, artifact_digest,
+                              candidate_cookie) == 1, "stage second record");
+    require(writ_outbox_stage(dir, current_cookie, record_c, sizeof record_c, artifact, artifact_digest,
+                              discarded) == 0, "an outstanding candidate blocks another stage");
+    require(writ_outbox_read(dir, &current) == 1 && !memcmp(current.cookie, current_cookie, 32) &&
+            writ_outbox_read_candidate(dir, &candidate) == 1 && !memcmp(candidate.cookie, candidate_cookie, 32),
+            "stage preserves the prior current and exact candidate");
+    check_snapshot(current, 4, record_c, sizeof record_c);
+    check_snapshot(candidate, 5, record_b, sizeof record_b);
+    require(writ_outbox_promote(dir, wrong, candidate_cookie) == 0 &&
+            writ_outbox_promote(dir, current_cookie, wrong) == 0,
+            "promotion compares both cookies");
+    require(!close(current.file) && !close(candidate.file), "close stage observations");
+
+    pid_t child = fork();
+    require(child >= 0, "fork promotion crash fixture");
+    if (!child) {
+        fault = AFTER_RENAME;
+        writ_outbox_promote(dir, current_cookie, candidate_cookie);
+        _exit(1);
+    }
+    int status;
+    require(waitpid(child, &status, 0) == child && WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL,
+            "crash after promotion rename");
+    require(writ_outbox_read(dir, &current) == 1 && !memcmp(current.cookie, candidate_cookie, 32) &&
+            writ_outbox_read_candidate(dir, &candidate) == 0, "reopen and sync the promoted generation");
+    check_snapshot(current, 5, record_b, sizeof record_b);
+    require(!close(current.file), "close promoted observation");
+    puts("PASS: candidate preserves the prior generation and promotion survives process loss");
+}
+
 int main(void)
 {
     const char *scratch = getenv("TMPDIR");
@@ -204,6 +239,8 @@ int main(void)
     require(writ_outbox_read(dir, &current) == 1, "read concurrent winner");
     check_snapshot(current, 4, record_c, sizeof record_c);
     puts("PASS: ambiguous sync needs re-observation and concurrent commits get one winner");
+    staged_replacement(dir, artifact, current.cookie);
+    require(!close(current.file) && writ_outbox_read(dir, &current) == 1, "observe promoted record");
 
     int restored = writ_outbox_restore_artifact(&current, artifact_digest);
     require(restored >= 0 && lseek(restored, 0, SEEK_CUR) == 0, "restore sealed artifact at offset zero");
@@ -214,7 +251,7 @@ int main(void)
     require(owned >= 0 && pwrite(owned, "!", 1, current.record_offset) == 1, "alter opaque fixture record");
     require(writ_outbox_install(dir, current.cookie, record_c, sizeof record_c, artifact, artifact_digest, next) == 0,
             "the cookie covers metadata as well as the payload");
-    require(pwrite(owned, record_c, 1, current.record_offset) == 1 &&
+    require(pwrite(owned, record_b, 1, current.record_offset) == 1 &&
             pwrite(owned, "!", 1, current.artifact_offset) == 1 && !close(owned), "alter fixture payload");
     require(writ_outbox_restore_artifact(&current, artifact_digest) < 0 && errno == EBADMSG,
             "corruption after open cannot create an artifact handle");

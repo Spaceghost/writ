@@ -98,8 +98,14 @@ rechecks the admitted record bytes and digest against a pinned outbox
 snapshot, reseals the artifact and creates the receiver slot. The
 8 MiB-plus-17-byte artifact survives retry and read-back on Btrfs and
 Alpine/ZFS. A disk record swapped after witness verification leaves
-the receiver empty. An unwitnessed outbox fails before slot selection
-and requires external reconciliation. The probe still supplies the
+the receiver empty. The writer now durably stages a successor separately
+from the last witnessed file. On restart, Bend authenticates both
+observations against one signed head. A matching candidate is promoted
+by comparing both storage cookies. If only the previous current file
+matches, recovery can acknowledge that file and keeps the candidate for
+reconciliation. The probe interrupts before and after witness advance
+and checks exact read-back and an empty receiver before authorization.
+The probe still supplies the
 fresh host state, the slot registration and the same-machine witness.
 [Recovery checks](../../PublicationRecovery.bend) ·
 [Recovery binding](../../contrib/native-hosts/runtime/publication-recovery.mjs)

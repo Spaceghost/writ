@@ -75,10 +75,10 @@ static int copy_artifact(const struct writ_outbox_snapshot *snapshot, const unsi
     return status;
 }
 
-static int read_slot(enum read_mode mode)
+static int read_slot(enum read_mode mode, int candidate)
 {
     struct writ_outbox_snapshot snapshot;
-    int status = writ_outbox_read(DIR_FD, &snapshot);
+    int status = candidate ? writ_outbox_read_candidate(DIR_FD, &snapshot) : writ_outbox_read(DIR_FD, &snapshot);
     if (status < 0) return FAILED;
     if (!status) return MISSING;
     unsigned char record[RECORD_LIMIT];
@@ -141,13 +141,54 @@ static int write_slot(int replace, int from_channel)
     return status;
 }
 
+/* A stage or promotion starts with an explicit current-cookie presence
+   byte, followed by that cookie when present. */
+static int read_expected(unsigned char expected[DIGEST])
+{
+    int flag = fgetc(stdin);
+    if (flag == 0) return 0;
+    if (flag == 1 && fread(expected, 1, DIGEST, stdin) == DIGEST) return 1;
+    return -1;
+}
+
+static int stage_slot(int from_channel)
+{
+    unsigned char expected[DIGEST], request[DIGEST + RECORD_LIMIT + 1], cookie[DIGEST];
+    int present = read_expected(expected);
+    if (present < 0) return FAILED;
+    size_t length = read_request(request);
+    if (!length) return FAILED;
+    int artifact = from_channel ? writ_publication_receive(SOURCE_FD) : SOURCE_FD;
+    if (artifact < 0) return FAILED;
+    int status = writ_outbox_stage(DIR_FD, present ? expected : NULL,
+                                   request + DIGEST, length, artifact, request, cookie);
+    if (from_channel) close(artifact);
+    if (status < 0) return FAILED;
+    if (!status) return CONFLICT;
+    return fwrite(cookie, 1, DIGEST, stdout) == DIGEST && !fflush(stdout) ? 0 : FAILED;
+}
+
+static int promote_slot(void)
+{
+    unsigned char expected[DIGEST], candidate[DIGEST];
+    int present = read_expected(expected);
+    if (present < 0 || fread(candidate, 1, DIGEST, stdin) != DIGEST || fgetc(stdin) != EOF || ferror(stdin))
+        return FAILED;
+    int status = writ_outbox_promote(DIR_FD, present ? expected : NULL, candidate);
+    return status < 0 ? FAILED : status ? 0 : CONFLICT;
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2) return FAILED;
-    if (!strcmp(argv[1], "observe")) return read_slot(OBSERVE);
-    if (!strcmp(argv[1], "copy")) return read_slot(COPY);
+    if (!strcmp(argv[1], "observe")) return read_slot(OBSERVE, 0);
+    if (!strcmp(argv[1], "copy")) return read_slot(COPY, 0);
     if (!strcmp(argv[1], "recover")) return recover_request();
-    if (!strcmp(argv[1], "snapshot")) return read_slot(SNAPSHOT);
+    if (!strcmp(argv[1], "snapshot")) return read_slot(SNAPSHOT, 0);
+    if (!strcmp(argv[1], "candidate")) return read_slot(SNAPSHOT, 1);
+    if (!strcmp(argv[1], "stage")) return stage_slot(0);
+    if (!strcmp(argv[1], "stage-received")) return stage_slot(1);
+    if (!strcmp(argv[1], "promote")) return promote_slot();
     if (!strcmp(argv[1], "install")) return write_slot(0, 0);
     if (!strcmp(argv[1], "replace")) return write_slot(1, 0);
     if (!strcmp(argv[1], "install-received")) return write_slot(0, 1);

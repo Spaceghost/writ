@@ -34,8 +34,9 @@ function native(helper, operation, directory, { input, artifact, output = 'pipe'
   return result;
 }
 
-function snapshot({ helper, directory }, withCookie = false) {
-  const seen = native(helper, withCookie ? 'snapshot' : 'observe', directory);
+function snapshot({ helper, directory }, operation = 'observe') {
+  const seen = native(helper, operation, directory);
+  const withCookie = operation !== 'observe';
   const prefix = withCookie ? 2 * digestLength : digestLength;
   if (seen.status === 3 && seen.stdout.length === 0) return null;
   if (seen.status !== 0 || seen.stdout.length <= prefix ||
@@ -47,23 +48,33 @@ function snapshot({ helper, directory }, withCookie = false) {
   };
 }
 
-// Only for a trusted monitor. The bytes require current witness authentication.
-export function readPublicationRecord(binding) {
-  return snapshot(binding)?.record ?? null;
-}
-
 export function readOutboxSnapshot(binding) {
-  return snapshot(binding, true);
+  return snapshot(binding, 'snapshot');
 }
 
-export function persistOutbox(binding, { cookie, digest, record }, artifact) {
-  const bytes = [digestBytes(digest), record];
-  if (cookie) bytes.unshift(cookie);
-  const operation = cookie ? 'replace' : 'install';
+export function readOutboxCandidate(binding) {
+  return snapshot(binding, 'candidate');
+}
+
+function expectedCookie(cookie) {
+  return cookie ? [Buffer.from([1]), cookie] : [Buffer.from([0])];
+}
+
+export function stageOutbox(binding, { cookie, digest, record }, artifact) {
+  const input = Buffer.concat([...expectedCookie(cookie), digestBytes(digest), record]);
   const received = typeof artifact === 'object';
-  const written = native(binding.helper, received ? `${operation}-received` : operation, binding.directory,
-    { input: Buffer.concat(bytes), artifact: received ? artifact.channel : artifact });
-  if (written.status !== 0) throw Error('publication outbox write requires reconciliation');
+  const written = native(binding.helper, received ? 'stage-received' : 'stage', binding.directory,
+    { input, artifact: received ? artifact.channel : artifact });
+  if (written.status !== 0 || written.stdout.length !== digestLength) {
+    throw Error('publication outbox stage requires reconciliation');
+  }
+  return written.stdout;
+}
+
+export function promoteOutbox(binding, cookie, candidate) {
+  const input = Buffer.concat([...expectedCookie(cookie), candidate]);
+  const promoted = native(binding.helper, 'promote', binding.directory, { input });
+  if (promoted.status !== 0) throw Error('publication outbox promotion requires reconciliation');
 }
 
 export function discardPublication(binding, channel) {
