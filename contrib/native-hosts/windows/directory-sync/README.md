@@ -3,8 +3,13 @@
 Open Writ, choose **Settings → Connect / manage storage**, and enter an HTTPS
 S3 endpoint, bucket, prefix, region and access credentials. For Cloudflare R2,
 use the account's S3 API endpoint and region `auto`. Use a dedicated bucket or
-prefix. Writ needs object reads and writes in that prefix; it does not delete
-remote objects. The desktop app stores keys in Windows Credential Manager.
+prefix. Writ reads and writes objects there and aborts unfinished multipart
+uploads. On Amazon S3 this uses `s3:GetObject`, `s3:PutObject` and
+`s3:AbortMultipartUpload`. For an empty prefix, Writ needs S3 to return 404
+for the missing manifest. Amazon S3 returns that status when the principal
+has `s3:ListBucket` on the bucket. [Multipart permissions](https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpuoverview.html#mpuAndPermissions) · [GetObject permissions](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html)
+
+The desktop app stores keys in Windows Credential Manager.
 Do not put keys in command arguments, source files, screenshots or issue reports.
 
 After connecting, **Open folder** opens `%USERPROFILE%\Writ Cloud`. Put files and

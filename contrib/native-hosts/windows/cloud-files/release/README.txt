@@ -12,7 +12,8 @@ CONNECT YOUR STORAGE
 In Settings choose Connect / manage storage. Enter an HTTPS S3 endpoint,
 bucket, dedicated prefix, region, access key ID and secret. Cloudflare R2 uses
 its account S3 API endpoint and region auto. Keys are saved in Windows
-Credential Manager. OneDrive account sign-in is not included yet.
+Credential Manager. The connection needs to read and write objects and abort
+unfinished multipart uploads. OneDrive account sign-in is not included yet.
 
 Open folder now opens %USERPROFILE%\Writ Cloud. Add files and nested folders.
 They stay fully available offline. Writ syncs with other Writ clients using
