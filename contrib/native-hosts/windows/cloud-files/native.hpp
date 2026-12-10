@@ -25,7 +25,6 @@
 namespace writ {
 namespace fs = std::filesystem;
 using Bytes = std::vector<unsigned char>;
-constexpr DWORD max_bytes = 65536;
 
 struct Error : std::runtime_error {
     DWORD code;
@@ -72,33 +71,25 @@ public:
     ProtectedFile(const ProtectedFile&) = delete;
     ProtectedFile& operator=(const ProtectedFile&) = delete;
     HANDLE native() const { return CfGetWin32HandleFromProtectedHandle(protected_handle); }
-    Bytes read() const {
-        LARGE_INTEGER size{};
-        check(GetFileSizeEx(native(), &size), "oplock file size");
-        if (size.QuadPart < 0 || size.QuadPart > max_bytes) throw Error("64 KiB limit", ERROR_FILE_TOO_LARGE);
-        Bytes bytes(static_cast<size_t>(size.QuadPart));
-        if (bytes.empty()) return bytes;
-        Handle done(CreateEventW(nullptr, TRUE, FALSE, nullptr));
-        check(done.value != nullptr, "read event");
-        OVERLAPPED operation{}; operation.hEvent = done;
-        DWORD got = 0;
-        if (!ReadFile(native(), bytes.data(), static_cast<DWORD>(bytes.size()), &got, &operation)) {
-            if (GetLastError() != ERROR_IO_PENDING) check(false, "oplock read");
-            check(GetOverlappedResult(native(), &operation, &got, TRUE), "complete oplock read");
-        }
-        if (got != bytes.size()) throw Error("short oplock read", ERROR_INVALID_DATA);
-        return bytes;
-    }
+
 };
 inline void read_exact(HANDLE h, void* out, DWORD size) {
-    DWORD got = 0;
-    check(ReadFile(h, out, size, &got, nullptr), "ReadFile");
-    if (got != size) throw Error("short read", ERROR_INVALID_DATA);
+    auto bytes = static_cast<unsigned char*>(out);
+    while (size) {
+        DWORD got = 0;
+        check(ReadFile(h, bytes, size, &got, nullptr), "ReadFile");
+        if (!got || got > size) throw Error("Short file read", ERROR_HANDLE_EOF);
+        bytes += got; size -= got;
+    }
 }
 inline void write_exact(HANDLE h, const void* data, DWORD size) {
-    DWORD wrote = 0;
-    check(WriteFile(h, data, size, &wrote, nullptr), "WriteFile");
-    if (wrote != size) throw Error("short write", ERROR_WRITE_FAULT);
+    auto bytes = static_cast<const unsigned char*>(data);
+    while (size) {
+        DWORD wrote = 0;
+        check(WriteFile(h, bytes, size, &wrote, nullptr), "WriteFile");
+        if (!wrote || wrote > size) throw Error("Short file write", ERROR_WRITE_FAULT);
+        bytes += wrote; size -= wrote;
+    }
 }
 inline std::string hex(const unsigned char* data, size_t size) {
     static constexpr char digits[] = "0123456789abcdef";
@@ -123,10 +114,10 @@ inline std::string nonce() {
         BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0) throw Error("BCryptGenRandom", ERROR_GEN_FAILURE);
     return hex(bytes.data(), bytes.size());
 }
-inline Bytes read_bytes(HANDLE h) {
+inline Bytes read_record(HANDLE h, DWORD maximum) {
     LARGE_INTEGER size{}, zero{};
     check(GetFileSizeEx(h, &size), "GetFileSizeEx");
-    if (size.QuadPart < 0 || size.QuadPart > max_bytes) throw Error("64 KiB limit", ERROR_FILE_TOO_LARGE);
+    if (size.QuadPart < 0 || static_cast<uint64_t>(size.QuadPart) > maximum) throw Error("Control record is too large", ERROR_FILE_TOO_LARGE);
     check(SetFilePointerEx(h, zero, nullptr, FILE_BEGIN), "seek");
     Bytes bytes(static_cast<size_t>(size.QuadPart));
     read_exact(h, bytes.data(), static_cast<DWORD>(bytes.size()));
@@ -212,72 +203,24 @@ inline void durable_file(const fs::path& p, const void* bytes, DWORD size) {
     write_exact(h, bytes, size);
     check(FlushFileBuffers(h), "FlushFileBuffers");
 }
-inline void atomic_file(const fs::path& p, const void* bytes, DWORD size) {
-    fs::path temp = p.parent_path() / ("tmp-" + nonce());
-    durable_file(temp, bytes, size);
-    // A failed/uncertain rename leaves both the old destination and staging data.
-    check(MoveFileExW(temp.c_str(), p.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH), "atomic replace");
-}
-
-// Native disk framing only: little-endian Windows x64, fixed 80-byte metadata.
-// The logical entry, CAS decision and writeback lifecycle live in PublicSync.
-struct Meta {
-    char magic[8] = {'W','R','I','T','P','0','1',0};
-    DWORD version = 0, size = 0;
-    char sha[64]{};
-};
-static_assert(sizeof(Meta) == 80, "disk frame");
-inline std::string hash(const Meta& m) { return std::string(m.sha, sizeof(m.sha)); }
-inline void valid(const Meta& m) {
-    if (memcmp(m.magic, "WRITP01", 8) || !m.version || m.version > 4096 || m.size > max_bytes ||
-        !std::all_of(m.sha, m.sha + 64, [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); }))
-        throw Error("invalid metadata", ERROR_INVALID_DATA);
-}
-inline bool same(const Meta& a, const Meta& b) { return memcmp(&a, &b, sizeof(a)) == 0; }
-inline Meta metadata(DWORD version, const Bytes& bytes) {
-    Meta m; m.version = version; m.size = static_cast<DWORD>(bytes.size());
-    auto sha = digest(bytes.data(), bytes.size()); memcpy(m.sha, sha.data(), 64); valid(m); return m;
-}
-inline Meta read_meta(const fs::path& p) {
-    auto h = open(p, GENERIC_READ, FILE_SHARE_READ); Meta m;
-    LARGE_INTEGER size{}; check(GetFileSizeEx(h, &size), "metadata size");
-    if (size.QuadPart != sizeof(Meta)) throw Error("metadata framing", ERROR_INVALID_DATA);
-    read_exact(h, &m, sizeof(m)); valid(m); return m;
-}
-
-class Store {
-public:
-    fs::path path;
-    explicit Store(fs::path p) : path(std::move(p)) {}
-    Handle lock() const { return open(path / L"store.lock", GENERIC_READ | GENERIC_WRITE, 0, OPEN_ALWAYS); }
-    Meta head() const { return read_meta(path / L"head"); }
-    fs::path version_path(DWORD n) const { return path / ("version-" + std::to_string(n)); }
-    Bytes read(const Meta& m) const {
-        auto h = open(version_path(m.version), GENERIC_READ, FILE_SHARE_READ);
-        Meta actual; read_exact(h, &actual, sizeof(actual));
-        LARGE_INTEGER size{}; check(GetFileSizeEx(h, &size), "record size");
-        if (!same(m, actual) || size.QuadPart != static_cast<LONGLONG>(sizeof(Meta) + m.size)) throw Error("version mismatch", ERROR_INVALID_DATA);
-        Bytes bytes(m.size); read_exact(h, bytes.data(), m.size);
-        if (digest(bytes.data(), bytes.size()) != hash(m)) throw Error("version checksum", ERROR_CRC);
-        return bytes;
-    }
-    void publish(const Meta& m, const Bytes& bytes) const {
-        // Caller holds store.lock from the observed head through Bend PREPARE
-        // and this effect. An orphan from a crash can only be reused byte-for-byte.
-        auto target = version_path(m.version);
-        if (fs::exists(target)) {
-            if (read(m) != bytes) throw Error("orphan version collision", ERROR_ALREADY_EXISTS);
-        } else {
-            auto staging = path / ("version-tmp-" + nonce());
-            {
-                auto h = open(staging, GENERIC_WRITE, 0, CREATE_NEW, FILE_FLAG_WRITE_THROUGH);
-                write_exact(h, &m, sizeof(m)); write_exact(h, bytes.data(), m.size);
-                check(FlushFileBuffers(h), "flush version");
-            }
-            check(MoveFileExW(staging.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH), "publish immutable version");
+template<class Write>
+void publish_file(const fs::path& target, DWORD flags, Write contents) {
+    auto path = target.parent_path() / ("tmp-" + nonce());
+    auto created = open(path, GENERIC_WRITE, 0, CREATE_NEW, FILE_FLAG_WRITE_THROUGH);
+    try {
+        {
+            Handle file(std::move(created));
+            contents(file);
+            check(FlushFileBuffers(file), "Flush staged file");
         }
-        atomic_file(path / L"head", &m, sizeof(m));
-        if (!same(head(), m) || read(m) != bytes) throw Error("persistence readback", ERROR_WRITE_FAULT);
+        check(MoveFileExW(path.c_str(), target.c_str(), flags | MOVEFILE_WRITE_THROUGH), "Publish staged file");
+    } catch (...) {
+        DeleteFileW(path.c_str());
+        throw;
     }
-};
+}
+inline void atomic_file(const fs::path& target, const void* bytes, DWORD size) {
+    publish_file(target, MOVEFILE_REPLACE_EXISTING, [&](HANDLE file) { write_exact(file, bytes, size); });
+}
+
 } // namespace writ

@@ -74,3 +74,5 @@ that passed the full native/install suite on Fedora.
 
 This evidence update follows the tagged implementation; it does not change the
 immutable release's source revision or its manifest hash.
+
+The [large-file verification record](../file-sizes/README.md) covers subsequent Btrfs, ZFS and disk-full testing.

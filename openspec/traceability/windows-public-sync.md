@@ -16,3 +16,8 @@ The native smoke includes an explicit `NOTEPAD_SKIPPED` record unless invoked
 with `-InteractiveNotepad`. Passing models or cross-compilation cannot close the
 unchecked Windows tasks. Existing protected durable-publication, authority,
 confinement and general namespace gates receive no credit from this public demo.
+
+The public provider now uses pinned-handle SHA-256 and both words of the file
+length for WPS001 and WPS002. Its native smoke saves and hydrates a replacement
+with a short final page. Current coverage and the pending Windows execution
+are recorded in [large-file verification](../../verification/file-sizes/README.md).

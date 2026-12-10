@@ -1,0 +1,51 @@
+Bazzite 44 / Btrfs / FUSE
+PASS: closing a reader leaves an ongoing save unpublished
+PASS: directory cookies list every open editor file
+PASS: mounted write and read span offset 2^32
+PASS: wide replacement persisted and reread
+PASS: wide listing retains length without hydration
+PASS: fresh mount returns every byte of the wide revision
+PASS: recovery copy has the full 64-bit length and independent digest
+
+Alpine / musl / ZFS / FUSE
+PASS: closing a reader leaves an ongoing save unpublished
+PASS: directory cookies list every open editor file
+PASS: mounted write and read span offset 2^32
+PASS: wide replacement persisted and reread
+PASS: wide listing retains length without hydration
+PASS: fresh mount returns every byte of the wide revision
+PASS: recovery copy has the full 64-bit length and independent digest
+
+Alpine / disposable ext4 / FUSE
+PASS: the host file-size limit returns EFBIG and keeps the mount serving
+PASS: ENOSPC reached the writer and preserved the previous head
+PASS: the local edit survived and partial staging files were removed
+PASS: ENOSPC reached the writer and preserved the previous head
+PASS: the local edit survived and partial staging files were removed
+PASS: the same open file can retry after space is freed
+PASS: retry reused the complete recovery copy
+PASS: fresh root starts unhydrated
+PASS: fresh root reads durable backing bytes
+PASS: provider stops cleanly
+PASS: owned mount detached
+
+Signed independent curl client / HTTPS fixture
+PASS embedded HTTP 200 failure leaves the object unpublished; signed abort succeeded
+PASS signed multipart upload with encoded upload ID, short final part and exact full download
+PASS competing create-only completion refused; original object preserved
+
+WinHTTP and BCrypt / Wine 10 / HTTPS fixture
+PASS production S3 aborts an embedded HTTP 200 error
+PASS production S3 multipart upload and exact complete download 8388625
+PASS production S3 multipart upload and exact complete download 4294967313
+Parts committed for 4294967313 bytes: 513
+
+Windows x64 native format probe / Wine 10
+PASS: old public metadata round-trips
+PASS: wide public metadata preserves both size words
+PASS: old directory framing round-trips
+PASS: wide catalog preserves both words
+PASS: largest S3 object uses exactly 10000 legal parts
+PASS: first byte beyond S3 capacity is rejected
+PASS: multipart success accepts keep-alive whitespace and XML entities
+PASS: HTTP 200 cannot hide a multipart completion error

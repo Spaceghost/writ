@@ -2,6 +2,7 @@
 #include <fuse.h>
 #include "native.hpp"
 #include <atomic>
+#include <dirent.h>
 #include <fstream>
 #include <poll.h>
 #include <set>
@@ -66,9 +67,8 @@ static std::string unescape_mount(std::string value) {
 static bool owned_mount(const fs::path& root, const Store& store) {
     std::ifstream input("/proc/self/mountinfo");
     if (!input) throw Error("native mount inventory", EIO);
-    std::string line; size_t count = 0;
+    std::string line;
     while (std::getline(input, line)) {
-        if (++count > 8192 || line.size() > 16384) throw Error("mount inventory bound", E2BIG);
         std::istringstream fields(line); std::string field, point;
         for (int i = 0; i < 5; ++i) { if (!(fields >> field)) throw Error("mount inventory framing", EIO); point = field; }
         if (unescape_mount(point) != root.native()) continue;
@@ -91,7 +91,7 @@ static void unmount_owned(const fs::path& root, const Store& store) {
 static void owned_registration(const fs::path& root, const Store& store) {
     auto fd = open_file(state_path(store, root) / "identity", O_RDONLY);
     auto expected = identity(store, root);
-    if (file_size(fd) != expected.size()) throw Error("foreign root registration", EACCES);
+    if (static_cast<uint64_t>(file_size(fd)) != expected.size()) throw Error("foreign root registration", EACCES);
     std::string actual(expected.size(), '\0'); read_exact(fd, actual.data(), actual.size());
     if (actual != expected) throw Error("foreign root registration", EACCES);
 }
@@ -104,26 +104,23 @@ static void owned_directory(const fs::path& path) {
 static std::string entry_name(const char* path) {
     if (!path || path[0] != '/' || !path[1]) throw Error("file name required", ENOENT);
     std::string name(path + 1);
-    if (name.size() > 255 || name == "." || name == ".." || name.find('/') != std::string::npos ||
+    if (name == "." || name == ".." || name.find('/') != std::string::npos ||
         std::any_of(name.begin(), name.end(), [](unsigned char c){ return c < 32 || c == 127; }))
         throw Error("one-level regular file name required", EINVAL);
     return name;
 }
-static std::vector<fs::path> entries(const fs::path& directory) {
-    std::vector<fs::path> result;
-    for (const auto& item : fs::directory_iterator(directory)) {
-        if (result.size() >= 256) throw Error("256 local file limit", ENOSPC);
-        struct stat s{}; check(::lstat(item.path().c_str(), &s) == 0, "local entry metadata");
-        if (!S_ISREG(s.st_mode) || s.st_nlink != 1 || s.st_uid != ::getuid() || s.st_size < 0 ||
-            static_cast<uint64_t>(s.st_size) > max_bytes) throw Error("bounded owned regular files required", EINVAL);
-        entry_name(("/" + item.path().filename().native()).c_str()); result.push_back(item.path());
-    }
-    return result;
+static void validate_entry(const fs::path& path) {
+    struct stat s{};
+    check(::lstat(path.c_str(), &s) == 0, "local entry metadata");
+    if (!S_ISREG(s.st_mode) || s.st_nlink != 1 || s.st_uid != ::getuid() || s.st_size < 0)
+        throw Error("owned regular file required", EINVAL);
+    entry_name(("/" + path.filename().native()).c_str());
 }
 static void materialize(const fs::path& root, const fs::path& cache) {
     // Unmount first. Preserve unexpected user files instead of overwriting them.
     owned_directory(root);
-    for (const auto& path : entries(cache)) {
+    for (const auto& item : fs::directory_iterator(cache)) {
+        const auto& path = item.path(); validate_entry(path);
         auto fd = open_file(path, O_RDONLY); Meta stub;
         if (attribute(fd, stub_attribute, stub)) continue;
         auto size = file_size(fd); auto destination = root / path.filename();
@@ -163,32 +160,24 @@ public:
         if (writ_policy_start(&pipe, node, bridge, module)) throw Error("start Bend monitor", EIO);
     }
     ~Monitor() { writ_policy_stop(&pipe); }
-    struct writ_reply call(const char* op, uint32_t a = 0, uint32_t b = 0, const std::string& body = "-", uint32_t size = 0) {
+    struct writ_reply call(const char* op, uint32_t a = 0, uint32_t b = 0, uint32_t c = 0,
+                           uint32_t d = 0, const std::string& detail = "-") {
         struct writ_reply reply{};
-        if (writ_policy_call(&pipe, op, a, b, size, 0, body.c_str(), &reply)) throw Error("Bend transport stopped", EPIPE);
+        if (writ_policy_call(&pipe, op, a, b, c, d, detail.c_str(), &reply)) throw Error("Bend transport stopped", EPIPE);
         return reply;
     }
-    struct writ_reply require(const char* op, uint32_t a = 0, uint32_t b = 0, const std::string& body = "-") {
-        auto reply = call(op, a, b, body);
+    static writ_reply require(writ_reply reply) {
         if (reply.status != writ_reply::WRIT_OK) throw Error((std::string("Bend: ") + reply.detail).c_str(), EACCES);
         return reply;
     }
-    struct writ_reply finish(int fd, off_t start, uint32_t size, int target = -1) {
-        try {
-            chunks(fd, start, size, [&](const unsigned char* bytes, size_t count, uint32_t offset) {
-                auto reply = require("CHUNK", offset, 0, hex(bytes, count));
-                if (reply.value != offset + count) throw Error("Bend chunk offset", EIO);
-                if (target >= 0) write_all(target, bytes, count);
-            });
-            return call("STREAM_END");
-        } catch (const Error& problem) {
-            if (problem.code != EPIPE) call("STREAM_ABORT");
-            throw;
-        }
+    writ_reply observe(const char* op, const Meta& m, const std::string& detail) {
+        return call(op, m.version, static_cast<uint32_t>(m.size), static_cast<uint32_t>(m.size >> 32), 0, detail);
     }
-    bool read(int fd, off_t start, const Meta& expected, int target = -1) {
-        require("READ_BEGIN", expected.version, expected.size);
-        return finish(fd, start, expected.size, target).status == writ_reply::WRIT_OK;
+    writ_reply prepare(uint32_t base, uint32_t head, off_t size, const std::string& digest) {
+        return call("PREPARE_FILE", base, head, static_cast<uint32_t>(size), static_cast<uint32_t>(size >> 32), digest);
+    }
+    bool read(int fd, off_t start, const Meta& expected, SparseWriter* target = nullptr) {
+        return observe("READ_FILE", expected, file_digest(fd, start, expected.size, target)).status == writ_reply::WRIT_OK;
     }
 
 };
@@ -199,10 +188,13 @@ struct Provider {
     Meta base;
     std::mutex mutex;
     std::set<int> handles;
+    size_t open_directories = 0;
     bool fail_writeback, in_sync = false, stopping = false;
     std::atomic<bool> loop_done{false};
-    size_t fetched = 0, recoveries = 0;
-    std::string last_attempt;
+    uint64_t fetched = 0;
+    std::string last_attempt, snapshot_fingerprint;
+    std::optional<Fd> pending_snapshot;
+    int last_error = 0;
     struct fuse* mount = nullptr;
     Provider(fs::path r, Store s, const char* node, const char* bridge, const char* module, bool fail)
         : store(std::move(s)), root(std::move(r)), state(state_path(store, root)), cache(state / "cache"),
@@ -219,16 +211,12 @@ struct Provider {
         } else { owned_registration(root, store); unmount_owned(root, store); owned_directory(root); }
         private_directory(cache); private_directory(state / "recovery");
         if (!fs::exists(state / "base")) {
-            auto lock = store.lock(); base = store.head(); atomic_file(state / "base", &base, sizeof(base));
+            auto lock = store.lock(); base = store.head(); save_meta(state / "base", base);
         } else base = read_meta(state / "base");
-        size_t recovery_entries = 0;
-        for (const auto& item : fs::directory_iterator(state / "recovery")) {
-            if (++recovery_entries > 512) throw Error("recovery entry capacity", ENOSPC);
-            if (item.path().extension() == ".bin" && ++recoveries > 256) throw Error("recovery capacity", ENOSPC);
-        }
         // Offline edits in the materialized root are imported without replacing
         // a different retained cache blindly. The old cache remains recoverable.
-        for (const auto& path : entries(root)) {
+        for (const auto& item : fs::directory_iterator(root)) {
+            const auto& path = item.path(); validate_entry(path);
             auto source = open_file(path, O_RDONLY); auto size = file_size(source);
             auto target = cache / path.filename(); bool equal = false;
             if (fs::exists(target)) {
@@ -241,9 +229,9 @@ struct Provider {
             if (!equal) atomic_copy(target, source, size);
             check(::unlink(path.c_str()) == 0, "import offline user file"); sync_directory(root);
         }
-        monitor.require("INIT", base.version, base.size, hash(base));
-        auto listing = monitor.require("LIST", 0, 0, "hello.txt");
-        if (listing.value != base.size || listing.detail != hash(base)) throw Error("Bend listing metadata", EIO);
+        monitor.require(monitor.observe("INIT", base, base.sha));
+        auto listing = monitor.require(monitor.observe("STAT", base, "hello.txt"));
+        if (listing.value != base.version || listing.detail != base.sha) throw Error("Bend listing metadata", EIO);
         auto hello = cache / "hello.txt";
         if (!fs::exists(hello)) {
             auto fd = open_file(hello, O_RDWR | O_CREAT | O_EXCL);
@@ -259,9 +247,11 @@ struct Provider {
     void hydrate(int fd) {
         Meta stub; if (!attribute(fd, stub_attribute, stub)) return;
         auto version = store.open_version(stub);
-        check(::lseek(fd, 0, SEEK_SET) == 0, "hydrate position");
+        // A failed prior hydration can leave bytes beneath the stub marker.
+        check(::ftruncate(fd, 0) == 0 && ::lseek(fd, 0, SEEK_SET) == 0, "reset hydration");
+        SparseWriter target(fd);
         // Keep the stub marker until Bend verifies every byte written to the cache.
-        if (!monitor.read(version, sizeof(Meta), stub, fd)) throw Error("backing version checksum", EIO);
+        if (!monitor.read(version.fd, version.start, stub, &target)) throw Error("backing version checksum", EIO);
         check(::fsync(fd) == 0, "flush hydrated payload");
         clear_attribute(fd, stub_attribute); check(::fsync(fd) == 0, "flush hydration state");
         fetched += stub.size;
@@ -273,13 +263,24 @@ struct Provider {
     }
     void dirty(int fd) {
         clear_attribute(fd, sync_attribute);
-        if (current_file(fd)) { in_sync = false; last_attempt.clear(); }
+        if (current_file(fd)) {
+            in_sync = false;
+            last_attempt.clear();
+            pending_snapshot.reset();
+        }
     }
-    Fd recovery(int source, uint32_t size) {
-        if (recoveries >= 256) throw Error("recovery capacity; edits retained", ENOSPC);
+    Fd recovery(int source, off_t size) {
+        if (static_cast<uint64_t>(size) > sha256_max_bytes) throw Error("file exceeds SHA-256 message length", EFBIG);
         auto name = nonce(); auto payload = state / "recovery" / (name + ".bin");
-        durable_copy(payload, source, size);
-        ++recoveries; durable_file(state / "recovery" / (name + ".base"), &base, sizeof(base)); event("RECOVERY " + name + ".bin");
+        auto recorded_base = state / "recovery" / (name + ".base");
+        save_meta(recorded_base, base);
+        try {
+            atomic_copy(payload, source, size);
+        } catch (...) {
+            if (!fs::exists(payload)) ::unlink(recorded_base.c_str());
+            throw;
+        }
+        event("RECOVERY " + name + ".bin");
         return open_file(payload, O_RDONLY);
     }
     static std::string fingerprint(int fd) {
@@ -288,54 +289,66 @@ struct Provider {
             std::to_string(s.st_mtim.tv_sec) + ":" + std::to_string(s.st_mtim.tv_nsec) + ":" +
             std::to_string(s.st_ctim.tv_sec) + ":" + std::to_string(s.st_ctim.tv_nsec);
     }
-    void commit() {
+    int commit(bool retry = false) {
         // Every caller holds mutex, as do ALL FUSE data/metadata mutations.
         // Direct I/O and no shared mmap keep accepted writes inside this guard.
-        if (in_sync || !fs::exists(cache / "hello.txt")) return;
+        if (in_sync || !fs::exists(cache / "hello.txt")) return 0;
         auto fd = open_file(cache / "hello.txt", O_RDWR); Meta stub;
-        if (attribute(fd, stub_attribute, stub)) return;
-        auto before = fingerprint(fd); if (before == last_attempt) return;
+        if (attribute(fd, stub_attribute, stub)) return 0;
+        auto before = fingerprint(fd);
+        if (before == last_attempt && (!retry || last_error == ESTALE)) return last_error;
         auto size = file_size(fd); bool attempted = false;
         try {
-            auto lock = store.lock(); auto snapshot = recovery(fd, size);
+            auto lock = store.lock();
+            // Retrying fsync on the same edit must not require space for a second recovery copy.
+            if (!pending_snapshot || snapshot_fingerprint != before) {
+                pending_snapshot.emplace(recovery(fd, size));
+                snapshot_fingerprint = before;
+            }
+            int snapshot = *pending_snapshot;
             auto observed = store.head();
-            auto proposal = monitor.call("PREPARE_BEGIN", base.version, observed.version, "-", size);
-            if (proposal.status == writ_reply::WRIT_OK) proposal = monitor.finish(snapshot, 0, size);
+            auto proposal = monitor.prepare(base.version, observed.version, size, file_digest(snapshot, 0, size));
             if (proposal.status != writ_reply::WRIT_OK) {
-                last_attempt = before; event(std::string("WRITEBACK_FAILED ") + proposal.detail + " local_edit_retained"); return;
+                last_attempt = before; last_error = ESTALE;
+                event(std::string("WRITEBACK_FAILED ") + proposal.detail + " local_edit_retained");
+                return last_error;
             }
             attempted = true; auto replacement = metadata(proposal.value, size, proposal.detail);
             if (fail_writeback) throw Error("injected writeback failure", EIO);
             store.publish(replacement, snapshot);
-            monitor.require("PERSISTED", replacement.version, replacement.size, hash(replacement));
-            atomic_file(state / "base", &replacement, sizeof(replacement)); base = replacement;
-            monitor.require("MATCH_BEGIN", base.version, file_size(fd));
-            if (monitor.finish(fd, 0, base.size).status != writ_reply::WRIT_OK)
+            monitor.require(monitor.observe("PERSISTED", replacement, replacement.sha));
+            save_meta(state / "base", replacement); base = replacement;
+            auto local = metadata(base.version, file_size(fd), file_digest(fd, 0, size));
+            if (monitor.observe("MATCH_FILE", local, local.sha).status != writ_reply::WRIT_OK)
                 throw Error("local content changed during writeback", ESTALE);
             if (!current_file(fd) || fingerprint(fd) != before) throw Error("local identity changed during writeback", ESTALE);
             set_attribute(fd, sync_attribute, base); check(::fsync(fd) == 0, "flush native in-sync receipt");
-            in_sync = true; last_attempt.clear(); event("COMMIT version=" + std::to_string(base.version) + " sha256=" + hash(base));
+            pending_snapshot.reset();
+            in_sync = true; last_attempt.clear(); last_error = 0; event("COMMIT version=" + std::to_string(base.version) + " sha256=" + base.sha);
         } catch (const Error& e) {
-            if (!attempted && (e.code == EWOULDBLOCK || e.code == EAGAIN)) return;
+            if (!attempted && (e.code == EWOULDBLOCK || e.code == EAGAIN)) return e.code;
             if (e.code == EPIPE) throw;
-            if (attempted) monitor.require("FAILED");
-            last_attempt = fingerprint(fd); event(std::string("WRITEBACK_FAILED ") + e.what() + " local_edit_retained");
+            if (attempted) monitor.require(monitor.call("FAILED"));
+            last_attempt = fingerprint(fd); last_error = e.code;
+            event(std::string("WRITEBACK_FAILED ") + e.what() + " errno=" + std::to_string(e.code) + " local_edit_retained");
         }
+        return last_error;
     }
     int retained(struct fuse_file_info* fi) {
         if (!fi || fi->fh > INT32_MAX || !handles.count(static_cast<int>(fi->fh))) throw Error("native handle lifetime", EBADF);
         return static_cast<int>(fi->fh);
     }
     int remember(Fd fd, struct fuse_file_info* fi) {
-        if (handles.size() >= 128) throw Error("128 open handle limit", EMFILE);
         fi->fh = static_cast<uint64_t>(fd.value); fi->direct_io = 1; fi->keep_cache = 0;
-        handles.insert(fd.release()); return 0;
+        handles.insert(fd.value);
+        fd.release();
+        return 0;
     }
     std::string status() {
         auto fd = open_file(cache / "hello.txt", O_RDONLY); auto s = file_stat(fd); Meta stub;
         bool pending = attribute(fd, stub_attribute, stub);
         return "{\"mounted\":true,\"placeholder\":true,\"inSync\":" + std::string(in_sync ? "true" : "false") +
-            ",\"size\":" + std::to_string(s.st_size) + ",\"onDisk\":" + std::to_string(pending ? 0 : s.st_size) +
+            ",\"size\":" + std::to_string(pending ? stub.size : s.st_size) + ",\"onDisk\":" + std::to_string(pending ? 0 : s.st_size) +
             ",\"fetchedBytes\":" + std::to_string(fetched) + ",\"openHandles\":" + std::to_string(handles.size()) + "}";
     }
     void run();
@@ -359,18 +372,42 @@ static struct fuse_operations operations() {
             if (path && !std::strcmp(path, "/")) { *out = {}; out->st_mode = S_IFDIR | 0700; out->st_nlink = 2; out->st_uid = ::getuid(); out->st_gid = ::getgid(); return 0; }
             Fd temporary(fi ? -1 : open_file(p.cache / entry_name(path), O_RDONLY).release());
             int fd = fi ? p.retained(fi) : temporary.value; *out = file_stat(fd); Meta stub;
-            if (attribute(fd, stub_attribute, stub)) out->st_blocks = 0;
+            if (attribute(fd, stub_attribute, stub)) { out->st_blocks = 0; out->st_size = stub.size; }
             return 0;
         });
     };
-    ops.readdir = [](const char* path, void* buffer, fuse_fill_dir_t fill, off_t, struct fuse_file_info*, enum fuse_readdir_flags) {
+    ops.opendir = [](const char* path, struct fuse_file_info* fi) {
         return callback([&](Provider& p) {
-            // With nullpath_ok, FUSE omits the path for an already-open
-            // directory. This bounded profile has only the root directory.
-            if (path && std::strcmp(path, "/")) return -ENOTDIR;
-            p.monitor.require("LIST", 0, 0, "hello.txt");
-            fill(buffer, ".", nullptr, 0, static_cast<fuse_fill_dir_flags>(0)); fill(buffer, "..", nullptr, 0, static_cast<fuse_fill_dir_flags>(0));
-            for (const auto& file : entries(p.cache)) if (fill(buffer, file.filename().c_str(), nullptr, 0, static_cast<fuse_fill_dir_flags>(0))) break;
+            if (std::strcmp(path, "/")) return -ENOTDIR;
+            DIR* directory = ::opendir(p.cache.c_str());
+            check(directory != nullptr, "open cache directory");
+            fi->fh = reinterpret_cast<uintptr_t>(directory);
+            ++p.open_directories;
+            return 0;
+        });
+    };
+    ops.readdir = [](const char*, void* buffer, fuse_fill_dir_t fill, off_t offset, struct fuse_file_info* fi, enum fuse_readdir_flags) {
+        return callback([&](Provider& p) {
+            if (offset < 0 || offset > LONG_MAX) return -EINVAL;
+            p.monitor.require(p.monitor.observe("STAT", p.base, "hello.txt"));
+            auto* directory = reinterpret_cast<DIR*>(fi->fh);
+            if (offset) ::seekdir(directory, static_cast<long>(offset)); else ::rewinddir(directory);
+            for (;;) {
+                errno = 0;
+                auto* entry = ::readdir(directory);
+                if (!entry) return -errno;
+                std::string name(entry->d_name);
+                if (name != "." && name != "..") validate_entry(p.cache / name);
+                long next = ::telldir(directory);
+                check(next >= 0, "cache directory position");
+                if (fill(buffer, entry->d_name, nullptr, next, static_cast<fuse_fill_dir_flags>(0))) return 0;
+            }
+        });
+    };
+    ops.releasedir = [](const char*, struct fuse_file_info* fi) {
+        return callback([&](Provider& p) {
+            --p.open_directories;
+            check(::closedir(reinterpret_cast<DIR*>(fi->fh)) == 0, "close cache directory");
             return 0;
         });
     };
@@ -388,7 +425,7 @@ static struct fuse_operations operations() {
     };
     ops.create = [](const char* path, mode_t, struct fuse_file_info* fi) {
         return callback([&](Provider& p) {
-            auto name = entry_name(path); if (entries(p.cache).size() >= 256) return -ENOSPC;
+            auto name = entry_name(path);
             auto fd = open_file(p.cache / name, O_RDWR | O_CREAT | O_EXCL); sync_directory(p.cache);
             if (name == "hello.txt") p.in_sync = false;
             return p.remember(std::move(fd), fi);
@@ -397,14 +434,15 @@ static struct fuse_operations operations() {
     ops.read = [](const char*, char* buffer, size_t size, off_t offset, struct fuse_file_info* fi) {
         return callback([&](Provider& p) {
             if (offset < 0) return -EINVAL;
-            int fd = p.retained(fi); p.hydrate(fd); size = std::min(size, max_bytes);
+            int fd = p.retained(fi); p.hydrate(fd); size = std::min<size_t>(size, INT_MAX);
             ssize_t count; do { count = ::pread(fd, buffer, size, offset); } while (count < 0 && errno == EINTR);
             check(count >= 0, "read cached file"); return static_cast<int>(count);
         });
     };
     ops.write = [](const char*, const char* buffer, size_t size, off_t offset, struct fuse_file_info* fi) {
         return callback([&](Provider& p) {
-            if (offset < 0 || static_cast<uint64_t>(offset) > max_bytes || size > max_bytes - static_cast<size_t>(offset)) return -EFBIG;
+            if (offset < 0) return -EINVAL;
+            size = std::min<size_t>(size, INT_MAX); // FUSE returns an int for this request.
             int fd = p.retained(fi); p.hydrate(fd); p.dirty(fd);
             ssize_t count; do { count = ::pwrite(fd, buffer, size, offset); } while (count < 0 && errno == EINTR);
             check(count >= 0, "write cached edit"); check(::fsync(fd) == 0, "flush local edit"); return static_cast<int>(count);
@@ -412,7 +450,7 @@ static struct fuse_operations operations() {
     };
     ops.truncate = [](const char* path, off_t size, struct fuse_file_info* fi) {
         return callback([&](Provider& p) {
-            if (size < 0 || static_cast<uint64_t>(size) > max_bytes) return -EFBIG;
+            if (size < 0) return -EINVAL;
             Fd temporary(fi ? -1 : open_file(p.cache / entry_name(path), O_RDWR).release());
             int fd = fi ? p.retained(fi) : temporary.value;
             if (size) p.hydrate(fd); else clear_attribute(fd, stub_attribute);
@@ -420,10 +458,21 @@ static struct fuse_operations operations() {
         });
     };
     ops.flush = [](const char*, struct fuse_file_info* fi) {
-        return callback([&](Provider& p) { check(::fsync(p.retained(fi)) == 0, "flush local file"); p.commit(); return 0; });
+        return callback([&](Provider& p) {
+            int fd = p.retained(fi);
+            if ((fi->flags & O_ACCMODE) != O_RDONLY) {
+                check(::fsync(fd) == 0, "flush local file");
+                if (p.current_file(fd)) p.commit();
+            }
+            return 0;
+        });
     };
     ops.fsync = [](const char*, int, struct fuse_file_info* fi) {
-        return callback([&](Provider& p) { check(::fsync(p.retained(fi)) == 0, "fsync local file"); p.commit(); return 0; });
+        return callback([&](Provider& p) {
+            int fd = p.retained(fi);
+            check(::fsync(fd) == 0, "fsync local file");
+            return p.current_file(fd) ? -p.commit(true) : 0;
+        });
     };
     ops.release = [](const char*, struct fuse_file_info* fi) {
         return callback([&](Provider& p) { int fd = p.retained(fi); p.handles.erase(fd); check(::close(fd) == 0, "close local file"); return 0; });
@@ -465,10 +514,10 @@ static struct fuse_operations operations() {
         // The missing payload is logical data, not a zero-filled sparse hole.
         auto* p = static_cast<Provider*>(fuse_get_context()->private_data); std::lock_guard<std::mutex> guard(p->mutex);
         try {
-            int fd = p->retained(fi); auto s = file_stat(fd); Meta stub;
+            int fd = p->retained(fi); Meta stub;
             if (attribute(fd, stub_attribute, stub) && (whence == SEEK_DATA || whence == SEEK_HOLE)) {
-                if (offset < 0 || offset >= s.st_size) return -ENXIO;
-                return whence == SEEK_DATA ? offset : s.st_size;
+                if (offset < 0 || offset >= stub.size) return -ENXIO;
+                return whence == SEEK_DATA ? offset : stub.size;
             }
             off_t result = ::lseek(fd, offset, whence); return result < 0 ? -errno : result;
         } catch (const Error& e) { return -e.code; } catch (...) { return -EIO; }
@@ -507,7 +556,7 @@ void Provider::run() {
     auto finish = [&] {
         {
             std::lock_guard<std::mutex> guard(mutex);
-            if (!loop_done && !handles.empty()) throw Error("close files before stopping Writ", EBUSY);
+            if (!loop_done && (!handles.empty() || open_directories)) throw Error("close files before stopping Writ", EBUSY);
             commit(); stopping = true;
         }
         try { unmount_owned(root, store); }
@@ -555,7 +604,8 @@ void Provider::run() {
                     if (!mount) throw;
                 }
             }
-            std::lock_guard<std::mutex> guard(mutex); commit();
+            std::lock_guard<std::mutex> guard(mutex);
+            if (handles.empty()) commit();
         }
     } catch (const std::exception& e) {
         if (loop.joinable()) {
@@ -586,14 +636,12 @@ static fs::path default_store() {
     return writ::canonical(parent / "WritDemo/store");
 }
 static fs::path package_directory() {
-    std::array<char, 4096> path{}; ssize_t length = ::readlink("/proc/self/exe", path.data(), path.size());
-    if (length <= 0 || static_cast<size_t>(length) == path.size()) throw Error("package executable path", EINVAL);
-    return fs::path(std::string(path.data(), static_cast<size_t>(length))).parent_path();
+    return fs::read_symlink("/proc/self/exe").parent_path();
 }
 static void stop(const fs::path& root) {
     try {
         auto client = connect_control(root); send_control(client, "STOP");
-        auto result = receive_control(client);
+        auto result = receive_control(client, -1); // Materializing a large file can take as long as the backing store needs.
         if (result != "STOPPED") throw Error(result.c_str(), EBUSY);
     } catch (const Error& e) { if (e.code != ENOENT && e.code != ECONNREFUSED) throw; }
 }
@@ -628,6 +676,7 @@ static void serve(const fs::path& root, const Store& store, const fs::path& node
 int main(int argc, char** argv) {
     using namespace writ;
     ::umask(0077); ::signal(SIGPIPE, SIG_IGN);
+    ::signal(SIGXFSZ, SIG_IGN); // Return the host's EFBIG to the writer when its file-size limit is reached.
     struct sigaction action{}; action.sa_handler = interrupt; ::sigemptyset(&action.sa_mask);
     ::sigaction(SIGINT, &action, nullptr); ::sigaction(SIGTERM, &action, nullptr);
     try {

@@ -1,7 +1,7 @@
 # Linux public Files On-Demand preview
 
-Run `writ-linux`, save an 8 MiB binary replacement as `~/Writ/hello.txt`, and
-open it from a fresh root. Bend verifies the same bytes across save and read. This contribution
+Run `writ-linux`, save a binary replacement as `~/Writ/hello.txt`, and
+open it from a fresh root. Bend checks the saved length and SHA-256 on readback. This contribution
 adds that writable public desktop path alongside the separate protected-reader
 [Linux canary](../README.md). Its authoritative save decisions use the exact
 same [PublicSync Bend monitor](../../../../writfs/PublicSync.bend) as Windows.
@@ -10,7 +10,7 @@ Download the installer or portable bundle from
 [GitHub Releases](https://github.com/Spaceghost/writ/releases). Runtime commands,
 OS prerequisites and bounds are in [the packaged instructions](release/README.txt).
 Linux requires x86-64, glibc 2.35+, OpenSSL 3, `/usr/bin/fusermount3`, access to
-`/dev/fuse`, and local ext4/XFS/Btrfs storage beneath the account's home. The
+`/dev/fuse`, and local ext4, XFS, Btrfs or ZFS storage beneath the account's home. The
 portable package includes Node and a replaceable FUSE library with its source.
 
 ## Public preview parity
@@ -26,23 +26,24 @@ portable package includes Node and a replaceable FUSE library with its source.
 | Installation | Per-user setup.run, application launcher, portable tar.gz | Per-user setup.exe, Start menu, portable ZIP |
 | Release | One desktop tag; both native jobs must pass | Same gate and source commit |
 
-Linux accepts files up to 1 GiB. The provider freezes a save in a recovery
-file and streams it through Bend in 64 KiB chunks. It uses the same chunked
-verification on hydration and post-persistence readback. Metadata listings
-stay payload-free. Windows public preview still uses the shared monitor's
-one-shot operations and its 64 KiB limit. Existing small stores use the same
-disk framing. Each store allows 4,096 versions and each root allows 256
-recovery copies. Sibling files support editor temporary/replacement
-operations. Only `hello.txt` synchronizes. This is local-store public fixture parity. It does not
-qualify remote sync, arbitrary desktop applications or protected data. The
-existing protected Linux/Windows/Genode canary contracts are unchanged.
+Linux and Windows keep 64-bit file lengths through save, recovery and hydration.
+Each provider freezes the edit, hashes the complete file in 64 KiB buffers and
+sends its length and SHA-256 to Bend. Bend checks the expected revision before
+publication and requires a matching readback before marking the file in sync.
+Listing reads metadata alone. Existing stores keep their original format for
+files below 4 GiB.
+
+The local filesystem, quota and space for recovery and immutable versions govern
+how much fits. Linux reports a failed explicit `fsync` to the writer. The public
+desktop fixture synchronizes `hello.txt` and supports sibling temporary files
+for editor replacement saves.
 
 ## Source and trust inventory
 
 | Source/dependency | Native role and boundary |
 | --- | --- |
 | `provider.cpp` | FUSE ABI, retained descriptors, direct I/O, one callback/commit mutex, mount/control lifetime and admitted filesystem effects |
-| `native.hpp` | POSIX file ownership, bounded disk framing, xattrs, bounded file streaming and exact native readback, fsync/rename/flock effects |
+| `native.hpp` | POSIX file ownership, shared disk framing in `../../public_meta.hpp`, xattrs, streaming SHA-256 and exact native readback, fsync/rename/flock effects |
 | `../policy_pipe.c/.h` | Existing bounded, fail-stop generated-policy transport; child lifetime and same-request framing |
 | `../../runtime/node-policy.mjs` | Existing invocation harness; no alternate native decision engine |
 | `writfs/PublicSync.bend` | Shared entry/version/CAS, candidate checksum, persistence acknowledgement and matching-reread decisions |

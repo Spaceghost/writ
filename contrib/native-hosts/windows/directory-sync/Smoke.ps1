@@ -1,6 +1,7 @@
 #requires -Version 7.4
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$PackageDir, [Parameter(Mandatory)][string]$OutputDir, [Parameter(Mandatory)][string]$ProbeExe)
+param([Parameter(Mandatory)][string]$PackageDir, [Parameter(Mandatory)][string]$OutputDir, [Parameter(Mandatory)][string]$ProbeExe,
+      [switch]$Wide)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if ($env:GITHUB_ACTIONS -ne 'true') { throw 'This fixture provisions trust only on disposable GitHub-hosted Windows runners.' }
@@ -24,7 +25,8 @@ function Client([string]$Name, [bool]$Expected = $true) {
     $root = Join-Path $base $Name; $state = Join-Path $base "$Name-state"
     $process = Start-Process -FilePath $exe -ArgumentList @('once', "`"$root`"", "`"$state`"") -PassThru -NoNewWindow `
         -RedirectStandardOutput (Join-Path $OutputDir "directory-$script:number-$Name.txt") -RedirectStandardError (Join-Path $OutputDir "directory-$script:number-$Name.err.txt")
-    if (-not $process.WaitForExit(180000)) { $process.Kill($true); throw "Client $Name timed out" }
+    $timeout = if ($Wide) { 1200000 } else { 180000 }
+    if (-not $process.WaitForExit($timeout)) { $process.Kill($true); throw "Client $Name timed out" }
     Assert (($process.ExitCode -eq 0) -eq $Expected) "Client $Name expected exit ($($process.ExitCode))"
 }
 function Background-Client([string]$Name) {
@@ -70,13 +72,28 @@ try {
     for ($i=0; $i -lt $block.Length; $i++) { $block[$i] = [byte]($i % 251) }
     $binary = [IO.File]::Create((Join-Path $a 'large.bin'))
     try {
-        for ($i=0; $i -lt 128; $i++) { $binary.Write($block, 0, $block.Length) }
+        $fileSize = if ($Wide) { 4GB + 17 } else { 8MB + 17 }
+        if ($Wide) {
+            $binary.SetLength($fileSize)
+            $binary.Position = 4GB - 4
+            $binary.Write($block, 0, 8)
+            $binary.Position = 4GB
+        } else {
+            for ($i=0; $i -lt 128; $i++) { $binary.Write($block, 0, $block.Length) }
+        }
         $binary.Write($block, 0, 17)
     } finally {
         $binary.Dispose()
     }
+    New-Item -ItemType File (Join-Path $fixture 'fail-complete') | Out-Null
+    Client A $false
+    Assert (Test-Path (Join-Path $fixture 'aborted')) 'Embedded S3 completion error aborts the upload'
+    Client B
+    Assert (-not (Test-Path (Join-Path $b 'large.bin'))) 'A failed multipart upload leaves the previous manifest readable'
+    Remove-Item (Join-Path $fixture 'fail-complete')
     Client A; Client B
-    Assert ((Get-Item (Join-Path $b 'large.bin')).Length -eq 8388625) 'Full 8 MiB plus 17-byte object download'
+    Assert ((Get-Item (Join-Path $b 'large.bin')).Length -eq $fileSize) "Full $fileSize-byte object download"
+    Assert ([int](Get-Content (Join-Path $fixture 'completed-parts')) -eq [Math]::Ceiling($fileSize / 8MB)) 'Multipart upload commits every part in order'
     Assert ((Hash (Join-Path $a 'large.bin')) -eq (Hash (Join-Path $b 'large.bin'))) 'Multi-chunk binary download matches independent SHA-256'
     Assert ([IO.File]::ReadAllText((Join-Path $b 'notes\café.txt')) -eq 'Unicode filename') 'Unicode nested filename round trips'
     Assert (Test-Path (Join-Path $b 'empty') -PathType Container) 'Empty directory syncs'

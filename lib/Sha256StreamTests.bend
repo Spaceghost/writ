@@ -1,4 +1,5 @@
 import Base
+import ../Core.bend as Core
 import ./Sha256Stream.bend as Stream
 import ./Sha256.bend as Sha
 import ../Backplane.bend as B
@@ -68,9 +69,12 @@ def main() -> IO(Unit):
     Test.check(rejected(Stream.append(Stream.initial(), "gg")), "stream rejects non-hex")
     Test.check(rejected(Stream.append(Stream.initial(), "AF")), "stream rejects noncanonical uppercase hex")
     Test.check(rejected(Stream.append(Stream.initial(), repeat(65537n, ""))), "stream bounds each message")
-    Test.check(rejected(Stream.append(Stream.State{1073741824, Nil{}, Sha.initial()}, "61")), "stream capacity fails before addition")
-    Test.check(rejected(Stream.append(Stream.State{4294967295, Nil{}, Sha.initial()}, "61")), "stream forged counter cannot wrap")
-    Test.check(rejected(Stream.append(Stream.State{1, Nil{}, Sha.initial()}, "61")), "stream tail length must match counter")
-    Test.check(no_digest(Stream.finish(Stream.State{1, Nil{}, Sha.initial()})), "stream finalization rejects inconsistent state")
-    Test.check(no_digest(Stream.finish(Stream.State{1073741825, [0], Sha.initial()})), "stream finalization enforces total bound")
+    Test.check(Bool.not(rejected(Stream.append(Stream.State{Core.Bits64{1073741824, 0}, Nil{}, Sha.initial()}, "61"))), "stream advances past one GiB")
+    Test.check(rejected(Stream.append(Stream.State{Core.Bits64{4294967295, 536870911}, Sha.zeros(63n, []), Sha.initial()}, "61")), "stream forged counter cannot wrap")
+    Test.check(rejected(Stream.append(Stream.State{Core.Bits64{1, 0}, Nil{}, Sha.initial()}, "61")), "stream tail length must match counter")
+    Test.check(no_digest(Stream.finish(Stream.State{Core.Bits64{1, 0}, Nil{}, Sha.initial()})), "stream finalization rejects inconsistent state")
+    Test.check(no_digest(Stream.finish(Stream.State{Core.Bits64{1, 536870912}, [0], Sha.initial()})), "stream finalization enforces total bound")
+    Test.check(Core.Bits64.equal(Stream.advance(Core.Bits64{4294967290, 1}, 10), Core.Bits64{4, 2}), "byte counter carries across a four-GiB boundary")
+    Test.check(matches(Stream.finish(Stream.State{Core.Bits64{0, 1}, Nil{}, Sha.initial()}),
+      "7ccf0d399639597c6ac9bd868695ea3bdcba23e33da8cb4e089e20cdff2e3300"), "padding encodes the high length word (OpenSSL synthetic state)")
     IO.print("ALL STREAMING SHA-256 TESTS PASSED")

@@ -20,6 +20,10 @@ The [preview.3 record](../verification/directory-s3-preview/README.md) links the
 released source, native tests and downloads. OneDrive and actual R2 account
 acceptance remain separate next steps.
 
+In current source, a binary file can cross 4 GiB through the local save and
+recovery path or through S3 multipart upload. Both size words and the SHA-256
+survive readback. [Large-file tests and platform coverage](../verification/file-sizes/README.md)
+
 ## A summary without downloading the records
 
 A client mounts a scoped Writ session. It can see a view named

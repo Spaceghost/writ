@@ -89,7 +89,7 @@ try {
     Wait-For { [WritWindow]::FindWindow('WritDesktop.7DDDA5C1', 'Writ') -ne [IntPtr]::Zero } 'desktop window created'
     $script:window = [WritWindow]::FindWindow('WritDesktop.7DDDA5C1', 'Writ')
     Wait-For { (Text 204) -eq 'Watching hello.txt' } 'GUI observes provider readiness'
-    Assert ((Text 203) -match 'only hello.txt.*64 KiB') 'public single-file scope visible'
+    Assert ((Text 203) -match 'only hello.txt syncs') 'public single-file scope visible'
     Assert (-not (Get-ItemProperty -LiteralPath $runKey -Name Writ -ErrorAction SilentlyContinue)) 'sign-in startup is opt-in'
     Assert ((Get-Content -LiteralPath $log -Raw) -match 'DESKTOP_TRAY_ADDED') 'Shell accepted notification-area icon'
     Assert ([WritWindow]::TrayIconExists($script:window)) 'Shell returns actual notification-icon rectangle'
@@ -114,14 +114,23 @@ try {
     Wait-For { (Text 205) -eq 'Last save confirmed in the local backing store.' } 'Resume reconciles paused edit through provider'
     $info = & $cli inspect $root | ConvertFrom-Json
     Assert ($LASTEXITCODE -eq 0 -and $info.inSync) 'resumed edit marked in sync by existing provider'
-    # Exercise a real failed operation, then a recoverable edit. UI never
-    # labels this as a completed save or discards the oversized local bytes.
     [IO.File]::WriteAllBytes($hello, (New-Object byte[] 65537))
-    Wait-For { (Text 204) -eq 'Needs attention' } 'oversized file produces visible error'
-    Assert ((Get-Item -LiteralPath $hello).Length -eq 65537) 'failed edit retained'
-    Snapshot 'activity-error'
+    Wait-For {
+        $status = & $cli inspect $root | ConvertFrom-Json
+        $status.inSync -and $status.size -eq 65537
+    } 'Save above the former 64 KiB boundary is confirmed'
+    # Withhold the head of this disposable store while an edit is pending.
+    $head = Join-Path $env:LOCALAPPDATA 'WritDemo\store\head'
+    $heldHead = "$head.smoke-held"
+    [IO.File]::Move($head, $heldHead)
+    try {
+        [IO.File]::WriteAllText($hello, 'Retained after failure')
+        Wait-For { (Text 204) -eq 'Needs attention' } 'Missing backing head produces visible error'
+        Assert ([IO.File]::ReadAllText($hello) -eq 'Retained after failure') 'Failed edit remains readable'
+        Snapshot 'activity-error'
+    } finally { [IO.File]::Move($heldHead, $head) }
     [IO.File]::WriteAllText($hello, "Recovered valid edit.`r`n", (New-Object Text.UTF8Encoding $false))
-    Wait-For { (Text 205) -eq 'Last save confirmed in the local backing store.' } 'valid edit clears observed error after commit'
+    Wait-For { (Text 205) -eq 'Last save confirmed in the local backing store.' } 'Restored backing head allows the next save'
     # Select the real native tab through UIA rather than an app test endpoint.
     UI 'settings' ([WritWindow]::GetDlgItem($script:window, 110))
     Wait-For { [WritWindow]::IsWindowVisible([WritWindow]::GetDlgItem($script:window, 106)) } 'settings panel displayed'

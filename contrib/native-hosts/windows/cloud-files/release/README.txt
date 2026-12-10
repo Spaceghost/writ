@@ -17,8 +17,8 @@ Credential Manager. OneDrive account sign-in is not included yet.
 Open folder now opens %USERPROFILE%\Writ Cloud. Add files and nested folders.
 They stay fully available offline. Writ syncs with other Writ clients using
 the same bucket/prefix; it does not mirror arbitrary existing S3 objects.
-The current bounds are 2048 tracked paths (including deletion records) and
-1 GiB per file. State, staging and recovery must be on the same local NTFS
+The catalog tracks up to 2048 paths including deletion records. Files stream
+using the endpoint’s single or multipart upload API. State, staging and recovery must be on the same local NTFS
 volume as the sync folder. Symlinks, junctions, hard links, short-name aliases
 and ambiguous Windows filenames are refused. Large-folder throughput is not
 qualified; scans are serial and polling-based.
@@ -28,7 +28,7 @@ retained on failures and conflicts. Differing concurrent edits are never
 silently overwritten. Preserve your local edit separately before resolving a
 conflict with the desired remote version. Settings opens recovery copies and
 diagnostics. Recovery retains displaced files before a remote replacement or
-deletion; its 1024-item limit requires reviewing/moving older copies. Remote
+deletion. Move or remove older recovery copies to reclaim local space. Remote
 content objects and deletion records are retained without automatic cleanup.
 
 Disconnect removes the active connection setting and its credential; files
@@ -37,7 +37,8 @@ separate history and syncs the files already present in Writ Cloud.
 
 LOCAL FILES ON DEMAND
 Without a cloud connection, Open folder opens %USERPROFILE%\Writ. Its hello.txt
-is a public test file, up to 64 KiB, backed by a local store. It begins as a
+is a public test file backed by a local store. File size follows available NTFS
+capacity for content, immutable versions and recovery. It begins as a
 placeholder and hydrates when opened. Unopened placeholders need Writ running.
 This existing preview.2 behavior is separate from fully hydrated cloud folders.
 

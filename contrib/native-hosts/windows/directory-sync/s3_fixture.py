@@ -11,6 +11,10 @@ import json
 import os
 import re
 import ssl
+import shutil
+import uuid
+import xml.etree.ElementTree as ET
+from urllib.parse import parse_qsl, quote, urlsplit
 import tempfile
 import threading
 import time
@@ -21,7 +25,8 @@ SECRET = "public-disposable-fixture-secret"
 PREFIX = "/writ-test/writ/"
 CHUNK = 64 * 1024
 MAXIMUM_MANIFEST = 4 * 1024 * 1024
-MAXIMUM_OBJECT = 1024 * 1024 * 1024
+MAXIMUM_PART = 5 << 30
+MAXIMUM_PARTS = 10000
 EMPTY_HASH = hashlib.sha256(b"").hexdigest()
 
 
@@ -41,6 +46,7 @@ def main():
     objects.mkdir()
     lock = threading.Lock()
     verified = 0
+    uploads = {}
 
     class Handler(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -74,7 +80,7 @@ def main():
             headers = self.headers.get_all("Content-Length", [])
             if self.headers.get("Transfer-Encoding") or len(headers) > 1:
                 raise ValueError("ambiguous request length")
-            if not headers and self.command == "GET":
+            if not headers and self.command in ("GET", "DELETE", "POST"):
                 return 0
             if not headers:
                 raise ValueError("missing request length")
@@ -99,7 +105,7 @@ def main():
             headers = "".join(name + ":" + self.headers[name].strip() + "\n" for name in names)
             date = self.headers["x-amz-date"]
             scope = date[:8] + "/auto/s3/aws4_request"
-            canonical = self.command + "\n" + self.path + "\n\n" + headers + "\n" + auth[3] + "\n" + payload
+            canonical = self.command + "\n" + self.resource + "\n" + self.query + "\n" + headers + "\n" + auth[3] + "\n" + payload
             to_sign = "AWS4-HMAC-SHA256\n" + date + "\n" + scope + "\n" + hashlib.sha256(canonical.encode()).hexdigest()
             key = ("AWS4" + SECRET).encode()
             for part in (date[:8], "auto", "s3", "aws4_request"):
@@ -159,7 +165,7 @@ def main():
                 if expected != etag:
                     (directory / "cas-rejected").write_text("412")
                     return self.reply(412)
-            if not is_manifest and self.path != PREFIX + "objects/" + payload:
+            if not is_manifest and self.resource != PREFIX + "objects/" + payload:
                 return self.reply(400)
             stage.replace(target)
             return self.reply(200, etag='"' + payload + '"')
@@ -169,15 +175,85 @@ def main():
             verified += 1
             (directory / "verified.txt").write_text(str(verified))
 
+        def multipart(self, fields, target, stage, names, payload):
+            if self.command == "POST" and fields == {"uploads": ""}:
+                if stage.stat().st_size:
+                    return self.reply(400)
+                token = uuid.uuid4().hex + "+/="
+                folder = Path(tempfile.mkdtemp(dir=directory))
+                uploads[token] = (self.resource, folder)
+                return self.reply(200, f"<InitiateMultipartUploadResult><UploadId>{token}</UploadId></InitiateMultipartUploadResult>".encode())
+            token = fields.get("uploadId", "")
+            session = uploads.get(token)
+            if not session or session[0] != self.resource:
+                return self.reply(404)
+            folder = session[1]
+            if self.command == "PUT" and set(fields) == {"partNumber", "uploadId"}:
+                number = fields["partNumber"]
+                if not number.isascii() or not number.isdecimal() or not 1 <= int(number) <= MAXIMUM_PARTS:
+                    return self.reply(400)
+                stage.replace(folder / str(int(number)))
+                return self.reply(200, etag=f'"{payload}"')
+            if set(fields) != {"uploadId"}:
+                return self.reply(400)
+            if self.command == "DELETE":
+                shutil.rmtree(folder)
+                del uploads[token]
+                (directory / "aborted").touch()
+                return self.reply(204)
+            if self.command != "POST" or "if-none-match" not in names or self.headers.get("If-None-Match") != "*":
+                return self.reply(428)
+            if target.exists():
+                return self.reply(412)
+            if (directory / "fail-complete").exists():
+                return self.reply(200, b" \n<?xml version=\"1.0\"?><Error><Code>InternalError</Code></Error>")
+            whole = hashlib.sha256()
+            try:
+                parts = ET.parse(stage).getroot()
+                if parts.tag != "CompleteMultipartUpload" or not 1 <= len(parts) <= MAXIMUM_PARTS:
+                    raise ValueError("invalid completion")
+                assembled = stage.with_name("assembled")
+                with assembled.open("xb") as output:
+                    for number, part in enumerate(parts, 1):
+                        if part.tag != "Part" or part.findtext("PartNumber") != str(number):
+                            raise ValueError("unordered completion")
+                        saved = folder / str(number)
+                        if number != len(parts) and saved.stat().st_size < 5 << 20:
+                            raise ValueError("short non-final part")
+                        digest = hashlib.sha256()
+                        with saved.open("rb") as source:
+                            while block := source.read(CHUNK):
+                                digest.update(block)
+                                whole.update(block)
+                                output.write(block)
+                        if part.findtext("ETag") != f'"{digest.hexdigest()}"':
+                            raise ValueError("part ETag mismatch")
+                if self.resource != PREFIX + "objects/" + whole.hexdigest():
+                    raise ValueError("assembled digest mismatch")
+            except (ET.ParseError, ValueError, FileNotFoundError):
+                return self.reply(400)
+            assembled.replace(target)
+            shutil.rmtree(folder)
+            del uploads[token]
+            (directory / "completed-parts").write_text(str(len(parts)))
+            return self.reply(200, f'<CompleteMultipartUploadResult><ETag>"{whole.hexdigest()}"</ETag></CompleteMultipartUploadResult>'.encode())
+
         def request(self):
             # Each request gets a fresh connection. Do not parse an unread
             # rejected body as a request or let a broken reader hold the lock.
             self.close_connection = True
-            if not self.path.startswith(PREFIX) or "?" in self.path:
+            url = urlsplit(self.path)
+            self.resource = url.path
+            pairs = parse_qsl(url.query, keep_blank_values=True)
+            fields = dict(pairs)
+            self.query = "&".join(f"{quote(k, safe='')}={quote(v, safe='')}" for k, v in sorted(pairs))
+            if len(fields) != len(pairs) or not self.resource.startswith(PREFIX):
                 return self.reply(400)
-            is_manifest = self.path == PREFIX + "manifest.writ"
+            is_manifest = self.resource == PREFIX + "manifest.writ"
+            if (is_manifest and fields) or (not is_manifest and not re.fullmatch(PREFIX + r"objects/[0-9a-f]{64}", self.resource)):
+                return self.reply(400)
             try:
-                size = self.length(MAXIMUM_MANIFEST if is_manifest else MAXIMUM_OBJECT)
+                size = self.length(MAXIMUM_MANIFEST if is_manifest or self.command == "POST" else MAXIMUM_PART)
             except ValueError:
                 return self.reply(400)
             except OverflowError:
@@ -186,7 +262,7 @@ def main():
             names = self.authenticated(payload)
             if names is None or (self.command == "GET" and payload != EMPTY_HASH):
                 return self.reply(403)
-            target = objects / hashlib.sha256(self.path.encode()).hexdigest()
+            target = objects / hashlib.sha256(self.resource.encode()).hexdigest()
             self.connection.settimeout(25)
             if self.command == "GET":
                 if not is_manifest:
@@ -202,10 +278,16 @@ def main():
                     self.barrier("hold-put")
                 with lock:
                     self.accepted()
+                    if fields:
+                        return self.multipart(fields, target, stage, names, payload)
+                    if self.command != "PUT":
+                        return self.reply(405)
                     return self.publish(target, stage, is_manifest, names, payload)
 
         do_GET = request
         do_PUT = request
+        do_POST = request
+        do_DELETE = request
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)

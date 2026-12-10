@@ -68,3 +68,5 @@ assets. The zone's existing Cloudflare challenge injection changes the raw HTML;
 only that identified injected script was excluded when comparing authored bytes.
 Live Chromium checks passed at 390px and 1440px. Subsequent master changes record
 evidence and promote the completed contracts; they do not replace the release tag.
+
+For the later 64-bit file and multipart implementation, see the [large-file verification record](../file-sizes/README.md).

@@ -1,4 +1,4 @@
-#include "native.hpp"
+#include "store.hpp"
 extern "C" {
 #include "../policy_pipe.h"
 }
@@ -31,9 +31,9 @@ public:
         check(writ_policy_start(&pipe, node, bridge, module), "start Bend monitor");
     }
     ~Monitor() { writ_policy_stop(&pipe); }
-    Reply call(const char* op, DWORD a = 0, DWORD b = 0, const std::string& body = "-") {
+    Reply call(const char* op, DWORD a = 0, DWORD b = 0, const std::string& body = "-", DWORD c = 0, DWORD d = 0) {
         std::string request = "WRITFS1\t" + std::string(op) + "\t" + std::to_string(a) +
-            "\t" + std::to_string(b) + "\t0\t0\t" + body + "\n";
+            "\t" + std::to_string(b) + "\t" + std::to_string(c) + "\t" + std::to_string(d) + "\t" + body + "\n";
         char response[WRIT_POLICY_REPLY_MAX];
         check(writ_policy_exchange(&pipe, request.c_str(), response, sizeof(response)), "Bend transport stopped");
         // policy_pipe has already validated the full canonical reply and sequence.
@@ -41,6 +41,11 @@ public:
         size_t q = text.find('\t', p + 1), r = text.find('\t', q + 1);
         return {text.substr(p + 1, q - p - 1) == "OK",
             static_cast<DWORD>(std::stoul(text.substr(q + 1, r - q - 1))), text.substr(r + 1)};
+    }
+    Reply observe(const char* op, const Meta& m, const std::string& detail) {
+        auto r = call(op, m.version, static_cast<DWORD>(m.size), detail, static_cast<DWORD>(m.size >> 32));
+        if (!r.ok) throw Error(("Bend: " + r.detail).c_str(), ERROR_INVALID_DATA);
+        return r;
     }
     Reply require(const char* op, DWORD a = 0, DWORD b = 0, const std::string& body = "-") {
         auto r = call(op, a, b, body);
@@ -69,13 +74,13 @@ static Placeholder inspect(HANDLE h) {
         result.on_disk = result.size;
         return result;
     }
-    alignas(CF_PLACEHOLDER_STANDARD_INFO) unsigned char buffer[sizeof(CF_PLACEHOLDER_STANDARD_INFO) + sizeof(Meta)]{};
+    alignas(CF_PLACEHOLDER_STANDARD_INFO) unsigned char buffer[sizeof(CF_PLACEHOLDER_STANDARD_INFO) + wide_frame]{};
     DWORD returned = 0;
     hr(CfGetPlaceholderInfo(h, CF_PLACEHOLDER_INFO_STANDARD, buffer, sizeof(buffer), &returned), "placeholder info");
     auto info = reinterpret_cast<CF_PLACEHOLDER_STANDARD_INFO*>(buffer);
-    if (info->FileIdentityLength != sizeof(Meta) || returned < offsetof(CF_PLACEHOLDER_STANDARD_INFO, FileIdentity) + sizeof(Meta))
+    if (info->FileIdentityLength > wide_frame || returned < offsetof(CF_PLACEHOLDER_STANDARD_INFO, FileIdentity) + info->FileIdentityLength)
         throw Error("foreign placeholder identity", ERROR_INVALID_DATA);
-    memcpy(&result.identity, info->FileIdentity, sizeof(Meta)); valid(result.identity);
+    result.identity = decode(info->FileIdentity, info->FileIdentityLength);
     result.in_sync = info->InSyncState == CF_IN_SYNC_STATE_IN_SYNC;
     result.on_disk = info->OnDiskDataSize.QuadPart;
     return result;
@@ -143,31 +148,53 @@ class Provider {
     Monitor monitor;
     std::mutex mutex;
     Meta base;
+    std::optional<Store::Version> verified_version;
     CF_CONNECTION_KEY connection{};
     bool connected = false, fail_writeback;
     std::atomic<unsigned long long> fetched_bytes{0};
     std::string last_attempt;
-    size_t recoveries = 0;
 
     void create_placeholder() {
-        auto listing = monitor.require("LIST", 0, 0, "hello.txt");
-        if (listing.value != base.size || listing.detail != hash(base)) throw Error("listing metadata", ERROR_INVALID_DATA);
+        auto listing = monitor.observe("STAT", base, "hello.txt");
+        if (listing.value != base.version || listing.detail != base.sha) throw Error("listing metadata", ERROR_INVALID_DATA);
         // No backing payload is read anywhere on this startup/listing path.
         CF_PLACEHOLDER_CREATE_INFO file{};
         file.RelativeFileName = L"hello.txt";
-        file.FsMetadata.FileSize.QuadPart = listing.value;
+        file.FsMetadata.FileSize.QuadPart = base.size;
         file.FsMetadata.BasicInfo.FileAttributes = FILE_ATTRIBUTE_NORMAL;
         FILETIME now; GetSystemTimeAsFileTime(&now);
         memcpy(&file.FsMetadata.BasicInfo.CreationTime, &now, sizeof(now));
         file.FsMetadata.BasicInfo.LastWriteTime = file.FsMetadata.BasicInfo.CreationTime;
         file.FsMetadata.BasicInfo.LastAccessTime = file.FsMetadata.BasicInfo.CreationTime;
         file.FsMetadata.BasicInfo.ChangeTime = file.FsMetadata.BasicInfo.CreationTime;
-        file.FileIdentity = &base; file.FileIdentityLength = sizeof(base);
+        auto identity = frame(base);
+        file.FileIdentity = identity.data(); file.FileIdentityLength = static_cast<DWORD>(identity.size());
         file.Flags = CF_PLACEHOLDER_CREATE_FLAG_MARK_IN_SYNC;
         DWORD count = 0;
         hr(CfCreatePlaceholders(root.c_str(), &file, 1, CF_CREATE_FLAG_NONE, &count), "create placeholder");
         hr(file.Result, "placeholder result");
         if (count != 1) throw Error("placeholder count", ERROR_INVALID_DATA);
+    }
+    Store::Version& open_verified(const CF_CALLBACK_INFO& info, const Meta& identity) {
+        if (verified_version && same(verified_version->identity, identity)) {
+            // Sharing the pinned handle only for reads excludes changes between callbacks.
+            monitor.observe("READ_FILE", identity, verified_version->identity.sha);
+            return *verified_version;
+        }
+        auto version = store.open_version(identity);
+        ULONGLONG last_report = GetTickCount64();
+        auto progress = [&](uint64_t verified) {
+            auto now = GetTickCount64();
+            if (now - last_report < 5000) return;
+            LARGE_INTEGER total{}, done{};
+            total.QuadPart = identity.size;
+            done.QuadPart = static_cast<LONGLONG>(verified);
+            hr(CfReportProviderProgress(info.ConnectionKey, info.TransferKey, total, done), "Report hydration progress");
+            last_report = now;
+        };
+        auto sha = file_digest(version.file, version.start, identity.size, INVALID_HANDLE_VALUE, nullptr, progress);
+        monitor.observe("READ_FILE", identity, sha);
+        return verified_version.emplace(std::move(version));
     }
     static void CALLBACK fetch(const CF_CALLBACK_INFO* info, const CF_CALLBACK_PARAMETERS* request) noexcept {
         auto self = static_cast<Provider*>(info->CallbackContext);
@@ -179,36 +206,69 @@ class Provider {
         params.ParamSize = static_cast<ULONG>(offsetof(CF_OPERATION_PARAMETERS, TransferData) + sizeof(params.TransferData));
         params.TransferData.Offset = request->FetchData.RequiredFileOffset;
         params.TransferData.Length = request->FetchData.RequiredLength;
-        params.TransferData.CompletionStatus = cloud_failure;
+        auto remaining_offset = params.TransferData.Offset;
+        auto remaining_length = params.TransferData.Length;
         try {
             std::lock_guard<std::mutex> lock(self->mutex);
             event("FETCH_REQUEST");
-            if (info->FileIdentityLength != sizeof(Meta)) throw Error("fetch identity", ERROR_INVALID_DATA);
-            Meta identity; memcpy(&identity, info->FileIdentity, sizeof(identity)); valid(identity);
-            auto bytes = self->store.read(identity);
-            self->fetched_bytes.fetch_add(bytes.size());
-            self->monitor.require("READ", identity.version, 0, hex(bytes));
+            auto identity = decode(info->FileIdentity, info->FileIdentityLength);
+            const auto requested = request->FetchData.RequiredLength.QuadPart;
+            auto offset = request->FetchData.RequiredFileOffset.QuadPart;
+            if (offset < 0 || offset > identity.size || requested < -1)
+                throw Error("Invalid hydration range", ERROR_INVALID_DATA);
+            const auto available = identity.size - offset;
+            const auto needed = requested == -1 ? available : std::min(available, requested);
+            // Cloud Files accepts page-aligned transfers and a short final page at EOF.
+            const LONGLONG page = 4096;
+            auto end = offset + needed;
+            if (needed) {
+                offset -= offset % page;
+                end = std::min(identity.size, ((end + page - 1) / page) * page);
+            }
+            const auto count = end - offset;
+            auto& version = self->open_verified(*info, identity);
             params.TransferData.CompletionStatus = 0;
-            params.TransferData.Buffer = bytes.data(); params.TransferData.Offset.QuadPart = 0;
-            params.TransferData.Length.QuadPart = static_cast<LONGLONG>(bytes.size());
-            hr(CfExecute(&operation, &params), "transfer data");
-            event("FETCH bytes=" + std::to_string(bytes.size()) + " version=" + std::to_string(identity.version));
+            params.TransferData.Offset.QuadPart = offset;
+            params.TransferData.Length.QuadPart = count;
+            read_range(version.file, version.start + offset, count, [&](const unsigned char* data, DWORD length) {
+                params.TransferData.Buffer = data;
+                params.TransferData.Offset.QuadPart = offset;
+                params.TransferData.Length.QuadPart = length;
+                hr(CfExecute(&operation, &params), "transfer data");
+                offset += length;
+                remaining_offset.QuadPart = offset;
+                remaining_length.QuadPart = end - offset;
+            });
+            if (count == 0) {
+                params.TransferData.Buffer = nullptr;
+                hr(CfExecute(&operation, &params), "Complete empty fetch");
+            }
+            self->fetched_bytes.fetch_add(count);
+            event("FETCH bytes=" + std::to_string(count) + " version=" + std::to_string(identity.version));
             return;
         } catch (const std::exception& e) { event(std::string("FETCH_FAILED ") + e.what()); }
         // Always complete a failed callback; no pending user read waits for timeout.
         params.TransferData.Buffer = nullptr;
-        params.TransferData.Offset = request->FetchData.RequiredFileOffset;
-        params.TransferData.Length = request->FetchData.RequiredLength;
+        params.TransferData.Offset = remaining_offset;
+        params.TransferData.Length = remaining_length;
         params.TransferData.CompletionStatus = cloud_failure;
         CfExecute(&operation, &params);
     }
-    void recovery_copy(const Bytes& bytes) {
-        if (recoveries >= 256) throw Error("recovery capacity; retain edits and archive recovery files", ERROR_DISK_FULL);
+    Handle recovery_copy(HANDLE file, int64_t size, HANDLE completed, std::string& digest) {
         auto name = nonce();
-        durable_file(state / L"recovery" / (name + ".bin"), bytes.data(), static_cast<DWORD>(bytes.size()));
-        ++recoveries;
-        durable_file(state / L"recovery" / (name + ".base"), &base, sizeof(base));
+        auto path = state / L"recovery" / (name + ".bin");
+        auto copy = open(path, GENERIC_READ | GENERIC_WRITE | DELETE, FILE_SHARE_READ, CREATE_NEW, FILE_FLAG_WRITE_THROUGH);
+        try {
+            digest = file_digest(file, 0, size, copy, completed);
+            check(FlushFileBuffers(copy), "Flush recovery copy");
+        } catch (...) {
+            FILE_DISPOSITION_INFO discard{TRUE};
+            SetFileInformationByHandle(copy, FileDispositionInfo, &discard, sizeof(discard));
+            throw;
+        }
+        save_meta(state / L"recovery" / (name + ".base"), base);
         event("RECOVERY " + name + ".bin");
+        return copy;
     }
     void reconcile() {
         std::lock_guard<std::mutex> lock(mutex);
@@ -223,7 +283,6 @@ class Provider {
             attributes = inspect(h);
         }
         if (attributes.cloud && attributes.in_sync && same(attributes.identity, base)) return;
-        if (attributes.size < 0 || attributes.size > max_bytes) throw Error("64 KiB edit limit; local file retained", ERROR_FILE_TOO_LARGE);
         if (attributes.cloud && attributes.on_disk < attributes.size)
             throw Error("partial dirty placeholder retained; open to finish hydration", ERROR_CLOUD_FILE_NOT_IN_SYNC);
 
@@ -240,44 +299,53 @@ class Provider {
             throw Error("partial dirty replacement retained", ERROR_CLOUD_FILE_NOT_IN_SYNC);
         auto before = fingerprint(file);
         if (before == last_attempt) return;
-        auto bytes = guard.read();
+        if (attributes.size < 0) throw Error("Invalid file length", ERROR_INVALID_DATA);
+        Handle completed(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+        check(completed.value != nullptr, "Oplock read completion");
         bool attempted = false;
         try {
             auto store_lock = store.lock();
-            recovery_copy(bytes);
+            std::string checksum;
+            auto snapshot = recovery_copy(file, attributes.size, completed, checksum);
             auto observed = store.head();
-            auto proposal = monitor.call("PREPARE", base.version, observed.version, hex(bytes));
+            auto proposal = monitor.call("PREPARE_FILE", base.version, observed.version, checksum,
+                static_cast<DWORD>(attributes.size), static_cast<DWORD>(attributes.size >> 32));
             if (!proposal.ok) {
                 last_attempt = before;
                 event("WRITEBACK_FAILED " + proposal.detail + " local_edit_retained");
                 return;
             }
             attempted = true;
-            Meta replacement = metadata(proposal.value, bytes);
-            if (hash(replacement) != proposal.detail) throw Error("candidate checksum", ERROR_CRC);
+            Meta replacement{proposal.value, attributes.size, checksum};
+            if (!valid_meta(replacement) || checksum != proposal.detail) throw Error("candidate checksum", ERROR_CRC);
             if (fail_writeback) throw Error("injected writeback failure", ERROR_WRITE_FAULT);
-            store.publish(replacement, bytes);
-            monitor.require("PERSISTED", replacement.version, replacement.size, hash(replacement));
+            store.publish(replacement, snapshot);
+            monitor.observe("PERSISTED", replacement, replacement.sha);
             // Keep the local expected base across provider restarts and across
             // ReplaceFile, where the old placeholder identity may disappear.
-            atomic_file(state / L"base", &replacement, sizeof(replacement));
+            save_meta(state / L"base", replacement);
             base = replacement;
             // Convert replacement files without marking them. In-sync marking
             // is admitted only after exact readback, with the exclusive oplock
             // reference retained from snapshot through completion. Windows'
             // optional conditional-USN marking rejects dirty files on the
             // tested platform; it is not used as the concurrency primitive.
+            auto identity = frame(base);
+            auto identity_size = static_cast<DWORD>(identity.size());
             if (!attributes.cloud) {
-                hr(CfConvertToPlaceholder(file, &base, sizeof(base), CF_CONVERT_FLAG_NONE,
+                hr(CfConvertToPlaceholder(file, identity.data(), identity_size, CF_CONVERT_FLAG_NONE,
                     nullptr, nullptr), "convert replacement");
             }
             USN usn = file_usn(file);
-            monitor.require("MATCH", base.version, 0, hex(guard.read()));
+            LARGE_INTEGER length;
+            check(GetFileSizeEx(file, &length), "Local readback length");
+            Meta local{base.version, length.QuadPart, file_digest(file, 0, length.QuadPart, INVALID_HANDLE_VALUE, completed)};
+            monitor.observe("MATCH_FILE", local, local.sha);
             if (file_usn(file) != usn) throw Error("local metadata changed during readback", ERROR_CLOUD_FILE_NOT_IN_SYNC);
-            hr(CfUpdatePlaceholder(file, nullptr, &base, sizeof(base), nullptr, 0,
+            hr(CfUpdatePlaceholder(file, nullptr, identity.data(), identity_size, nullptr, 0,
                 CF_UPDATE_FLAG_MARK_IN_SYNC, nullptr, nullptr), "update and mark under exclusive oplock");
             last_attempt.clear();
-            event("COMMIT version=" + std::to_string(base.version) + " sha256=" + hash(base));
+            event("COMMIT version=" + std::to_string(base.version) + " sha256=" + base.sha);
         } catch (const Error& e) {
             if (!attempted && e.code == ERROR_SHARING_VIOLATION) throw;
             if (attempted) monitor.require("FAILED");
@@ -299,13 +367,9 @@ public:
         bool fresh = !fs::exists(state / L"base");
         if (fresh) {
             auto locked = store.lock(); base = store.head();
-            atomic_file(state / L"base", &base, sizeof(base));
+            save_meta(state / L"base", base);
         } else base = read_meta(state / L"base");
-        for (const auto& item : fs::directory_iterator(state / L"recovery")) {
-            if (item.path().extension() == L".bin") ++recoveries;
-            if (recoveries > 256) throw Error("recovery capacity", ERROR_DISK_FULL);
-        }
-        monitor.require("INIT", base.version, base.size, hash(base));
+        monitor.observe("INIT", base, base.sha);
         auto identity = "WritPublic01:" + path_key(store.path) + ":" + path_key(root);
         CF_SYNC_REGISTRATION registration{}; registration.StructSize = sizeof(registration);
         registration.ProviderName = L"Writ public demo"; registration.ProviderVersion = L"1.0";
@@ -346,19 +410,21 @@ public:
 static void seed(const Store& store) {
     private_directory(store.path);
     auto locked = store.lock();
-    if (fs::exists(store.path / L"head")) { valid(store.head()); event("SEEDED existing_store"); return; }
+    if (fs::exists(store.path / L"head")) { store.head(); event("SEEDED existing_store"); return; }
     const char text[] = "Hello from Writ!\r\nThis is public fixture data. Edit and save me in Notepad.\r\n";
-    Bytes bytes(text, text + sizeof(text) - 1);
-    store.publish(metadata(1, bytes), bytes);
+    auto snapshot = open(store.path / ("seed-" + nonce()), GENERIC_READ | GENERIC_WRITE | DELETE, 0,
+        CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE);
+    constexpr DWORD length = sizeof(text) - 1;
+    write_exact(snapshot, text, length);
+    store.publish(Meta{1, length, digest(text, length)}, snapshot);
     event("SEEDED public_hello");
 }
 static void remove(const fs::path& root, const Store& store) {
     auto state = state_path(store, root);
     auto lock = open(state / L"provider.lock", GENERIC_READ | GENERIC_WRITE, 0, OPEN_EXISTING);
     owned_registration(root, store);
-    size_t count = 0;
     for (const auto& item : fs::directory_iterator(root)) {
-        if (++count > 256 || item.is_directory()) throw Error("inspect extra entries before removal", ERROR_NOT_SUPPORTED);
+        if (item.is_directory()) throw Error("inspect extra entries before removal", ERROR_NOT_SUPPORTED);
         auto file = open(item.path(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT);
         auto p = inspect(file);
         if (p.cloud && !p.in_sync && p.on_disk < p.size)

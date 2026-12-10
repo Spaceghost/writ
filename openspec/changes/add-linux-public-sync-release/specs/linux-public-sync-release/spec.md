@@ -17,8 +17,8 @@ replacement saves SHALL survive provider termination and fresh-root reads.
 
 #### Scenario: Multi-chunk binary save on Linux
 
-- **WHEN** users save a file spanning multiple I/O chunks within the Linux file bound
-- **THEN** the provider verifies the exact bytes in Bend before publication and during readback
+- **WHEN** users save a file with content on both sides of the 4 GiB boundary
+- **THEN** Bend checks the full length and SHA-256 observed from frozen native bytes before publication and on readback
 - **AND** a fresh root lists the full logical size without fetching the payload and reads the exact committed bytes
 
 ### Requirement: LPS002 Frozen writeback and recoverable failures
@@ -38,6 +38,12 @@ automatic rebase or unguarded retry SHALL occur.
 - **WHEN** writeback fails or another root advances the expected base
 - **THEN** the edit remains readable and recoverable, stays out of sync, and does
   not overwrite the newer backing version
+
+#### Scenario: The backing volume fills during a save
+
+- **WHEN** an explicit fsync cannot complete because the backing volume is full
+- **THEN** the application receives the filesystem error and the local edit stays available
+- **AND** freeing storage permits a retry against the same expected revision.
 
 ### Requirement: LPS003 Per-user installed and portable operation
 

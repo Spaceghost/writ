@@ -185,7 +185,9 @@ and its size is independent of the socket packet or hash buffer.
 A transform worker can read an 8 MiB input and write a same-size result
 to stdout. The transform launcher gives stdout a private pipe, and the
 supervisor event loop drains bounded buffers into a non-executable memory
-file with a caller-configured byte limit. The worker closes stdout and
+file. A trusted launcher can pass `UINT64_MAX / 8` as the result limit to use
+the full length representable by SHA-256, or supply a smaller staging quota.
+The filesystem and the supervisor’s available storage still apply. The worker closes stdout and
 stays alive while the supervisor seals the file. The private
 `SEAL_RESULT` request checks the worker's current authority with Bend and
 records the digest under the worker number and host incarnation. The

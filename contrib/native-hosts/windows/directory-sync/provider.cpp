@@ -48,11 +48,17 @@ class Provider {
     std::string last_error;
 
     void persist(const std::string& name, const Snapshot& snapshot) {
-        if (snapshot.version) baseline[name] = snapshot;
-        auto bytes = encode(baseline); writ::atomic_file(state / L"baseline", bytes.data(), static_cast<DWORD>(bytes.size()));
+        const auto previous = get(baseline, name);
+        if (!snapshot.version || (previous.version == snapshot.version && previous.kind == snapshot.kind &&
+            previous.size == snapshot.size && previous.hash == snapshot.hash)) return;
+        auto updated = baseline;
+        updated[name] = snapshot;
+        auto bytes = encode(updated);
+        writ::atomic_file(state / L"baseline", bytes.data(), static_cast<DWORD>(bytes.size()));
+        baseline = std::move(updated);
     }
     std::pair<Catalog, std::string> remote() {
-        auto response = s3.request("GET", "manifest.writ");
+        auto response = s3.get_manifest();
         if (response.status == 404) {
             if (!baseline.empty() || fs::exists(state / L"remote-established")) throw writ::Error("Established remote manifest is missing; local files retained", ERROR_FILE_NOT_FOUND);
             return {{}, ""};
@@ -61,24 +67,16 @@ class Provider {
         auto catalog = decode(response.body);
         return {std::move(catalog), std::move(response.etag)};
     }
-    void recovery_capacity() {
-        size_t count = 0;
-        for (const auto& entry : fs::directory_iterator(recovery)) {
-            (void)entry;
-            if (++count >= 1024) throw writ::Error("Recovery folder has reached 1024 items; review and move older copies before retrying", ERROR_DISK_FULL);
-        }
-    }
     void apply(Monitor& monitor, const std::string& name, const Snapshot& remote_value, Temporary& download) {
         auto target = root / relative_path(name);
         Parents parents(target.parent_path(), remote_value.kind == 0);
         auto current = frozen(target, true);
         Snapshot observed = current.value == INVALID_HANDLE_VALUE ? Snapshot{} : inspect(current);
-        monitor.require("RECHECK", observed.kind, 0, observed.size);
-        monitor.chunks(current, observed.size); monitor.require("RECHECK_END");
+        observed.hash = writ::file_digest(current, 0, observed.size);
+        monitor.snapshot("RECHECK_FILE", observed);
         if (observed.kind == 2 && !fs::is_empty(target))
             throw writ::Error("Folder still contains local files; remote replacement deferred", ERROR_DIR_NOT_EMPTY);
         if (current.value != INVALID_HANDLE_VALUE) {
-            recovery_capacity();
             auto saved = recovery / (writ::nonce() + "-" + utf8(target.filename().native()));
             // Exact frozen handle, never a second pathname lookup. A new local
             // creator after this rename wins the destination; no replace flag.
@@ -102,55 +100,66 @@ class Provider {
         // serializes updates; a competing writer is reconsidered next scan.
         auto remote_value = get(catalog, name);
         Monitor monitor(package); monitor.snapshot("OPEN", get(baseline, name));
-        Temporary snapshot(state);
+        std::optional<Temporary> snapshot;
         Snapshot local;
+        Reply decision;
         {
             Parents parents(target.parent_path(), true);
             auto source = frozen(target);
             if (source.value != INVALID_HANDLE_VALUE) local = inspect(source);
-            monitor.require("LOCAL", local.kind, 0, local.size);
-            monitor.chunks(source, local.size, snapshot.handle);
-            local.hash = monitor.require("LOCAL_END").detail;
-            writ::check(FlushFileBuffers(snapshot.handle), "Flush upload snapshot");
+            // Reject a file larger than S3 can publish before reading or staging it.
+            if (local.kind == 1) multipart_part_size(local.size);
+            local.hash = writ::file_digest(source, 0, local.size);
+            monitor.snapshot("LOCAL_FILE", local);
+            decision = monitor.call("REMOTE", remote_value.kind, remote_value.version, remote_value.size, remote_value.hash);
+            if (!decision.ok) throw writ::Error(("Bend: " + decision.detail).c_str(), ERROR_REVISION_MISMATCH);
+            if (decision.detail == "UPLOAD" && local.kind == 1) {
+                // Release the editor's file before the network transfer. Clean scans need no disk copy.
+                snapshot.emplace(state);
+                writ::read_range(source, 0, local.size, [&](const unsigned char* bytes, DWORD count) {
+                    writ::write_exact(snapshot->handle, bytes, count);
+                });
+                writ::check(FlushFileBuffers(snapshot->handle), "Flush upload snapshot");
+            }
         }
-        auto decision = monitor.call("REMOTE", remote_value.kind, remote_value.version, remote_value.size, remote_value.hash);
-        if (!decision.ok) throw writ::Error(("Bend: " + decision.detail).c_str(), ERROR_REVISION_MISMATCH);
         if (decision.detail == "ADOPT") { persist(name, remote_value); return; }
         if (decision.detail == "UPLOAD") {
             local.version = decision.value;
             namespace_record(names, "CHECK", name, local);
             if (local.kind == 1) {
-                auto upload = s3.request("PUT", "objects/" + local.hash, {}, snapshot.handle, local.size, local.hash, "", true);
+                auto upload = s3.put_object(snapshot->handle, local.size, local.hash);
                 if (upload.status == 412) {
                     // A preexisting content-addressed object is reused only
                     // after its bytes pass the same Bend stream verifier.
                     Temporary existing(state);
-                    auto body = s3.request("GET", "objects/" + local.hash, {}, INVALID_HANDLE_VALUE, 0, "", "", false, existing.handle, local.size);
+                    auto body = s3.get_object(local.hash, existing.handle, local.size);
                     if (body.status != 200 || body.bytes != local.size) throw writ::Error("Existing S3 object does not match", ERROR_CRC);
-                    Monitor check(package); check.snapshot("OPEN", Snapshot{}); check.require("LOCAL", 1, 0, local.size);
-                    check.chunks(existing.handle, local.size);
-                    check.require("LOCAL_END");
+                    Monitor check(package); check.snapshot("OPEN", Snapshot{});
+                    check.snapshot("LOCAL_FILE", Snapshot{1, 0, body.bytes, writ::file_digest(existing.handle, 0, body.bytes)});
                     if (check.snapshot("REMOTE", local).detail != "ADOPT") throw writ::Error("Existing S3 object checksum mismatch", ERROR_CRC);
                 } else if (upload.status != 200) throw writ::Error("S3 object upload failed", upload.status);
             }
             auto candidate = catalog; candidate[name] = local;
             auto bytes = encode(candidate);
-            auto written = s3.request("PUT", "manifest.writ", bytes, INVALID_HANDLE_VALUE, 0, "", etag, etag.empty());
+            auto written = s3.put_manifest(bytes, etag);
             if (written.status != 200) throw writ::Error("Remote changed or S3 manifest publication failed; local files retained", written.status);
+            if (written.etag.empty()) throw writ::Error("S3 did not return the committed manifest ETag", ERROR_INVALID_DATA);
             monitor.snapshot("PUBLISHED", local); persist(name, local);
             namespace_record(names, "SET", name, local);
             catalog = std::move(candidate); etag = written.etag;
-            if (etag.empty()) throw writ::Error("S3 did not return the committed manifest ETag", ERROR_INVALID_DATA);
             std::cout << "COMMIT Uploaded " << name << std::endl;
         } else if (decision.detail == "DOWNLOAD") {
-            Temporary download(state); monitor.require("READ");
+            Temporary download(state);
+            Snapshot received{remote_value.kind, 0, 0, empty_hash()};
             if (remote_value.kind == 1) {
-                auto body = s3.request("GET", "objects/" + remote_value.hash, {}, INVALID_HANDLE_VALUE, 0, "", "", false, download.handle, remote_value.size);
+                auto body = s3.get_object(remote_value.hash, download.handle, remote_value.size);
                 if (body.status != 200 || body.bytes != remote_value.size) throw writ::Error("S3 download failed or was incomplete", body.status);
                 writ::check(FlushFileBuffers(download.handle), "Flush remote download");
-                monitor.chunks(download.handle, remote_value.size);
+                received.size = body.bytes;
+                received.hash = writ::file_digest(download.handle, 0, received.size);
             }
-            monitor.require("READ_END"); apply(monitor, name, remote_value, download);
+            monitor.snapshot("READ_FILE", received);
+            apply(monitor, name, remote_value, download);
         } else throw writ::Error("Unknown Bend directory action", ERROR_INVALID_DATA);
     }
 public:
@@ -175,7 +184,7 @@ public:
         auto identity = profile_id(connection, root) + ":" + writ::hex(reinterpret_cast<const unsigned char*>(&id), sizeof(id));
         auto binding = writ::digest(identity.data(), identity.size());
         if (existing_state) {
-            auto file = frozen(state / L"binding"); auto bytes = writ::read_bytes(file);
+            auto file = frozen(state / L"binding"); auto bytes = writ::read_record(file, static_cast<DWORD>(binding.size()));
             if (std::string(bytes.begin(), bytes.end()) != binding) throw writ::Error("Sync state belongs to another folder identity or connection", ERROR_INVALID_DATA);
         } else {
             if (fs::exists(state / L"baseline")) throw writ::Error("Unbound sync state cannot be reused", ERROR_INVALID_DATA);
@@ -194,7 +203,9 @@ public:
             try {
                 Parents root_guard(root), state_guard(state), recovery_guard(recovery);
                 Catalog local; scan(root, root, local); validate_catalog(package, local);
-                auto [catalog, etag] = remote();
+                auto remote_state = remote();
+                auto& catalog = remote_state.first;
+                auto& etag = remote_state.second;
                 Monitor names(package, L"directory-namespace.mjs"); validate_catalog(names, catalog);
                 if (!etag.empty() && !fs::exists(state / L"remote-established"))
                     writ::durable_file(state / L"remote-established", "1", 1);

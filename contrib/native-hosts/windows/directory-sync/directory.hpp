@@ -1,5 +1,6 @@
 #pragma once
 #include "connection.hpp"
+#include "../file_stream.hpp"
 #include <map>
 #include <set>
 extern "C" {
@@ -7,10 +8,10 @@ extern "C" {
 }
 
 namespace writ_sync {
-constexpr DWORD maximum_file = 1073741824, maximum_catalog = 4 * 1024 * 1024;
+constexpr DWORD maximum_catalog = 4 * 1024 * 1024;
 constexpr size_t maximum_entries = 2048;
 inline std::string empty_hash() { return "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"; }
-struct Snapshot { DWORD kind = 0, version = 0, size = 0; std::string hash = empty_hash(); };
+struct Snapshot { DWORD kind = 0, version = 0; uint64_t size = 0; std::string hash = empty_hash(); };
 struct Reply { bool ok; DWORD value; std::string detail; };
 class Monitor {
     WRIT_POLICY_PIPE pipe{};
@@ -22,9 +23,9 @@ public:
     ~Monitor() { writ_policy_stop(&pipe); }
     Monitor(const Monitor&) = delete;
     Monitor& operator=(const Monitor&) = delete;
-    Reply call(const char* op, DWORD a = 0, DWORD b = 0, DWORD c = 0, const std::string& body = "-") {
+    Reply call(const char* op, DWORD a = 0, DWORD b = 0, uint64_t size = 0, const std::string& body = "-") {
         std::string request = "WRITFS1\t" + std::string(op) + "\t" + std::to_string(a) + "\t" +
-            std::to_string(b) + "\t" + std::to_string(c) + "\t0\t" + body + "\n";
+            std::to_string(b) + "\t" + std::to_string(static_cast<DWORD>(size)) + "\t" + std::to_string(size >> 32) + "\t" + body + "\n";
         char response[WRIT_POLICY_REPLY_MAX];
         writ::check(writ_policy_exchange(&pipe, request.c_str(), response, sizeof(response)), "Directory Bend transport stopped");
         std::string text(response); size_t p = text.find('\t'); p = text.find('\t', p + 1);
@@ -32,24 +33,13 @@ public:
         return {text.substr(p + 1, q - p - 1) == "OK",
             static_cast<DWORD>(std::stoul(text.substr(q + 1, r - q - 1))), text.substr(r + 1)};
     }
-    Reply require(const char* op, DWORD a = 0, DWORD b = 0, DWORD c = 0, const std::string& body = "-") {
-        auto result = call(op, a, b, c, body);
+    Reply require(const char* op, DWORD a = 0, DWORD b = 0, uint64_t size = 0, const std::string& body = "-") {
+        auto result = call(op, a, b, size, body);
         if (!result.ok) throw writ::Error(("Bend: " + result.detail).c_str(), ERROR_INVALID_DATA);
         return result;
     }
     Reply snapshot(const char* op, const Snapshot& value) { return require(op, value.kind, value.version, value.size, value.hash); }
-    void chunks(HANDLE file, DWORD size, HANDLE copy = INVALID_HANDLE_VALUE) {
-        if (!size) return;
-        LARGE_INTEGER zero{}; writ::check(SetFilePointerEx(file, zero, nullptr, FILE_BEGIN), "Rewind frozen file");
-        std::array<unsigned char, 65536> bytes{};
-        for (DWORD offset = 0; offset < size;) {
-            DWORD count = std::min<DWORD>(size - offset, static_cast<DWORD>(bytes.size()));
-            writ::read_exact(file, bytes.data(), count);
-            require("CHUNK", offset, 0, 0, writ::hex(bytes.data(), count));
-            if (copy != INVALID_HANDLE_VALUE) writ::write_exact(copy, bytes.data(), count);
-            offset += count;
-        }
-    }
+
 };
 
 // This codec is native disk/S3 framing only. Bend validates revisions, object
@@ -67,22 +57,26 @@ inline std::string take(const Bytes& bytes, size_t& position, size_t count) {
 }
 inline Bytes encode(const Catalog& catalog) {
     if (catalog.size() > maximum_entries) throw writ::Error("Directory entry limit reached", ERROR_FILE_TOO_LARGE);
-    Bytes bytes{'W','R','I','T','D','I','R','1'}; u32(bytes, static_cast<DWORD>(catalog.size()));
+    bool wide = std::any_of(catalog.begin(), catalog.end(), [](const auto& item){ return item.second.size > MAXDWORD; });
+    Bytes bytes{'W','R','I','T','D','I','R',static_cast<unsigned char>(wide ? '2' : '1')}; u32(bytes, static_cast<DWORD>(catalog.size()));
     for (const auto& [path, value] : catalog) {
         if (path.empty() || path.size() > 2048 || value.hash.size() != 64) throw writ::Error("Directory record framing", ERROR_INVALID_DATA);
         u32(bytes, static_cast<DWORD>(path.size())); bytes.insert(bytes.end(), path.begin(), path.end());
-        u32(bytes, value.kind); u32(bytes, value.version); u32(bytes, value.size);
+        u32(bytes, value.kind); u32(bytes, value.version); u32(bytes, static_cast<DWORD>(value.size));
+        if (wide) u32(bytes, static_cast<DWORD>(value.size >> 32));
         bytes.insert(bytes.end(), value.hash.begin(), value.hash.end());
     }
     if (bytes.size() > maximum_catalog) throw writ::Error("Directory catalog size limit", ERROR_FILE_TOO_LARGE);
     return bytes;
 }
 inline Catalog decode(const Bytes& bytes) {
-    if (bytes.size() < 12 || bytes.size() > maximum_catalog || memcmp(bytes.data(), "WRITDIR1", 8))
+    if (bytes.size() < 12 || bytes.size() > maximum_catalog ||
+        (memcmp(bytes.data(), "WRITDIR1", 8) && memcmp(bytes.data(), "WRITDIR2", 8)))
         throw writ::Error("Directory catalog format", ERROR_INVALID_DATA);
     size_t position = 8; DWORD count = u32(bytes, position);
     if (count > maximum_entries) throw writ::Error("Directory entry limit", ERROR_FILE_TOO_LARGE);
     Catalog catalog; std::string previous;
+    bool needs_wide_size = false;
     for (DWORD i = 0; i < count; ++i) {
         DWORD length = u32(bytes, position);
         if (!length || length > 2048) throw writ::Error("Directory path size", ERROR_INVALID_DATA);
@@ -90,8 +84,13 @@ inline Catalog decode(const Bytes& bytes) {
         if (!previous.empty() && path <= previous) throw writ::Error("Noncanonical directory order", ERROR_INVALID_DATA);
         previous = path;
         Snapshot value; value.kind = u32(bytes, position); value.version = u32(bytes, position); value.size = u32(bytes, position);
+        if (bytes[7] == '2') {
+            value.size |= uint64_t(u32(bytes, position)) << 32;
+            needs_wide_size = needs_wide_size || value.size > MAXDWORD;
+        }
         value.hash = take(bytes, position, 64); catalog.emplace(std::move(path), std::move(value));
     }
+    if (bytes[7] == '2' && !needs_wide_size) throw writ::Error("Noncanonical wide directory catalog", ERROR_INVALID_DATA);
     if (position != bytes.size()) throw writ::Error("Trailing directory bytes", ERROR_INVALID_DATA);
     return catalog;
 }
@@ -151,9 +150,9 @@ inline Snapshot inspect(HANDLE handle) {
     writ::check(GetFileInformationByHandleEx(handle, FileStandardInfo, &info, sizeof(info)), "Directory file metadata");
     if (attributes.FileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DEVICE | FILE_ATTRIBUTE_OFFLINE))
         throw writ::Error("Reparse points and offline files are not supported in this sync folder", ERROR_NOT_SUPPORTED);
-    if ((!info.Directory && info.NumberOfLinks != 1) || info.DeletePending || info.EndOfFile.QuadPart < 0 || info.EndOfFile.QuadPart > maximum_file)
-        throw writ::Error("Unsupported file or 1 GiB file limit exceeded", ERROR_NOT_SUPPORTED);
-    return {info.Directory ? 2u : 1u, 0, info.Directory ? 0u : static_cast<DWORD>(info.EndOfFile.QuadPart), empty_hash()};
+    if ((!info.Directory && info.NumberOfLinks != 1) || info.DeletePending || info.EndOfFile.QuadPart < 0)
+        throw writ::Error("Unsupported file type, links, or pending deletion", ERROR_NOT_SUPPORTED);
+    return {info.Directory ? 2u : 1u, 0, info.Directory ? 0u : static_cast<uint64_t>(info.EndOfFile.QuadPart), empty_hash()};
 }
 inline void exact_path(HANDLE handle, const fs::path& expected) {
     std::array<wchar_t, 32768> name{};
@@ -209,6 +208,7 @@ inline Bytes read_catalog(const fs::path& path) {
     if (handle.value == INVALID_HANDLE_VALUE) return encode({});
     auto meta = inspect(handle);
     if (meta.kind != 1 || meta.size > maximum_catalog) throw writ::Error("Local catalog bound", ERROR_INVALID_DATA);
-    Bytes bytes(meta.size); writ::read_exact(handle, bytes.data(), meta.size); return bytes;
+    auto length = static_cast<DWORD>(meta.size);
+    Bytes bytes(length); writ::read_exact(handle, bytes.data(), length); return bytes;
 }
 } // namespace writ_sync

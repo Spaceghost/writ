@@ -22,7 +22,7 @@ LDFLAGS += -Wl,--build-id=sha1 -Wl,-rpath,'$$ORIGIN/lib'
 all: $(OUT)/writ-linux
 $(OUT):
 	mkdir -p "$@"
-$(OUT)/policy_pipe.o: ../policy_pipe.c ../policy_pipe.h | $(OUT)
+$(OUT)/policy_pipe.o: ../policy_pipe.c ../policy_pipe.h ../publication-channel.h ../ancillary.h | $(OUT)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c ../policy_pipe.c -o "$@"
-$(OUT)/writ-linux: provider.cpp native.hpp $(OUT)/policy_pipe.o
+$(OUT)/writ-linux: provider.cpp native.hpp ../../public_meta.hpp $(OUT)/policy_pipe.o
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(FUSE_CFLAGS) provider.cpp $(OUT)/policy_pipe.o $(LDFLAGS) $(LDLIBS) -o "$@"

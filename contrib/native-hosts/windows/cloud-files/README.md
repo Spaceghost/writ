@@ -161,9 +161,10 @@ a fresh root and both local and recovery copies remain available.
 
 | Source | Responsibility and retained resources |
 | --- | --- |
-| `writfs/PublicSync.bend` | Authoritative public entry/list/read, expected-base replacement, candidate SHA-256, persistence acknowledgement and exact-edit in-sync decisions; reuses `Transfer.ObjectVersion`, `Backplane.ArtifactId`, SHA-256, and the existing bounded frame parser |
+| `writfs/PublicSync.bend` | Authoritative public entry/list/read, expected-base replacement, retained length and digest comparisons, persistence acknowledgement and exact-edit in-sync decisions; reuses `Transfer.ObjectVersion`, `Backplane.ArtifactId`, SHA-256, and the existing bounded frame parser |
 | `provider.cpp` | Cloud Files registration and callbacks, one-name metadata polling, file identity/USN observations, exclusive oplock reference excluding writers and rename, admitted I/O effects, native lifetime and cleanup |
-| `native.hpp` | Win32 handle ownership, NTFS/path checks, user/SYSTEM directory ACLs, BCrypt observations, bounded disk framing, exclusive store lock, flushed immutable versions and atomic head replacement |
+| `native.hpp`, `../file_stream.hpp` | Win32 handle ownership, NTFS/path checks, user/SYSTEM directory ACLs and BCrypt observations from retained handles |
+| `store.hpp`, `../../public_meta.hpp` | Shared length and digest framing, exclusive store lock, flushed immutable versions, byte-for-byte readback and atomic head replacement |
 | `public_process.c` | Per-user process security binding for this public executable only; does not change `isolation.c` or the protected executable |
 | Existing `policy_pipe.c` and `runtime/node-policy.mjs` | Private bounded request/reply invocation of generated Bend; child job teardown, canonical framing and terminal transport failure |
 | `Demo.ps1`, `Smoke.ps1`, `CMakeLists.txt` | Native launch, build and OS acceptance probes; no policy implementation |
@@ -174,10 +175,11 @@ executable/module paths, local backing store and operating system are trusted
 for this public fixture. Numeric versions and hashes are descriptions, not
 credentials or grants. The local store is not a cloud service.
 
-The store has an 80-byte versioned metadata frame (`WRITP01`, little-endian
-U32 version/size, 64 lowercase SHA-256 hex bytes). An immutable `version-N` file
-contains that frame followed by the exact payload; `head` contains only the
-current frame. A store-wide exclusive file handle spans current-head observation,
+For sizes below 4 GiB, the store keeps its original 80-byte `WRITP01`
+metadata frame and framed immutable version. Larger files use an 84-byte
+`WRITP02` frame with a high length word and a raw immutable payload.
+The head, placeholder identity and per-root base all use the same codec.
+A store-wide exclusive file handle spans current-head observation,
 Bend's conditional replacement decision, flushed version creation, atomic
 write-through head rename and readback. Per-root state survives temporary-file
 replacement independently of placeholder metadata. Startup and listing read
@@ -194,11 +196,12 @@ The adapter never marks a failed or stale commit in sync. Normal replacements ar
 Metadata polling every 500 ms covers ordinary writes, replacement and offline
 edits without treating close notification as a complete change journal.
 
-Limits: one public entry, 64 KiB per version, 4,096 versions, 256 retained recovery
-copies per root, 100,000 interpreter frames and the existing child CPU/memory
-limits. Capacity failure retains local data. There is no background deletion,
-automatic conflict merge, protected-data authorization, general namespace sync,
-rollback defense, power-loss qualification, or production host qualification.
+The public root synchronizes one entry. Native code hashes its pinned version
+once and serves requested page ranges through Cloud Files in 64 KiB buffers.
+File size follows NTFS and the available space for content, recovery copies
+and immutable versions. A space or quota failure retains the local edit.
+Bend compares the full length and digest before publication, hydration and
+in-sync marking.
 
 ## Primary API references
 

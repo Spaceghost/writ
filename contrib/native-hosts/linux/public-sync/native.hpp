@@ -1,4 +1,5 @@
 #pragma once
+#include "../../public_meta.hpp"
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -6,6 +7,8 @@
 #include <cstring>
 #include <filesystem>
 #include <iostream>
+#include <limits>
+#include <memory>
 #include <mutex>
 #include <stdexcept>
 #include <string>
@@ -24,7 +27,7 @@
 namespace writ {
 namespace fs = std::filesystem;
 constexpr size_t chunk_bytes = 65536;
-constexpr size_t max_bytes = 1024 * 1024 * 1024;
+static_assert(sizeof(off_t) >= 8, "large-file offsets required");
 struct Error : std::runtime_error {
     int code;
     Error(const char* what, int c = errno) : std::runtime_error(what), code(c ? c : EIO) {}
@@ -64,37 +67,58 @@ inline void read_exact(int fd, void* data, size_t size, off_t offset = 0) {
 inline struct stat file_stat(int fd) {
     struct stat s{}; check(::fstat(fd, &s) == 0, "native file metadata"); return s;
 }
-inline uint32_t file_size(int fd) {
+inline off_t file_size(int fd) {
     auto s = file_stat(fd);
-    if (!S_ISREG(s.st_mode) || s.st_size < 0 || static_cast<uint64_t>(s.st_size) > max_bytes)
-        throw Error("regular file up to 1 GiB required", EFBIG);
-    return static_cast<uint32_t>(s.st_size);
+    if (!S_ISREG(s.st_mode) || s.st_size < 0) throw Error("regular file required", EINVAL);
+    return s.st_size;
 }
 template<class Action>
-void chunks(int fd, off_t start, uint32_t size, Action action) {
-    std::array<unsigned char, chunk_bytes> buffer;
-    for (uint32_t offset = 0; offset < size;) {
-        auto count = std::min<size_t>(buffer.size(), size - offset);
+void chunks(int fd, off_t start, off_t size, Action action) {
+    if (start < 0 || size < 0 || size > std::numeric_limits<off_t>::max() - start)
+        throw Error("file range exceeds native offsets", EOVERFLOW);
+    std::vector<unsigned char> buffer(chunk_bytes);
+    for (off_t offset = 0; offset < size;) {
+        auto count = static_cast<size_t>(std::min<off_t>(buffer.size(), size - offset));
         read_exact(fd, buffer.data(), count, start + offset);
         action(buffer.data(), count, offset);
-        offset += static_cast<uint32_t>(count);
+        offset += static_cast<off_t>(count);
     }
 }
-inline void copy_bytes(int source, off_t start, uint32_t size, int target) {
-    chunks(source, start, size, [&](const unsigned char* bytes, size_t count, uint32_t) {
-        write_all(target, bytes, count);
-    });
+// Destinations are newly created or reset to zero length. Extend trailing holes at finish.
+class SparseWriter {
+    int fd;
+    off_t start;
+public:
+    explicit SparseWriter(int target) : fd(target), start(::lseek(fd, 0, SEEK_CUR)) {
+        check(start >= 0, "locate copy destination");
+    }
+    void append(const unsigned char* bytes, size_t count) {
+        static constexpr std::array<unsigned char, chunk_bytes> zeros{};
+        if (std::memcmp(bytes, zeros.data(), count) == 0)
+            check(::lseek(fd, static_cast<off_t>(count), SEEK_CUR) >= 0, "skip zero bytes");
+        else write_all(fd, bytes, count);
+    }
+    void finish(off_t size) {
+        if (size > std::numeric_limits<off_t>::max() - start) throw Error("native file size overflow", EFBIG);
+        check(::ftruncate(fd, start + size) == 0, "set copied file length");
+    }
+};
+inline void copy_bytes(int source, off_t start, off_t size, int target) {
+    SparseWriter out(target);
+    chunks(source, start, size, [&](const unsigned char* bytes, size_t count, off_t) { out.append(bytes, count); });
+    out.finish(size);
 }
-inline bool same_bytes(int source, int target, off_t target_offset, uint32_t size) {
-    if (file_stat(target).st_size != target_offset + size) return false;
-    std::array<unsigned char, chunk_bytes> other;
-    bool equal = true;
-    chunks(source, 0, size, [&](const unsigned char* bytes, size_t count, uint32_t offset) {
-        if (!equal) return;
-        read_exact(target, other.data(), count, target_offset + offset);
-        equal = std::memcmp(bytes, other.data(), count) == 0;
-    });
-    return equal;
+inline bool same_bytes(int source, int target, off_t target_offset, off_t size) {
+    if (file_size(target) - target_offset != size) return false;
+    std::vector<unsigned char> left(chunk_bytes), right(chunk_bytes);
+    for (off_t offset = 0; offset < size;) {
+        auto count = static_cast<size_t>(std::min<off_t>(chunk_bytes, size - offset));
+        read_exact(source, left.data(), count, offset);
+        read_exact(target, right.data(), count, target_offset + offset);
+        if (std::memcmp(left.data(), right.data(), count)) return false;
+        offset += static_cast<off_t>(count);
+    }
+    return true;
 }
 inline std::string hex(const void* input, size_t size) {
     auto p = static_cast<const unsigned char*>(input);
@@ -107,6 +131,22 @@ inline std::string digest(const void* input, size_t size) {
     unsigned char result[EVP_MAX_MD_SIZE]; unsigned int length = 0;
     if (EVP_Digest(input, size, result, &length, EVP_sha256(), nullptr) != 1 || length != 32)
         throw Error("native SHA-256 observation", EIO);
+    return hex(result, length);
+}
+// Hash the exact range copied into the cache. A short read fails the observation.
+inline std::string file_digest(int fd, off_t start, off_t size, SparseWriter* target = nullptr) {
+    if (static_cast<uint64_t>(size) > sha256_max_bytes) throw Error("file exceeds SHA-256 message length", EFBIG);
+    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> ctx(EVP_MD_CTX_new(), EVP_MD_CTX_free);
+    if (!ctx || EVP_DigestInit_ex(ctx.get(), EVP_sha256(), nullptr) != 1)
+        throw Error("initialize file SHA-256", EIO);
+    chunks(fd, start, size, [&](const unsigned char* bytes, size_t count, off_t) {
+        if (EVP_DigestUpdate(ctx.get(), bytes, count) != 1) throw Error("hash file bytes", EIO);
+        if (target) target->append(bytes, count);
+    });
+    if (target) target->finish(size);
+    unsigned char result[EVP_MAX_MD_SIZE];
+    unsigned int length = 0;
+    if (EVP_DigestFinal_ex(ctx.get(), result, &length) != 1 || length != 32) throw Error("finish file SHA-256", EIO);
     return hex(result, length);
 }
 inline std::string nonce() {
@@ -135,8 +175,8 @@ inline fs::path canonical(const fs::path& input) {
     if (path == alias) path = account_home();
     else if (inside(path, alias)) path = account_home() / path.lexically_relative(alias);
     const auto text = path.native();
-    if (text.size() > 1000 || std::any_of(text.begin(), text.end(), [](unsigned char c){ return c < 32 || c == 127; }))
-        throw Error("bounded ordinary native path required", EINVAL);
+    if (std::any_of(text.begin(), text.end(), [](unsigned char c){ return c < 32 || c == 127; }))
+        throw Error("ordinary native path required", EINVAL);
     return path;
 }
 inline void user_path(const fs::path& path, bool skip_leaf = false) {
@@ -166,67 +206,87 @@ inline void durable_file(const fs::path& path, const void* bytes, size_t size) {
     auto fd = open_file(path, O_WRONLY | O_CREAT | O_EXCL);
     write_all(fd, bytes, size); check(::fsync(fd) == 0, "flush native file"); sync_directory(path.parent_path());
 }
+struct StagingFile {
+    fs::path path;
+    Fd fd;
+    explicit StagingFile(const fs::path& directory)
+        : path(directory / ("tmp-" + nonce())), fd(open_file(path, O_WRONLY | O_CREAT | O_EXCL)) {}
+    ~StagingFile() { if (!path.empty()) ::unlink(path.c_str()); }
+    void replace(const fs::path& destination) {
+        check(::fsync(fd) == 0, "flush staged file");
+        check(::rename(path.c_str(), destination.c_str()) == 0, "publish staged file");
+        path.clear();
+        sync_directory(destination.parent_path());
+    }
+};
 inline void atomic_file(const fs::path& path, const void* bytes, size_t size) {
-    auto temporary = path.parent_path() / ("tmp-" + nonce());
-    durable_file(temporary, bytes, size);
-    check(::rename(temporary.c_str(), path.c_str()) == 0, "publish native file"); sync_directory(path.parent_path());
+    StagingFile stage(path.parent_path());
+    write_all(stage.fd, bytes, size);
+    stage.replace(path);
 }
-inline void durable_copy(const fs::path& path, int source, uint32_t size) {
-    auto fd = open_file(path, O_WRONLY | O_CREAT | O_EXCL);
-    copy_bytes(source, 0, size, fd);
-    check(::fsync(fd) == 0, "flush copied file");
-    sync_directory(path.parent_path());
-}
-inline void atomic_copy(const fs::path& path, int source, uint32_t size) {
-    auto temporary = path.parent_path() / ("tmp-" + nonce());
-    durable_copy(temporary, source, size);
-    check(::rename(temporary.c_str(), path.c_str()) == 0, "publish copied file");
-    sync_directory(path.parent_path());
+inline void atomic_copy(const fs::path& path, int source, off_t size) {
+    StagingFile stage(path.parent_path());
+    copy_bytes(source, 0, size, stage.fd);
+    stage.replace(path);
 }
 inline void local_store(const fs::path& path) {
     user_path(path); auto parent = path;
     while (!fs::exists(parent)) parent = parent.parent_path();
     struct statfs s{}; check(::statfs(parent.c_str(), &s) == 0, "store filesystem");
-    // Qualified POSIX persistence targets; never silently use a network/cache FS.
-    if (s.f_type != 0xef53 && s.f_type != 0x58465342 && static_cast<uint64_t>(s.f_type) != 0x9123683e)
-        throw Error("local ext4, XFS or Btrfs backing required", ENOTSUP);
+    // These local filesystems support the store's flock, xattr, link, rename and fsync operations.
+    const auto type = static_cast<uint32_t>(s.f_type);
+    if (type != 0xef53 && type != 0x58465342 && type != 0x9123683e && type != 0x2fc12fc1)
+        throw Error("local ext4, XFS, Btrfs or ZFS backing required", ENOTSUP);
 }
 
-// Native disk framing matches the Windows public preview on little-endian x64.
-struct Meta {
-    char magic[8] = {'W','R','I','T','P','0','1',0};
-    uint32_t version = 0, size = 0;
-    char sha[64]{};
-};
-static_assert(sizeof(Meta) == 80, "WRITP01 frame");
-inline std::string hash(const Meta& m) { return std::string(m.sha, sizeof(m.sha)); }
 inline void valid(const Meta& m) {
-    if (std::memcmp(m.magic, "WRITP01", 8) || !m.version || m.version > 4096 || m.size > max_bytes ||
-        !std::all_of(m.sha, m.sha + 64, [](char c){ return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); }))
-        throw Error("invalid metadata", EINVAL);
+    if (!valid_meta(m)) throw Error("invalid version metadata", EINVAL);
 }
-inline bool same(const Meta& a, const Meta& b) { return std::memcmp(&a, &b, sizeof(a)) == 0; }
-inline Meta metadata(uint32_t version, uint32_t size, const std::string& digest) {
-    if (digest.size() != 64) throw Error("invalid metadata digest", EINVAL);
-    Meta m; m.version = version; m.size = size;
-    std::memcpy(m.sha, digest.data(), 64); valid(m); return m;
+inline Meta metadata(uint32_t version, off_t size, const std::string& digest) {
+    Meta m{version, size, digest};
+    valid(m);
+    return m;
+}
+inline Meta decode(const unsigned char* data, size_t length) {
+    auto result = decode_frame(data, length);
+    if (!result) throw Error("invalid version frame", EINVAL);
+    return *result;
+}
+inline Meta read_header(int fd, off_t& payload_offset) {
+    std::array<unsigned char, wide_frame> bytes;
+    read_exact(fd, bytes.data(), short_frame);
+    payload_offset = short_frame;
+    if (!std::memcmp(bytes.data(), "WRITP02", 8)) {
+        read_exact(fd, bytes.data() + short_frame, wide_frame - short_frame, short_frame);
+        payload_offset = wide_frame;
+    }
+    return decode(bytes.data(), static_cast<size_t>(payload_offset));
 }
 inline Meta read_meta(const fs::path& p) {
-    auto fd = open_file(p, O_RDONLY); Meta m;
-    if (file_stat(fd).st_size != static_cast<off_t>(sizeof(m))) throw Error("metadata frame size", EINVAL);
-    read_exact(fd, &m, sizeof(m)); valid(m); return m;
+    auto fd = open_file(p, O_RDONLY);
+    off_t length;
+    Meta m = read_header(fd, length);
+    if (file_size(fd) != length) throw Error("metadata frame size", EINVAL);
+    return m;
+}
+inline void save_meta(const fs::path& p, const Meta& m) {
+    auto bytes = frame(m);
+    atomic_file(p, bytes.data(), bytes.size());
 }
 inline bool attribute(int fd, const char* name, Meta& m) {
-    ssize_t size = ::fgetxattr(fd, name, &m, sizeof(m));
-    if (size < 0 && errno == ENODATA) return false;
-    if (size != static_cast<ssize_t>(sizeof(m))) throw Error("native placeholder attribute", EINVAL);
-    valid(m); return true;
+    std::array<unsigned char, wide_frame> bytes;
+    ssize_t length = ::fgetxattr(fd, name, bytes.data(), bytes.size());
+    if (length < 0 && errno == ENODATA) return false;
+    check(length >= 0, "read placeholder attribute");
+    m = decode(bytes.data(), static_cast<size_t>(length));
+    return true;
 }
 inline void clear_attribute(int fd, const char* name) {
     if (::fremovexattr(fd, name) != 0 && errno != ENODATA) throw Error("clear native attribute");
 }
 inline void set_attribute(int fd, const char* name, const Meta& m) {
-    check(::fsetxattr(fd, name, &m, sizeof(m), 0) == 0, "set native attribute");
+    auto bytes = frame(m);
+    check(::fsetxattr(fd, name, bytes.data(), bytes.size(), 0) == 0, "set native attribute");
 }
 class Store {
 public:
@@ -238,31 +298,38 @@ public:
     }
     Meta head() const { return read_meta(path / "head"); }
     fs::path version_path(uint32_t n) const { return path / ("version-" + std::to_string(n)); }
-    Fd open_version(const Meta& m) const {
-        auto fd = open_file(version_path(m.version), O_RDONLY); Meta actual;
-        read_exact(fd, &actual, sizeof(actual));
-        if (!same(actual, m) || file_stat(fd).st_size != static_cast<off_t>(sizeof(m) + m.size))
-            throw Error("backing version identity", EINVAL);
-        return fd;
+    struct Version { Fd fd; off_t start; };
+    Version open_version(const Meta& m) const {
+        auto fd = open_file(version_path(m.version), O_RDONLY);
+        off_t start = 0;
+        if (static_cast<uint64_t>(m.size) <= UINT32_MAX && !same(read_header(fd, start), m))
+            throw Error("backing version metadata", EINVAL);
+        if (file_size(fd) - start != m.size) throw Error("backing version identity", EINVAL);
+        return {std::move(fd), start};
     }
     void require_version(const Meta& m, int source) const {
-        auto fd = open_version(m);
-        if (!same_bytes(source, fd, sizeof(m), m.size))
+        auto version = open_version(m);
+        if (!same_bytes(source, version.fd, version.start, m.size))
             throw Error("backing persistence readback", EIO);
     }
     void publish(const Meta& m, int source) const {
         // The caller retains store.lock across head observation and Bend PREPARE.
         auto target = version_path(m.version);
         if (!fs::exists(target)) {
-            auto temp = path / ("version-tmp-" + nonce());
-            auto fd = open_file(temp, O_WRONLY | O_CREAT | O_EXCL);
-            write_all(fd, &m, sizeof(m)); copy_bytes(source, 0, m.size, fd);
-            check(::fsync(fd) == 0, "flush backing version");
-            check(::link(temp.c_str(), target.c_str()) == 0, "publish immutable version");
-            check(::unlink(temp.c_str()) == 0, "retire version staging link"); sync_directory(path);
+            StagingFile stage(path);
+            // Wide versions contain raw bytes. Their frame lives in head/base, so
+            // the payload can occupy the entire native file offset range.
+            if (static_cast<uint64_t>(m.size) <= UINT32_MAX) {
+                auto header = frame(m);
+                write_all(stage.fd, header.data(), header.size());
+            }
+            copy_bytes(source, 0, m.size, stage.fd);
+            check(::fsync(stage.fd) == 0, "flush backing version");
+            check(::link(stage.path.c_str(), target.c_str()) == 0, "publish immutable version");
+            sync_directory(path);
         }
         require_version(m, source);
-        atomic_file(path / "head", &m, sizeof(m));
+        save_meta(path / "head", m);
         if (!same(head(), m)) throw Error("backing head readback", EIO);
     }
 

@@ -1,4 +1,5 @@
 import Base
+import ../Core.bend as Core
 import ../Backplane.bend as Backplane
 import ../lib/Sha256.bend as Sha256
 import ../lib/Sha256Stream.bend as Stream
@@ -188,8 +189,8 @@ def begin_input(ok: Bool, state: State, size: U32) -> Step:
 def loaded_chunk(+state: State, +size: U32, next: Maybe<&2, Stream.State>) -> Step:
   match next:
     case Some{+stream}:
-      Stream.State{+count, _, _} = stream
-      Bool.pick(Step, U32.is_le(count, size),
+      Stream.State{Core.Bits64{+count, high}, _, _} = stream
+      Bool.pick(Step, U32.is_eq(high, 0) && U32.is_le(count, size),
         ok(set_input(state, 5, Loading{size, stream}), count, "CHUNK"), deny(state, "PAYLOAD"))
     case None{}: deny(state, "PAYLOAD")
 
@@ -202,7 +203,7 @@ def load(state: State, input: Input, offset: U32, +body: String) -> Step:
   match input:
     case Loading{size, +stream}:
       Stream.State{count, _, _} = stream
-      load_chunk(U32.is_eq(offset, count) && Bool.not(String.is_empty(body)), state, size, stream, body)
+      load_chunk(Core.Bits64.equal(Core.Bits64{offset, 0}, count) && Bool.not(String.is_empty(body)), state, size, stream, body)
     case _: deny(state, "INPUT_SCOPE")
 
 def finish_load(allowed: Bool, state: State, size: U32, stream: Stream.State) -> Step:
@@ -214,7 +215,7 @@ def finish_input(state: State, input: Input) -> Step:
   match input:
     case Loading{+size, +stream}:
       Stream.State{count, _, _} = stream
-      finish_load(U32.is_eq(count, size), state, size, stream)
+      finish_load(Core.Bits64.equal(count, Core.Bits64{size, 0}), state, size, stream)
     case _: deny(state, "INPUT_SCOPE")
 
 def admit_result(state: State, granted: Authority.Grant, accepted: Bool) -> Step:

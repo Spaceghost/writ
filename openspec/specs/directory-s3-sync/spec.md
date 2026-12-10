@@ -22,9 +22,18 @@ A same-version remote content mutation or rollback SHALL be rejected.
 
 ### Requirement: DSS-002 Exact bounded artifacts
 
-Files SHALL be verified in Bend using bounded streaming before publication or
-remote application. Stream offsets, lengths, hashes and transaction phases
-SHALL match. Failed or replayed acknowledgments SHALL not advance baseline.
+Bend SHALL bind the complete file length and SHA-256 to the transaction before
+publication or remote application. The trusted native binding SHALL measure the exact
+bytes of a retained file in bounded buffers. Direct Bend stream updates SHALL
+check their offsets and final length. Failed or replayed acknowledgments SHALL
+not advance the baseline.
+
+#### Scenario: Upload exceeds one part
+
+- **WHEN** a file needs multipart upload
+- **THEN** the provider uses part sizes that cover the file within S3's part size and count limits
+- **AND** the manifest advances only after confirmed completion or verification of an identical existing object
+- **AND** an embedded completion error leaves the prior manifest available for retry.
 
 #### Scenario: Remote bytes disagree with manifest
 

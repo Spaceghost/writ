@@ -201,7 +201,9 @@ try {
     Crash-Provider $first
     $second = Fresh-Read 'Writ-fresh' $ordinary
 
-    $replacement = [Text.Encoding]::UTF8.GetBytes("ReplaceFile save $([guid]::NewGuid())`r`n")
+    # A non-page-aligned tail forces the fresh root to exercise multi-buffer hydration.
+    $replacement = [byte[]]::new(1MB + 17)
+    [Random]::new(381).NextBytes($replacement)
     $temp = Join-Path $second.Root 'editor.tmp'
     [IO.File]::WriteAllBytes($temp, $replacement)
     # PowerShell converts $null to an empty string for this .NET string argument.

@@ -311,8 +311,8 @@ class App {
         }
         SetWindowTextW(GetDlgItem(main, 202), remote_mode ? L"CLOUD FOLDER SYNC  /  PUBLIC PREVIEW" : L"FILES ON DEMAND  /  PUBLIC PREVIEW");
         SetWindowTextW(GetDlgItem(main, 203), remote_mode ?
-            L"S3-compatible folder sync: up to 2048 paths and 1 GiB per file. Files stay available offline.\nConcurrent edits require attention. Recovery copies are retained; protected-data use is not qualified." :
-            L"Local preview: only hello.txt (up to 64 KiB) syncs to a local backing store.\nConnect S3-compatible storage in Settings for multiple-file and folder syncing.");
+            L"S3-compatible folder sync supports 2048 tracked paths. Files stay available offline.\nConcurrent edits require attention. Recovery copies are retained; protected-data use is not qualified." :
+            L"Local preview: only hello.txt syncs to a local backing store.\nConnect S3-compatible storage in Settings for multiple-file and folder syncing.");
         pending.clear(); discard_line = false; ready = stopping = attention = paused = false;
         status = L"Starting Writ"; detail = remote_mode ? L"Connecting to your S3-compatible storage." : L"Connecting to your local Writ folder."; update();
         launch(executable().parent_path() / (remote_mode ? L"writ-sync.exe" : L"writ-cloud.exe"), remote_mode ? L"run" : L"start", provider, &output, job.value);
@@ -494,7 +494,7 @@ class App {
         setting_controls.push_back(control(L"BUTTON", L"Connect / manage &storage", WS_TABSTOP, connect_storage));
         auto version = L"Writ " + wide(WRIT_VERSION) + L"\nSource " + wide(WRIT_SOURCE_COMMIT);
         setting_controls.push_back(control(L"STATIC", version.c_str(), SS_LEFT, 211));
-        control(L"STATIC", L"Public preview: only hello.txt (up to 64 KiB) syncs to a local backing store.\nCloud accounts, folder sync and protected-data use are not available in this preview.", SS_LEFT, 203);
+        control(L"STATIC", L"Public preview: only hello.txt syncs to a local backing store.\nCloud accounts, folder sync and protected-data use are not available in this preview.", SS_LEFT, 203);
         fonts(); layout();
     }
     LRESULT message(HWND window, UINT message, WPARAM wp, LPARAM lp) {

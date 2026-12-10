@@ -1,4 +1,5 @@
 import Base
+import ../Core.bend as Core
 import ./DirectorySync.bend as Sync
 import ./Mount.bend as Mount
 import ../contrib/rclone/bend/Wire.bend as Wire
@@ -84,7 +85,7 @@ def changed(allowed: Bool, commit: Bool, +state: State, +key: String, kind: U32,
       added = Bool.pick(U32, U32.is_eq(lookup(entries, key), 3), 1, 0)
       Step{State{sequence, (count + added : U32), finished, Entry{key, kind, version} <> remove(entries, key)}, Mount.Reply{"OK", 0, "NAMESPACE_UPDATED"}}
 
-def update(parts: List<&2, String>, +state: State, +kind: U32, +version: U32, size: U32, commit: Bool) -> Step:
+def update(parts: List<&2, String>, +state: State, +kind: U32, +version: U32, size: Core.Bits64, commit: Bool) -> Step:
   match parts:
     case [+key, +claimed_parent, digest]:
       State{_, count, finished, +entries} = state
@@ -103,7 +104,7 @@ def admit(allowed: Bool, +state: State, key: String, kind: U32, version: U32) ->
       State{sequence, count, _, entries} = state
       Step{State{sequence, (count + 1 : U32), False{}, Entry{key, kind, version} <> entries}, Mount.Reply{"OK", (count + 1 : U32), "ENTRY"}}
 
-def entry(parts: List<&2, String>, +state: State, +kind: U32, +version: U32, size: U32) -> Step:
+def entry(parts: List<&2, String>, +state: State, +kind: U32, +version: U32, size: Core.Bits64) -> Step:
   match parts:
     case [+key, +parent, digest]:
       State{_, count, finished, +entries} = state
@@ -116,12 +117,12 @@ def entry(parts: List<&2, String>, +state: State, +kind: U32, +version: U32, siz
 
 def command(request: Mount.Request, +state: State) -> Step:
   match request:
-    case Mount.Request{"ENTRY", kind, version, size, 0, body}:
-      entry(String.split(body, ':'), state, kind, version, size)
-    case Mount.Request{"CHECK", kind, version, size, 0, body}:
-      update(String.split(body, ':'), state, kind, version, size, False{})
-    case Mount.Request{"SET", kind, version, size, 0, body}:
-      update(String.split(body, ':'), state, kind, version, size, True{})
+    case Mount.Request{"ENTRY", kind, version, low, high, body}:
+      entry(String.split(body, ':'), state, kind, version, Core.Bits64{low, high})
+    case Mount.Request{"CHECK", kind, version, low, high, body}:
+      update(String.split(body, ':'), state, kind, version, Core.Bits64{low, high}, False{})
+    case Mount.Request{"SET", kind, version, low, high, body}:
+      update(String.split(body, ':'), state, kind, version, Core.Bits64{low, high}, True{})
     case Mount.Request{"END", 0, 0, 0, 0, "-"}:
       State{sequence, count, finished, entries} = state
       Bool.pick(Step, Bool.not(finished),

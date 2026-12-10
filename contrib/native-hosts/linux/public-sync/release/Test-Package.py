@@ -30,8 +30,8 @@ def main(output):
     subprocess.run(["tar", "-xzf", next((output / "dist").glob("*-portable.tar.gz")), "-C", package], check=True)
     payload_check(package)
     with (logs / "native-smoke.txt").open("w") as log:
-        subprocess.run([sys.executable, package / "Smoke.py", "--package", package, "--base", output / "native-smoke"],
-                       stdout=log, stderr=subprocess.STDOUT, check=True, timeout=300)
+        subprocess.run([sys.executable, package / "Smoke.py", "--wide", "--package", package, "--base", output / "native-smoke"],
+                       stdout=log, stderr=subprocess.STDOUT, check=True, timeout=900)
     for path in (output / "native-smoke").glob("*.log"):
         (logs / ("native-" + path.name)).write_bytes(path.read_bytes())
     home = output / "test-home"; home.mkdir(mode=0o700)

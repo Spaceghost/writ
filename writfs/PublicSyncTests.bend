@@ -54,6 +54,16 @@ def split_prepare() -> Sync.Step:
   Sync.dispatch(run(run(stream_prepare(), "CHUNK\t0\t0\t0\t0\t6162"), "CHUNK\t2\t0\t0\t0\t6364"),
     "WRITFS1\tSTREAM_END\t0\t0\t0\t0\t-")
 
+# Same low word and digest, different files. Every acknowledgement must bind both length words.
+def wide_ready() -> Sync.State:
+  run(Sync.initial(), "INIT\t4096\t17\t1\t0\t" ++ abc_hash())
+
+def wide_pending() -> Sync.State:
+  run(wide_ready(), "PREPARE_FILE\t4096\t4096\t17\t2\t" ++ edit_hash())
+
+def wide_persisted() -> Sync.State:
+  run(wide_pending(), "PERSISTED\t4097\t17\t2\t0\t" ++ edit_hash())
+
 def main() -> IO(Unit):
   do IO<Unit>:
     Test.check(result(Sync.dispatch(Sync.initial(), init_frame()), "OK", 1, "LOADED"), "metadata initializes without payload")
@@ -78,7 +88,7 @@ def main() -> IO(Unit):
     Test.check(result(Sync.dispatch(failed(), "WRITFS1\tREAD\t1\t0\t0\t0\t616263"), "OK", 3, "READ"), "failed commit preserves old base")
     Test.check(result(Sync.dispatch(failed(), "WRITFS1\tPREPARE\t1\t1\t0\t0\t61626364"), "OK", 2, edit_hash()), "retry uses original expected base")
     Test.check(denied(Sync.dispatch(ready(), "WRITFS1\tPREPARE\t1\t1\t0\t0\t0g")), "malformed replacement refused")
-    Test.check(denied(Sync.dispatch(Sync.initial(), "WRITFS1\tINIT\t1\t1073741825\t0\t0\t" ++ abc_hash())), "oversize metadata refused")
+    Test.check(result(Sync.dispatch(Sync.initial(), "WRITFS1\tINIT\t1\t1073741825\t0\t0\t" ++ abc_hash()), "OK", 1, "LOADED"), "metadata admits files above one GiB")
     Test.check(denied(Sync.dispatch(Sync.initial(), "WRITFS1\tINIT\t0\t3\t0\t0\t" ++ abc_hash())), "zero version refused")
     Test.check(denied(Sync.dispatch(ready(), "WRITFS1\tPREPARE\t01\t1\t0\t0\t61626364")), "noncanonical version refused")
     Test.check(result(Sync.dispatch(ready(), "WRITFS1\tPREPARE\t1\t1\t0\t0\t"), "OK", 2,
@@ -86,10 +96,10 @@ def main() -> IO(Unit):
     Test.check(denied(Sync.dispatch(persisted(), "WRITFS1\tMATCH\t1\t0\t0\t0\t61626364")), "matching bytes with wrong version cannot mark")
     Test.check(result(Sync.dispatch(Sync.next(Sync.dispatch(persisted(), "WRITFS1\tFAILED\t0\t0\t0\t0\t-")),
       "WRITFS1\tREAD\t2\t0\t0\t0\t61626364"), "OK", 4, "READ"), "mark failure retains confirmed persisted version")
-    Test.check(denied(Sync.dispatch(Sync.State{100000, 1, Sync.entry(1, 3, abc_hash()), Sync.empty(), Sync.NoInput{}},
+    Test.check(denied(Sync.dispatch(Sync.State{4294967295, 1, Sync.entry(1, 3, abc_hash()), Sync.empty(), Sync.NoInput{}},
       "WRITFS1\tLIST\t0\t0\t0\t0\thello.txt")), "sequence exhaustion denies further effects")
-    Test.check(denied(Sync.dispatch(Sync.next(Sync.dispatch(Sync.initial(), "WRITFS1\tINIT\t4096\t3\t0\t0\t" ++ abc_hash())),
-      "WRITFS1\tPREPARE\t4096\t4096\t0\t0\t61626364")), "version exhaustion never wraps")
+    Test.check(denied(Sync.dispatch(Sync.next(Sync.dispatch(Sync.initial(), "WRITFS1\tINIT\t4294967295\t3\t0\t0\t" ++ abc_hash())),
+      "WRITFS1\tPREPARE\t4294967295\t4294967295\t0\t0\t61626364")), "version exhaustion never wraps")
     Test.check(result(split_read(), "OK", 3, "READ"), "chunked read verifies exact pinned payload")
     Test.check(result(split_prepare(), "OK", 2, edit_hash()), "chunked save seals the same digest as one-shot")
     Test.check(denied(Sync.dispatch(stream_read(), "WRITFS1\tCHUNK\t1\t0\t0\t0\t61")),
@@ -100,4 +110,10 @@ def main() -> IO(Unit):
       "chunk cannot exceed declared length")
     Test.check(denied(Sync.dispatch(stream_prepare(), "WRITFS1\tPERSISTED\t2\t4\t0\t0\t" ++ edit_hash())),
       "incomplete stream cannot acknowledge persistence")
+    Test.check(result(Sync.dispatch(wide_ready(), "WRITFS1\tSTAT\t4096\t17\t1\t0\thello.txt"), "OK", 4096, abc_hash()), "wide stat pins revision and full byte count")
+    Test.check(denied(Sync.dispatch(wide_ready(), "WRITFS1\tREAD_FILE\t4096\t17\t0\t0\t" ++ abc_hash())), "short read cannot alias a wide file")
+    Test.check(denied(Sync.dispatch(wide_ready(), "WRITFS1\tPREPARE_FILE\t4096\t4097\t17\t2\t" ++ edit_hash())), "stale head refuses a wide save")
+    Test.check(denied(Sync.dispatch(wide_pending(), "WRITFS1\tPERSISTED\t4097\t17\t1\t0\t" ++ edit_hash())), "wide persistence binds the high length word")
+    Test.check(denied(Sync.dispatch(wide_persisted(), "WRITFS1\tMATCH_FILE\t4097\t17\t2\t0\t" ++ abc_hash())), "wide readback binds the digest")
+    Test.check(result(Sync.dispatch(wide_persisted(), "WRITFS1\tMATCH_FILE\t4097\t17\t2\t0\t" ++ edit_hash()), "OK", 4097, "MARK_IN_SYNC"), "exact wide revision can be marked in sync")
     IO.print("ALL PUBLIC SYNC TESTS PASSED")
