@@ -1,145 +1,94 @@
 <div class="wrap">
-  <section class="hero" aria-labelledby="home-title">
+  <div class="hero">
     <div class="hero-copy">
-      <a class="release-line" href="/writ/desktop/"
-        ><i aria-hidden="true"></i> Desktop {{preview}} <span aria-hidden="true">↗</span></a
-      >
-      <h1 id="home-title">Keep the rules <br /><em>with the file.</em></h1>
+      <p class="eyebrow">Writ Drive for Windows and Linux</p>
+      <h1>Keep private files <em>out of public folders.</em></h1>
       <p>
-        Writ checks each managed copy against its source rules. Archive a client document in
-        approved S3 storage, or see why a public destination cannot receive it.
+        Tell Writ Drive which folders can hold private files. It checks before every copy you make in the
+        app and explains anything it blocks.
       </p>
       <div class="actions">
-        <a class="button primary-button" href="#downloads"
-          >Get Writ <span aria-hidden="true">↓</span></a
-        >
-        <a class="inline-link" href="/writ/policy/"
-          >How the policy works <span aria-hidden="true">→</span></a
-        >
+        <a class="button" href="/writ/desktop/">Get Writ Drive</a>
+        <a class="text-link" href="#how-it-works">Try the example <span aria-hidden="true">↓</span></a>
       </div>
     </div>
-    <figure class="hero-art">
-      <img
-        src="/writ/media/origins.webp"
-        width="1080"
-        height="720"
-        fetchpriority="high"
-        alt="A red thread runs through layers of green glass and paper."
-      />
-      <figcaption>
-        <span class="mono">Provenance</span><span>Each managed copy records its source.</span>
-      </figcaption>
-    </figure>
-  </section>
-  <section id="downloads" class="download-strip" aria-labelledby="downloads-title">
-    <div>
-      <h2 id="downloads-title">Download Writ Drive</h2>
-      <p>Unsigned desktop preview · Runtime included</p>
+    <section class="demo" id="how-it-works" tabindex="-1" aria-labelledby="demo-title">
+      <div class="sample-file">
+        <div>
+          <span class="file-label">Private file</span>
+          <p>Project notes.txt</p>
+        </div>
+        <img src="/writ/media/origins.webp" alt="" width="1080" height="720" fetchpriority="high" />
+      </div>
+      <div class="demo-body">
+        <h2 id="demo-title">Try a sample copy</h2>
+        <p>Pick a folder for the notes. You can try both without an account or a file of your own.</p>
+        <details name="sample-copy" class="destination">
+          <summary><span class="folder-icon" aria-hidden="true"></span>Copy to the team folder</summary>
+          <p class="result allowed">
+            <strong>Copy allowed.</strong> You approved this folder for private files. The copy keeps the
+            same rule.
+          </p>
+        </details>
+        <details name="sample-copy" class="destination">
+          <summary>
+            <span class="folder-icon" aria-hidden="true"></span>Copy to the public folder
+          </summary>
+          <p class="result blocked">
+            <strong>Copy blocked.</strong> This folder only accepts public files. Writ stops before
+            sending the notes.
+          </p>
+        </details>
+      </div>
+    </section>
+  </div>
+
+  <section class="download-strip" id="downloads" aria-labelledby="install-title">
+    <div id="get-started">
+      <h2 id="install-title">Try it on your computer</h2>
+      <p>The desktop preview works with your own S3-compatible cloud storage, such as Amazon S3.</p>
     </div>
-    <a class="platform-link" href="{{windowsSetup}}"
-      ><span class="os-mark win" aria-hidden="true"></span
-      ><span>Windows <small>x64 installer</small></span
-      ><span aria-hidden="true">↓</span></a
+    <a class="platform-link" href="/writ/desktop/#windows"
+      ><span class="os-mark win" aria-hidden="true"></span>Windows setup
+      <span aria-hidden="true">→</span></a
     >
-    <a class="platform-link" href="{{linuxSetup}}"
-      ><span class="os-mark shell" aria-hidden="true">›_</span
-      ><span>Linux <small>x86-64 installer</small></span
-      ><span aria-hidden="true">↓</span></a
-    >
-    <a class="text-link" href="/writ/desktop/"
-      >Setup &amp; checksums <span aria-hidden="true">→</span></a
+    <a class="platform-link" href="/writ/desktop/#linux"
+      ><span class="os-mark shell" aria-hidden="true">›_</span>Linux setup
+      <span aria-hidden="true">→</span></a
     >
   </section>
-  <section class="two-part chapter" id="organizations" aria-labelledby="uses-title">
+
+  <section class="chapter split" id="organizations" aria-labelledby="files-title">
     <div class="section-lead" id="desktop-status">
-      <p class="eyebrow">The desktop app</p>
-      <h2 id="uses-title">One document, <br /><em>two destinations.</em></h2>
-      <p>Try the bundled sample files against S3-compatible storage you control.</p>
-      <a class="text-link" href="/writ/desktop/#sample"
-        >Walk through the sample <span aria-hidden="true">→</span></a
-      >
+      <h2 id="files-title">What happens to <em>my files?</em></h2>
+      <a class="text-link" href="/writ/policy/">How file rules work <span aria-hidden="true">→</span></a>
     </div>
     <dl class="rows">
       <div>
-        <dt>Copy to an approved archive</dt>
+        <dt>You keep the storage.</dt>
         <dd>
-          The new version keeps its source and restrictions. Activity records the storage
-          confirmation.
+          Your documents stay in the cloud storage you connect. Open a file in Writ to work on a copy on
+          your computer.
         </dd>
       </div>
       <div>
-        <dt>Try a public-only destination</dt>
-        <dd>Writ refuses the private document before sending its contents to the destination.</dd>
+        <dt>You can go back to an earlier draft.</dt>
+        <dd>
+          Restore an older version in Writ. If you marked the document private after writing that draft,
+          the restored copy stays private.
+        </dd>
       </div>
       <div>
-        <dt>Restore an earlier draft</dt>
-        <dd>Bring back the earlier bytes. Restrictions added since that draft still apply.</dd>
+        <dt>The checks happen inside Writ.</dt>
+        <dd>
+          Once you open a file on your computer, other apps can read it. A copy you send through email or
+          another app is outside Writ’s control.
+        </dd>
       </div>
     </dl>
   </section>
-</div>
-<section class="forest chapter" aria-labelledby="sync-title">
-  <div class="wrap two-part">
-    <div class="section-lead">
-      <p class="eyebrow">Windows folder sync · Current source</p>
-      <h2 id="sync-title">Different files can <br /><em>commit together.</em></h2>
-      <p>
-        Each file publishes its own revision. A whole-folder checkpoint gathers the changes, and the
-        index lives on disk.
-      </p>
-      <a class="text-link" href="/writ/folder-sync/"
-        >Explore the write path <span aria-hidden="true">→</span></a
-      >
-    </div>
-    <figure class="commit-figure">
-      <div class="figure-label">Signed catalog test</div>
-      <dl class="metric-list">
-        <div>
-          <dt>8</dt>
-          <dd>concurrent clients</dd>
-        </div>
-        <div>
-          <dt>64</dt>
-          <dd>sibling files created</dd>
-        </div>
-        <div>
-          <dt>0</dt>
-          <dd>shared-root writes during those commits</dd>
-        </div>
-      </dl>
-      <figcaption>A fresh client found every file after the checkpoint.</figcaption>
-    </figure>
+  <div class="page-links" id="evidence">
+    <a href="/writ/help/">Questions about getting started?</a>
+    <a href="/writ/evidence/">See what’s been tested</a>
   </div>
-</section>
-<div class="wrap">
-  <section class="two-part chapter" id="how-it-works" aria-labelledby="library-title">
-    <div class="section-lead">
-      <p class="eyebrow">The Bend library</p>
-      <h2 id="library-title">Follow a write <br /><em>to its destination.</em></h2>
-      <p>
-        A report’s restrictions carry into its summary. Writ checks the proposed destination and
-        rechecks the caller’s authority at commit.
-      </p>
-    </div>
-    <div class="resource-list">
-      <a href="/writ/policy/"
-        ><span
-          ><strong>Try the three policy outcomes</strong
-          ><small>Internal copy, public destination and revoked access</small></span
-        ><span aria-hidden="true">→</span></a
-      >
-      <a id="evidence" href="/writ/evidence/"
-        ><span
-          ><strong>Read the verification records</strong
-          ><small>Desktop, storage, library and native host results</small></span
-        ><span aria-hidden="true">→</span></a
-      >
-      <a id="get-started" href="/writ/policy/#run"
-        ><span
-          ><strong>Run the first Bend example</strong
-          ><small>Install Bend 2.0.39 and reproduce the decisions</small></span
-        ><span aria-hidden="true">→</span></a
-      >
-    </div>
-  </section>
 </div>

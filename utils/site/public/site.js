@@ -1,4 +1,4 @@
-// Each panel is a documented Bend example. Leave all outcomes readable without scripting.
+// Without scripting, the policy page shows all three outcomes and commands stay selectable.
 const choices = document.querySelector("[data-policy-choices]");
 if (choices) {
   const buttons = Array.from(choices.querySelectorAll("button[aria-controls]"));
@@ -9,9 +9,16 @@ if (choices) {
       document.getElementById(button.getAttribute("aria-controls")).hidden = !selected;
     }
   }
+  function choiceAtHash() {
+    return buttons.find((button) => "#" + button.getAttribute("aria-controls") === location.hash);
+  }
   for (const button of buttons) button.addEventListener("click", () => select(button));
-  select(buttons[0]);
+  select(choiceAtHash() || buttons[0]);
   choices.hidden = false;
+  window.addEventListener("hashchange", () => {
+    const target = choiceAtHash();
+    if (target) select(target);
+  });
 }
 
 for (const block of document.querySelectorAll(".command")) {
@@ -22,9 +29,9 @@ for (const block of document.querySelectorAll(".command")) {
     const status = block.querySelector("[role=status]");
     try {
       await navigator.clipboard.writeText(block.querySelector("code").textContent);
-      status.textContent = "Commands copied.";
+      status.textContent = "Copied to clipboard.";
     } catch {
-      status.textContent = "Select the commands to copy them manually.";
+      status.textContent = "Select the command text and copy it manually.";
     }
   });
 }

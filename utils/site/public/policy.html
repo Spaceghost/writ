@@ -1,142 +1,84 @@
 <div class="wrap">
   <header class="page-intro">
-    <p class="eyebrow">The Bend library</p>
-    <h1>How Writ decides <br /><em>a write.</em></h1>
+    <h1>How file <em>rules work.</em></h1>
     <p>
-      A summary can disclose its source. Writ carries the report’s origin rules into the summary and
-      checks whether the proposed destination can receive it.
+      Mark a document private and choose which storage can hold private files. When you copy it through
+      Writ Drive, the copy keeps that rule. You can see the result in <strong>Activity</strong>.
     </p>
   </header>
   <section class="policy-example" aria-labelledby="example-title">
-    <div class="example-heading">
-      <h2 id="example-title">Where can the summary go?</h2>
-      <p>Illustrations from two executable Bend examples using synthetic authority records.</p>
-    </div>
-    <div
-      class="switches"
-      data-policy-choices
-      role="group"
-      aria-label="Choose a policy example"
-      hidden
-    >
-      <button type="button" aria-controls="internal" aria-pressed="true">
-        Internal destination
-      </button>
-      <button type="button" aria-controls="public" aria-pressed="false">Public destination</button>
-      <button type="button" aria-controls="revoked" aria-pressed="false">Revoked access</button>
+    <h2 id="example-title">What if it’s a summary?</h2>
+    <p>
+      A summary can reveal the contents of a private report. In this example from Writ’s rules library,
+      the summary carries the same restriction as the report.
+    </p>
+    <div class="switches" data-policy-choices role="group" aria-label="Choose an example" hidden>
+      <button type="button" aria-controls="internal" aria-pressed="true">Team folder</button>
+      <button type="button" aria-controls="public" aria-pressed="false">Public folder</button>
+      <button type="button" aria-controls="revoked" aria-pressed="false">Access removed</button>
     </div>
     <article class="scenario" id="internal">
-      <div class="decision pass"><span aria-hidden="true">✓</span> Allowed</div>
-      <div>
-        <h3>Write to the internal workspace.</h3>
-        <p>
-          The verified summary retains the report’s restrictions. The internal destination satisfies
-          its confidentiality requirements.
-        </p>
-        <a
-          class="text-link"
-          href="https://github.com/Spaceghost/writ/blob/master/examples/Flow.bend"
-          >Flow.bend <span aria-hidden="true">↗</span></a
-        >
-      </div>
+      <h3>Allowed <span>· Team folder</span></h3>
+      <p>
+        The team folder is approved for private files. The summary can go there and keeps the report’s
+        rule.
+      </p>
     </article>
     <article class="scenario" id="public">
-      <div class="decision deny"><span aria-hidden="true">×</span> Denied</div>
-      <div>
-        <h3>Send the same summary to a public workspace.</h3>
-        <p>
-          The public destination cannot receive the report’s confidential information. Deriving a
-          summary preserves that restriction.
-        </p>
-        <a
-          class="text-link"
-          href="https://github.com/Spaceghost/writ/blob/master/examples/Flow.bend"
-          >Flow.bend <span aria-hidden="true">↗</span></a
-        >
-      </div>
+      <h3>Blocked <span>· Public folder</span></h3>
+      <p>
+        The public folder only accepts public files. Even a short summary of this private report can’t go
+        there.
+      </p>
     </article>
     <article class="scenario" id="revoked">
-      <div class="decision deny"><span aria-hidden="true">×</span> Denied</div>
-      <div>
-        <h3>Revoke access before commit.</h3>
-        <p>
-          The final gate checks the live capability again. The attempt produces no write and
-          preserves the held ledger and running session.
-        </p>
-        <a
-          class="text-link"
-          href="https://github.com/Spaceghost/writ/blob/master/examples/Commit.bend"
-          >Commit.bend <span aria-hidden="true">↗</span></a
-        >
-      </div>
+      <h3>Blocked <span>· Access removed</span></h3>
+      <p>
+        Permission was withdrawn after the work started. Writ checks again before the write and stops it.
+      </p>
     </article>
   </section>
-  <section class="two-part chapter" aria-labelledby="checks-title">
+  <section class="chapter split">
     <div class="section-lead">
-      <p class="eyebrow">The decision</p>
-      <h2 id="checks-title">What the <br /><em>verifier checks.</em></h2>
-      <p>The enforcing host supplies trusted observations and carries out the admitted effect.</p>
-      <a class="text-link" href="https://github.com/Spaceghost/writ/blob/master/LIBRARY.md"
-        >Library reference <span aria-hidden="true">↗</span></a
-      >
+      <h2>Where do the <em>checks apply?</em></h2>
     </div>
-    <dl class="rows">
-      <div>
-        <dt>The original constraints</dt>
-        <dd>
-          A solver proposes labels and effects. An independent verifier checks them against the
-          original dependency graph, including the inputs that contributed to the output.
-        </dd>
-      </div>
-      <div>
-        <dt>The same operation at both ends</dt>
-        <dd>
-          The source read and destination write grants must agree on the plan. A managed copy
-          retains the origin’s confidentiality, integrity, operation and payment terms.
-        </dd>
-      </div>
-      <div>
-        <dt>Current authority</dt>
-        <dd>
-          At commit, Writ resolves the live capability, rechecks the negotiated approvals and
-          returns a scoped write intent to the monitor.
-        </dd>
-      </div>
-    </dl>
-  </section>
-</div>
-<section class="forest chapter" id="run" aria-labelledby="run-title">
-  <div class="wrap two-part">
-    <div class="section-lead">
-      <p class="eyebrow">Run it locally</p>
-      <h2 id="run-title">Reproduce <br /><em>the decisions.</em></h2>
+    <div class="prose">
       <p>
-        Install Bend 2.0.39, then run the examples from the checkout. Each prints its decisions and
-        exits unsuccessfully if an expected result changes.
+        Writ checks the copies you make through the app. You choose each destination’s approval. A
+        private approval should point to storage whose sharing settings you trust.
       </p>
-      <a class="text-link" href="https://github.com/Spaceghost/writ/blob/master/docs/INSTALL.md"
-        >Install the pinned compiler <span aria-hidden="true">↗</span></a
+      <p>
+        Opening a file puts a working copy on your computer. Other apps can read that copy and share it
+        outside Writ.
+      </p>
+      <a class="text-link" href="/writ/desktop/#sample"
+        >Try it with the sample notes <span aria-hidden="true">→</span></a
       >
     </div>
-    <div class="command">
-      <div class="command-head">
-        <span>Shell</span><button type="button" hidden>Copy commands</button>
-      </div>
-      <pre><code>git clone https://github.com/Spaceghost/writ.git
+  </section>
+  <section class="subsection" aria-label="Technical details">
+    <details class="extra">
+      <summary>For developers · Run these examples</summary>
+      <div id="run" class="detail-body">
+        <p>
+          The Flow and Commit examples use synthetic permissions. Install Bend 2.0.39, then run these
+          commands. Each example exits with an error if its expected decisions change.
+        </p>
+        <div class="command">
+          <button type="button" hidden>Copy commands</button>
+          <pre><code>git clone https://github.com/Spaceghost/writ.git
 cd writ
 bend version
 bend examples/Flow.bend
 bend examples/Commit.bend</code></pre>
-      <p class="copy-status" role="status"></p>
-      <a class="text-link" href="https://github.com/Spaceghost/writ/blob/master/examples/README.md"
-        >Compare the expected output <span aria-hidden="true">↗</span></a
-      >
-    </div>
-  </div>
-</section>
-<div class="wrap end-links">
-  <a class="text-link" href="/writ/evidence/">Platform evidence <span aria-hidden="true">→</span></a
-  ><a class="text-link" href="https://github.com/Spaceghost/writ/blob/master/openspec/README.md"
-    >Specifications <span aria-hidden="true">↗</span></a
-  >
+          <span role="status"></span>
+        </div>
+        <p>
+          <a href="https://github.com/Spaceghost/writ/blob/master/docs/INSTALL.md">Install Bend</a> ·
+          <a href="https://github.com/Spaceghost/writ/blob/master/examples/README.md">Expected output</a>
+          · <a href="https://github.com/Spaceghost/writ/blob/master/LIBRARY.md">Library reference</a>
+        </p>
+      </div>
+    </details>
+  </section>
 </div>

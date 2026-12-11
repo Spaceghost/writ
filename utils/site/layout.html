@@ -26,10 +26,7 @@
         <a class="brand" href="/writ/" aria-label="Writ home" aria-current="{{homeCurrent}}">
           <img src="/writ/mark.svg" alt="" width="34" height="34" /><span>Writ</span>
         </a>
-        <nav class="primary" aria-label="Main navigation">{{nav}}</nav>
-        <a class="source-link" href="https://github.com/Spaceghost/writ"
-          >GitHub <span aria-hidden="true">↗</span></a
-        >
+        <nav class="primary" aria-label="Main navigation">{{mainNav}}</nav>
       </div>
     </header>
     <main id="main" tabindex="-1">{{content}}</main>
@@ -39,11 +36,9 @@
           ><img src="/writ/mark.svg" alt="" width="29" height="29" /><span>Writ</span></a
         >
         <nav aria-label="Project resources">
-          <a href="https://github.com/Spaceghost/writ/blob/master/docs/GETTING-STARTED.md"
-            >Documentation</a
-          >
+          {{projectNav}}
+          <a href="https://github.com/Spaceghost/writ">Source code</a>
           <a href="https://github.com/Spaceghost/writ/blob/master/CONTRIBUTING.md">Contribute</a>
-          <a href="https://github.com/Spaceghost/writ">Source <span aria-hidden="true">↗</span></a>
         </nav>
       </div>
     </footer>

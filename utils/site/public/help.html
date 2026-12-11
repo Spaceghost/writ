@@ -1,0 +1,99 @@
+<div class="wrap">
+  <header class="page-intro">
+    <h1>Help with <em>Writ Drive.</em></h1>
+    <p>Here’s what you need to connect your storage, understand a blocked copy, or get a draft back.</p>
+  </header>
+  <div class="help-layout">
+    <nav class="contents" aria-label="Help topics">
+      <a href="#devices">Supported devices</a>
+      <a href="#storage">Storage setup</a>
+      <a href="#blocked">A copy was blocked</a>
+      <a href="#restore">Restore a draft</a>
+      <a href="#browser">The app opened in a browser</a>
+    </nav>
+    <div class="answers">
+      <section id="devices">
+        <h2>Can I try it on this device?</h2>
+        <p>
+          The <a href="/writ/#how-it-works">sample copy</a> works in a browser, including on a phone or
+          Mac. The desktop app is available for 64-bit Windows and Linux computers.
+          <a href="/writ/desktop/">See the installers and requirements</a>.
+        </p>
+      </section>
+      <section id="storage">
+        <h2>What do I enter in the storage form?</h2>
+        <p>
+          Writ connects to cloud storage that supports S3. If someone manages storage for you, ask them
+          for a test bucket or prefix and its connection details. You enter these in the installed app.
+        </p>
+        <dl class="fields">
+          <div>
+            <dt>Name</dt>
+            <dd>A name you’ll recognize in Writ, such as “Team files.”</dd>
+          </div>
+          <div>
+            <dt>Endpoint and region</dt>
+            <dd>
+              The web address and region your provider gives you. Cloudflare R2 uses its S3 endpoint and
+              the region <code>auto</code>.
+            </dd>
+          </div>
+          <div>
+            <dt>Bucket</dt>
+            <dd>The name of the container where your provider stores the files.</dd>
+          </div>
+          <div>
+            <dt>Workspace prefix</dt>
+            <dd>
+              The area inside the bucket for this workspace. Use a separate prefix for each sample
+              destination.
+            </dd>
+          </div>
+          <div>
+            <dt>Access key and secret key</dt>
+            <dd>
+              The keys your provider issues for this storage. Add the session token if your provider gave
+              you one.
+            </dd>
+          </div>
+          <div>
+            <dt>Approved to receive</dt>
+            <dd>
+              The types of files you allow Writ to copy here. Choose permissions that match who can
+              actually read that storage. This setting controls Writ’s copies. Your provider controls who
+              can open the bucket.
+            </dd>
+          </div>
+        </dl>
+        <p>
+          Keep access to the first storage connection. It holds the workspace history. Once connected,
+          <a href="/writ/desktop/#sample">make your first sample copy</a>.
+        </p>
+      </section>
+      <section id="blocked">
+        <h2>Why was my copy blocked?</h2>
+        <p>
+          Open <strong>Activity</strong> to see the reason. A file marked private can only go to a
+          destination you’ve approved for private files. If you picked a public-only destination, choose
+          a private one and try again.
+        </p>
+      </section>
+      <section id="restore">
+        <h2>How do I get an earlier draft back?</h2>
+        <p>
+          In <strong>Files</strong>, select the document and find <strong>Version history</strong>.
+          Choose <strong>Open separate copy</strong> to inspect an older draft. Choose
+          <strong>Restore bytes</strong> to bring its contents back as the current version. The file
+          keeps any restrictions added since that draft.
+        </p>
+      </section>
+      <section id="browser">
+        <h2>Why did the desktop app open in my browser?</h2>
+        <p>
+          Writ runs on your computer and uses a browser tab as its window. Closing the tab leaves Writ
+          running. To stop it, choose <strong>Quit Writ</strong> in the app.
+        </p>
+      </section>
+    </div>
+  </div>
+</div>

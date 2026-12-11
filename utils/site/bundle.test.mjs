@@ -12,10 +12,7 @@ const pages = new Map();
 let directory, manifest, worker;
 before(async () => {
   directory = await mkdtemp(join(tmpdir(), "writ-site-test-"));
-  execFileSync(process.execPath, [
-    fileURLToPath(new URL("./build.mjs", import.meta.url)),
-    directory,
-  ]);
+  execFileSync(process.execPath, [fileURLToPath(new URL("./build.mjs", import.meta.url)), directory]);
   manifest = JSON.parse(await readFile(join(directory, "asset-manifest.json"), "utf8"));
   worker = (await import(pathToFileURL(join(directory, "site-worker.mjs")))).default;
   for (const name of Object.keys(manifest).filter((key) => key.endsWith("index.html"))) {
@@ -53,21 +50,37 @@ test("site navigation resolves with no script, including local fragments", () =>
   }
 });
 
-test("both landing-page installers belong to the desktop guide's tagged release", () => {
+test("both homepage setup links lead to the matching platform's installer and portable download", () => {
   const desktop = pages.get("/writ/desktop/");
+  const home = pages.get("/writ/");
   const tag = desktop.match(
     /https:\/\/github\.com\/Spaceghost\/writ\/releases\/tag\/(desktop-v[^"]+)"/,
   )[1];
   const base = "https://github.com/Spaceghost/writ/releases/download/" + tag + "/";
   const prefix = base + "Writ-" + tag.slice("desktop-v".length) + "-";
-  for (const name of [
-    "windows-x64-setup.exe",
-    "windows-x64-portable.zip",
-    "linux-x64-setup.run",
-    "linux-x64-portable.tar.gz",
+  for (const [platform, installer, portable] of [
+    ["windows", "windows-x64-setup.exe", "windows-x64-portable.zip"],
+    ["linux", "linux-x64-setup.run", "linux-x64-portable.tar.gz"],
   ]) {
-    assert.ok(desktop.includes(prefix + name), name);
-    if (name.includes("-setup.")) assert.ok(pages.get("/writ/").includes(prefix + name), name);
+    assert.ok(home.includes(`href="/writ/desktop/#${platform}"`));
+    const card = desktop.match(new RegExp(`<article id="${platform}">([\\s\\S]*?)</article>`))[1];
+    assert.ok(card.includes(prefix + installer), installer);
+    assert.ok(card.includes(prefix + portable), portable);
   }
   assert.ok(desktop.includes(base + "SHA256SUMS"));
+});
+
+test("the sample copy offers both answers without uploading a file or running a script", () => {
+  const home = pages.get("/writ/");
+  const choices = [...home.matchAll(/<details name="sample-copy"[^>]*>([\s\S]*?)<\/details>/g)];
+  assert.equal(choices.length, 2);
+  for (const [choice, label, answer] of [
+    [choices[0], "Copy to the team folder", "Copy allowed."],
+    [choices[1], "Copy to the public folder", "Copy blocked."],
+  ]) {
+    const summary = choice[1].match(/<summary>([\s\S]+?)<\/summary>/)[1];
+    assert.ok(summary.includes(label));
+    assert.ok(choice[1].includes(`<strong>${answer}</strong>`));
+  }
+  assert.doesNotMatch(home, /<form\b|<input\b/);
 });

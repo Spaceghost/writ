@@ -1,6 +1,6 @@
 # Writ project website
 
-The public guide at [spacegho.st/writ](https://spacegho.st/writ/) covers the desktop release, Windows folder-sync development, the Bend policy examples and their execution records. Each page has a stable URL and works with JavaScript disabled.
+The public guide at [spacegho.st/writ](https://spacegho.st/writ/) opens with a sample copy that runs entirely in the browser. Visitors can choose Windows or Linux setup, look up a storage field, or see why a copy was blocked. Folder-sync development and test results are linked from the footer. Each page has a stable URL and works with JavaScript disabled.
 
 ## Edit and preview
 
@@ -12,11 +12,11 @@ node utils/site/build.mjs ../writ-site-build
 node utils/site/preview.mjs ../writ-site-build/site-worker.mjs
 ```
 
-Open `http://127.0.0.1:4173/writ/`. The five HTML files in `public/` are page bodies. Edit `layout.html` for shared navigation and metadata, `public/style.css` for layout, and the page list in `build.mjs` for titles, descriptions and routes. The builder inserts the tagged release URLs into the page bodies. Change the pinned desktop version only after verifying the published installers, portable packages, release guide and checksums.
+Open `http://127.0.0.1:4173/writ/`. The HTML files in `public/` are page bodies. Edit `layout.html` for the shared shell, `public/style.css` for layout, and the page list in `build.mjs` for titles, navigation and routes. The builder inserts the tagged release URLs into the page bodies. When updating the download version, check each package, the first-run button labels and the release guide.
 
 The policy panels illustrate `examples/Flow.bend` and `examples/Commit.bend`. JavaScript selects an existing panel and can copy the documented commands. The Worker bundles the HTML, styles, script, image and fonts into one deterministic module. Every served asset has a SHA-256 ETag covering its original bytes. The build also writes `asset-manifest.json` and checks the existing 256 KiB bundle budget.
 
-The homepage uses an original generated illustration. The Latin Instrument Serif fonts are served locally under the [SIL Open Font License](public/fonts/OFL.txt).
+The homepage uses an original illustration. The sample’s two native HTML disclosures show fixed outcomes without contacting storage. The setup guide shows a lossless crop of `logs/drive-browser/denied-copy.png` from the published [Linux verification archive](https://github.com/Spaceghost/writ/releases/tag/desktop-v0.1.0-preview.4). The Latin Instrument Serif fonts are served locally under the [SIL Open Font License](public/fonts/OFL.txt).
 
 ## Verify and publish
 

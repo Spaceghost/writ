@@ -18,37 +18,48 @@ const pages = [
   {
     slug: "",
     label: "Home",
-    title: "Writ — Keep the rules with the file",
+    title: "Writ Drive · Keep private files out of public folders",
     description:
-      "Explore Writ Drive for Windows and Linux, the Bend policy library, and independent S3 folder commits in development.",
-  },
-  {
-    slug: "desktop",
-    label: "Desktop",
-    title: "Desktop downloads and setup · Writ",
-    description:
-      "Install Writ Drive on Windows or Linux and try a managed copy, a refusal and a version restore with public sample files.",
-  },
-  {
-    slug: "folder-sync",
-    label: "Folder sync",
-    title: "Independent S3 folder commits · Writ",
-    description:
-      "How the Windows folder-sync source handles large files, independent revisions, whole-folder checkpoints and a disk-backed index.",
+      "Try copying sample notes to a team folder or a public one, then set up Writ Drive on Windows or Linux with your own cloud storage.",
   },
   {
     slug: "policy",
-    label: "Policy",
-    title: "How Writ decides a write · Writ",
+    menu: "main",
+    label: "How it works",
+    title: "How file rules work · Writ Drive",
     description:
-      "Follow a restricted report to an internal or public destination, see what revocation changes, and run the Bend examples.",
+      "See what happens when a file is private, a folder is public, or permission is taken away.",
+  },
+  {
+    slug: "help",
+    menu: "main",
+    label: "Help",
+    title: "Help with Writ Drive",
+    description:
+      "Find answers about devices, storage setup, blocked copies and restoring an earlier draft.",
+  },
+  {
+    slug: "desktop",
+    menu: "main",
+    label: "Downloads",
+    title: "Downloads and first-time setup · Writ Drive",
+    description:
+      "Download Writ Drive for Windows or Linux, connect your cloud storage and try your first copy with sample notes.",
+  },
+  {
+    slug: "folder-sync",
+    menu: "project",
+    label: "Folder sync in development",
+    title: "Folder sync in development · Writ",
+    description:
+      "How two people can save different files in the same folder and what has been tested with larger files.",
   },
   {
     slug: "evidence",
-    label: "Evidence",
-    title: "Tests and platform evidence · Writ",
-    description:
-      "Read the release, storage, Bend and native-host records and see which environments each result covers.",
+    menu: "project",
+    label: "Test results",
+    title: "What’s been tested · Writ",
+    description: "See what was tested in the desktop download and what is still in development.",
   },
 ];
 // The shared desktop app ships from its release tag. Folder-sync research links
@@ -59,8 +70,8 @@ const tag = "desktop-v" + version;
 const downloads = repository + "/releases/download/" + tag;
 const packagePrefix = downloads + "/Writ-" + version + "-";
 const releaseFields = {
-  preview: version.split("-")[1],
   version,
+  syncSource: repository + "/blob/3fdd3021309845178e6154c7b7005470fffb741d",
   release: repository + "/releases/tag/" + tag,
   guide: repository + "/blob/" + tag + "/contrib/native-hosts/drive/README.md",
   windowsSetup: packagePrefix + "windows-x64-setup.exe",
@@ -81,23 +92,23 @@ function addAsset(name, type, bytes, binary = false) {
 const layout = await readFile(resolve(source, "layout.html"), "utf8");
 for (const page of pages) {
   const folder = page.slug ? page.slug + "/" : "";
-  const nav = pages
-    .slice(1)
-    .map(
-      ({ slug, label }) =>
-        `<a href="/writ/${slug}/"${slug === page.slug ? ' aria-current="page"' : ""}>${label}</a>`,
-    )
-    .join("\n");
-  const content = await readFile(
-    resolve(source, "public", (page.slug || "index") + ".html"),
-    "utf8",
-  );
+  function linksFor(menu) {
+    return pages
+      .filter((item) => item.menu === menu)
+      .map(({ slug, label }) => {
+        const current = slug === page.slug ? ' aria-current="page"' : "";
+        return `<a href="/writ/${slug}/"${current}>${label}</a>`;
+      })
+      .join("\n");
+  }
+  const content = await readFile(resolve(source, "public", (page.slug || "index") + ".html"), "utf8");
   const fields = {
     ...releaseFields,
     ...page,
     path: "/writ/" + folder,
     homeCurrent: page.slug ? "false" : "page",
-    nav,
+    mainNav: linksFor("main"),
+    projectNav: linksFor("project"),
   };
   const html = layout
     .replace("{{content}}", () => content)
@@ -113,6 +124,7 @@ const files = {
   "site.js": "text/javascript; charset=utf-8",
   "mark.svg": "image/svg+xml",
   "media/origins.webp": "image/webp",
+  "media/copy-window.webp": "image/webp",
   "fonts/instrument-serif-normal.woff2": "font/woff2",
   "fonts/instrument-serif-italic.woff2": "font/woff2",
   "fonts/OFL.txt": "text/plain; charset=utf-8",

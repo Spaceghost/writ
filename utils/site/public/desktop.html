@@ -1,143 +1,150 @@
 <div class="wrap">
   <header class="page-intro">
-    <p class="eyebrow">Desktop · {{preview}}</p>
-    <h1>Try <em>Writ Drive.</em></h1>
+    <h1>Install <em>Writ Drive.</em></h1>
     <p>
-      Connect your storage, open an ordinary working file and see the decision behind each managed
-      copy. Windows and Linux include the same files-and-rules app.
+      You’ll need a Windows or Linux computer and access to S3-compatible cloud storage. If you don’t
+      have storage yet, you can still <a href="/writ/#how-it-works">try the browser example</a>.
     </p>
   </header>
-  <section class="install-grid" aria-label="Installers and portable downloads">
+
+  <section class="install-grid" aria-label="Choose your computer">
     <article id="windows">
-      <span class="os-mark win" aria-hidden="true"></span>
-      <h2>Windows</h2>
-      <p class="platform-meta">Windows 10 or 11 · x64</p>
-      <div class="actions">
-        <a class="button primary-button" href="{{windowsSetup}}"
-          >Installer <span aria-hidden="true">↓</span></a
-        ><a class="inline-link" href="{{windowsPortable}}"
-          >Portable ZIP <span aria-hidden="true">↓</span></a
-        >
+      <div class="platform-title">
+        <span class="os-mark win" aria-hidden="true"></span>
+        <h2>Windows</h2>
       </div>
-      <p>
-        Open <strong>Writ files and rules</strong> in Start. For the portable bundle, extract the
-        entire ZIP and run <code>WritDrive.exe</code>.
-      </p>
+      <p>Windows 10 or 11 on a 64-bit Intel or AMD PC.</p>
+      <a class="button" href="{{windowsSetup}}"
+        >Download for Windows <span aria-hidden="true">↓</span></a
+      >
+      <ol class="install-steps">
+        <li>Open the downloaded <strong>.exe</strong> file and follow the installer.</li>
+        <li>Open <strong>Writ files and rules</strong> from the Start menu.</li>
+      </ol>
+      <details class="extra">
+        <summary>Use the portable ZIP</summary>
+        <p>
+          <a href="{{windowsPortable}}">Download the Windows ZIP</a>, extract the whole folder, then open
+          <code>WritDrive.exe</code>.
+        </p>
+      </details>
     </article>
     <article id="linux">
-      <span class="os-mark shell" aria-hidden="true">›_</span>
-      <h2>Linux</h2>
-      <p class="platform-meta">x86-64 · glibc 2.35+ · OpenSSL 3</p>
-      <div class="actions">
-        <a class="button primary-button" href="{{linuxSetup}}"
-          >Installer <span aria-hidden="true">↓</span></a
-        ><a class="inline-link" href="{{linuxPortable}}"
-          >Portable tar.gz <span aria-hidden="true">↓</span></a
-        >
+      <div class="platform-title">
+        <span class="os-mark shell" aria-hidden="true">›_</span>
+        <h2>Linux</h2>
       </div>
-      <p>
-        Run <code>bash Writ-{{version}}-linux-x64-setup.run</code>. For the portable bundle, extract
-        the archive and run <code>./writ-linux</code>.
-      </p>
+      <p>For 64-bit Intel or AMD computers running Linux.</p>
+      <a class="button" href="{{linuxSetup}}">Download for Linux <span aria-hidden="true">↓</span></a>
+      <ol class="install-steps">
+        <li>
+          Open a terminal in the folder where you saved the installer. Run
+          <div class="command compact">
+            <pre><code>bash Writ-{{version}}-linux-x64-setup.run</code></pre>
+            <button type="button" hidden>Copy command</button><span role="status"></span>
+          </div>
+        </li>
+        <li>Open Writ from your applications menu.</li>
+      </ol>
+      <details class="extra">
+        <summary>Linux requirements and portable archive</summary>
+        <p>
+          Both packages require glibc 2.35 or newer and OpenSSL 3. To skip the installer,
+          <a href="{{linuxPortable}}">download the Linux archive</a>, extract it, then run
+          <code>./writ-linux</code> inside the extracted folder.
+        </p>
+      </details>
     </article>
   </section>
-  <div class="download-notes" id="checksums">
-    <p>
-      These per-user preview packages are unsigned and include Node and the Bend runtime. Compare
-      your download’s SHA-256 with the release checksum.
-    </p>
-    <div class="link-line">
-      <a href="{{sums}}">SHA256SUMS <span aria-hidden="true">↓</span></a
-      ><a href="{{release}}"
-        >Release notes &amp; native test archives <span aria-hidden="true">↗</span></a
-      >
-    </div>
-  </div>
-  <section class="two-part chapter" id="sample" aria-labelledby="sample-title">
-    <div class="section-lead">
-      <p class="eyebrow">First run</p>
-      <h2 id="sample-title">Try a <em>managed copy.</em></h2>
+  <p class="download-note" id="checksums">
+    This early release ({{version}}) is unsigned, so your computer may ask about the publisher.
+    <a href="{{release}}">Release notes</a> · <a href="{{sums}}">File checksums</a>
+  </p>
+
+  <section class="chapter" id="sample" aria-labelledby="sample-title">
+    <div class="section-heading">
+      <h2 id="sample-title">Make your <em>first copy.</em></h2>
       <p>
-        Use public sample bytes and dedicated test storage. The local owner sets destination
-        approvals. These steps write real objects to the chosen prefixes. Downloaded working files
-        remain accessible to other desktop apps.
+        Use the sample notes and a test folder in your own storage. These steps save real files there.
       </p>
-      <a class="text-link" href="{{guide}}">Tagged user guide <span aria-hidden="true">↗</span></a>
     </div>
-    <ol class="steps">
-      <li>
-        <h3>Connect two destinations</h3>
-        <p>
-          Enter an HTTPS S3 endpoint, bucket, region, prefix and credentials. Approve one
-          destination for private and approved-region files. Set the other to public files only.
-        </p>
-      </li>
-      <li>
-        <h3>Copy the sample project notes</h3>
-        <p>
-          Choose <strong>Try with sample files</strong> on the private destination. Copy
-          <code>Examples/project-notes.txt</code> to the approved archive, then try the public-only
-          destination. Open Activity to compare the decisions.
-        </p>
-      </li>
-      <li>
-        <h3>Restore a version</h3>
-        <p>
-          Open the working file, edit it, then add the region restriction. Restore an earlier
-          version and inspect its rules. The earlier content carries the current restrictions.
-        </p>
-      </li>
-    </ol>
+    <div class="walkthrough">
+      <ol class="steps">
+        <li>
+          <h3>Connect your storage</h3>
+          <p>
+            Open <strong>Connect your storage</strong>. Enter the connection details from your provider.
+            Under <strong>Approved to receive</strong>, choose
+            <strong>Private + approved-region files</strong>. Select <strong>Verify and connect</strong>.
+          </p>
+          <a href="/writ/help/#storage">What do I enter in the storage form?</a>
+        </li>
+        <li>
+          <h3>Add a public-only destination</h3>
+          <p>
+            Choose <strong>Connect storage</strong> again. Use a different test prefix or bucket and
+            choose <strong>Public files only</strong>. This tells Writ which files you allow there.
+          </p>
+        </li>
+        <li>
+          <h3>Try both destinations</h3>
+          <p>
+            In the private workspace, choose <strong>Try with sample files</strong>. Select
+            <strong>Examples/project-notes.txt</strong>, then <strong>Copy to storage</strong>. Pick the
+            public destination and select <strong>Check rules and copy</strong>. Writ explains why it
+            stopped. Try the private workspace to see an allowed copy.
+          </p>
+        </li>
+      </ol>
+      <figure class="app-shot">
+        <img
+          src="/writ/media/copy-window.webp"
+          alt="Writ’s copy dialog with Public destination selected. Its message says that no file contents were uploaded."
+          width="660"
+          height="508"
+          loading="lazy"
+        />
+        <figcaption>
+          The released app explains a blocked copy in the same window where you chose the destination.
+          You can also see the decision in <strong>Activity</strong>.
+        </figcaption>
+      </figure>
+    </div>
   </section>
-  <section class="two-part chapter ruled" aria-labelledby="scope-title">
-    <div class="section-lead">
-      <p class="eyebrow">Release scope</p>
-      <h2 id="scope-title">Which app <br /><em>am I running?</em></h2>
-    </div>
-    <dl class="rows">
-      <div>
-        <dt>Writ Drive · Windows and Linux</dt>
-        <dd>
-          The preview supports 64 MiB per file, 512 retained versions per workspace, 16 connections
-          and 128 origin rules per version. A working-folder scan covers up to 2,048 files. Activity
-          keeps 256 entries. Concurrent edits stay local for review.
-        </dd>
-      </div>
-      <div>
-        <dt>Writ Cloud · Windows tray app</dt>
-        <dd>
-          <code>Writ.exe</code> opens the separate folder-sync app. The released build supports 1
-          GiB files and 2,048 tracked paths on local NTFS. The larger-file and parallel index work
-          is in current source.
-        </dd>
-        <dd>
-          <a class="text-link" href="/writ/folder-sync/"
-            >Current folder-sync design <span aria-hidden="true">→</span></a
-          >
-        </dd>
-      </div>
-      <div>
-        <dt>Local filesystem previews</dt>
-        <dd>
-          The package includes a Windows Cloud Files example and a local Linux FUSE example. The
-          Linux canary uses <code>./writ-linux start</code> and needs <code>fusermount3</code> and
-          <code>/dev/fuse</code>.
-        </dd>
-      </div>
-      <div>
-        <dt>Windows development branch</dt>
-        <dd>
-          Explorer browsing of online S3 files and OneDrive review with local recovery copies are
-          documented on a separate branch. The released apps connect to S3-compatible endpoints.
-        </dd>
-        <dd>
-          <a
-            class="text-link"
-            href="https://github.com/Spaceghost/writ/blob/desktop/s3-overlay/contrib/native-hosts/drive/README.md"
-            >Windows development notes <span aria-hidden="true">↗</span></a
-          >
-        </dd>
-      </div>
-    </dl>
+
+  <section class="subsection" id="scope-title" aria-labelledby="preview-title">
+    <h2 id="preview-title">About this preview</h2>
+    <details class="extra">
+      <summary>How large can my files be?</summary>
+      <p>
+        Writ Drive accepts files up to 64 MiB each. One workspace keeps up to 512 versions across its
+        files, 16 storage connections and 256 activity entries. Each version can carry 128 rules and each
+        scan covers up to 2,048 working files. Competing edits stay on your computer for review.
+      </p>
+    </details>
+    <details class="extra">
+      <summary>Which Windows app should I open?</summary>
+      <p>
+        Choose <strong>Writ files and rules</strong> for this guide. <code>Writ.exe</code> opens Writ
+        Cloud, a separate folder-sync preview for local NTFS with a 1 GiB file limit and 2,048 tracked
+        paths. <a href="/writ/folder-sync/">Read about larger files in development</a>.
+      </p>
+    </details>
+    <details class="extra">
+      <summary>Other filesystem examples</summary>
+      <p>
+        The package includes a Windows Cloud Files example and a local Linux FUSE example. The Linux
+        example runs with <code>./writ-linux start</code> and requires <code>fusermount3</code> and
+        <code>/dev/fuse</code>. Explorer browsing and OneDrive review are on a
+        <a
+          href="https://github.com/Spaceghost/writ/blob/desktop/s3-overlay/contrib/native-hosts/drive/README.md"
+          >separate Windows development branch</a
+        >.
+      </p>
+    </details>
+    <p class="section-end">
+      <a href="/writ/help/">Get help with Writ Drive</a> ·
+      <a href="{{guide}}">Full guide for this release</a>
+    </p>
   </section>
 </div>
