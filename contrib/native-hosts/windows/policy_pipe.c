@@ -65,8 +65,8 @@ static BOOL start(WRIT_POLICY_PIPE *pipe, const wchar_t *node,
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE |
         JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION | JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
     limits.BasicLimitInformation.ActiveProcessLimit = 1;
-    /* Directory state grows with the observed tree. Every exchange still has
-       a deadline and the private child dies with its owning job. */
+    /* Directory exchanges can carry a full folded NTFS path. The folder
+       monitor pages its index and retains only the current exchange. */
     if (!directory) {
         limits.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_PROCESS_MEMORY |
             JOB_OBJECT_LIMIT_JOB_MEMORY | JOB_OBJECT_LIMIT_PROCESS_TIME;
@@ -117,9 +117,6 @@ done:
     return ok;
 }
 
-/* Writes use a watchdog because anonymous pipes do not support overlapped I/O.
-   A timed-out or malformed exchange poisons the whole monitor instance: it is
-   never resynchronized or retried after an uncertain state transition. */
 BOOL writ_policy_start(WRIT_POLICY_PIPE *pipe, const wchar_t *node,
     const wchar_t *bridge, const wchar_t *module)
 {
@@ -132,17 +129,42 @@ BOOL writ_directory_policy_start(WRIT_POLICY_PIPE *pipe, const wchar_t *node,
     return start(pipe, node, bridge, module, TRUE);
 }
 
-typedef struct { HANDLE pipe; const char *bytes; DWORD length; BOOL ok; } WRITE_TASK;
-static DWORD WINAPI write_request(void *parameter)
+/* Anonymous pipes use synchronous I/O. One worker covers both directions
+   under the exchange deadline, including fragmented replies. */
+typedef struct {
+    const WRIT_POLICY_PIPE *pipe;
+    const char *request;
+    char *reply;
+    DWORD request_size, capacity, reply_size;
+} EXCHANGE;
+
+static DWORD WINAPI exchange_frames(void *parameter)
 {
-    WRITE_TASK *task = parameter;
-    DWORD wrote = 0, total = 0;
-    while (total < task->length) {
-        if (!WriteFile(task->pipe, task->bytes + total, task->length - total, &wrote, NULL) || !wrote)
+    EXCHANGE *frame = parameter;
+    DWORD total = 0;
+    while (total < frame->request_size) {
+        DWORD wrote;
+        if (!WriteFile(frame->pipe->input, frame->request + total, frame->request_size - total, &wrote, NULL) || !wrote)
             return 0;
         total += wrote;
     }
-    task->ok = TRUE;
+    total = 0;
+    while (total < frame->capacity) {
+        DWORD got;
+        if (!ReadFile(frame->pipe->output, frame->reply + total, frame->capacity - total, &got, NULL) || !got)
+            return 0;
+        for (DWORD i = total; i < total + got; ++i) {
+            unsigned char byte = (unsigned char)frame->reply[i];
+            if (byte == '\n') {
+                if (i + 1 != total + got) return 0; /* Extra bytes in this read. */
+                frame->reply[i] = '\0';
+                frame->reply_size = i;
+                return 0;
+            }
+            if ((byte != '\t' && byte < 32) || byte > 126) return 0;
+        }
+        total += got;
+    }
     return 0;
 }
 
@@ -196,10 +218,10 @@ static BOOL output_quiet(const WRIT_POLICY_PIPE *pipe)
 BOOL writ_policy_exchange(WRIT_POLICY_PIPE *pipe, const char *request,
     char *response, size_t capacity)
 {
-    size_t length = 0, used = 0;
-    ULONGLONG deadline;
-    HANDLE writer = NULL;
-    WRITE_TASK task;
+    size_t length;
+    ULONGLONG limit;
+    HANDLE worker = NULL;
+    EXCHANGE frame = {0};
     BOOL ok = FALSE;
     if (!pipe || !pipe->lock_ready || !request || !response || capacity < 2) return FALSE;
     response[0] = '\0';
@@ -209,47 +231,28 @@ BOOL writ_policy_exchange(WRIT_POLICY_PIPE *pipe, const char *request,
     if (!length || length >= WRIT_POLICY_FRAME_MAX || request[length - 1] != '\n') goto done;
     for (size_t i = 0; i + 1 < length; ++i)
         if ((request[i] != '\t' && (unsigned char)request[i] < 32) || (unsigned char)request[i] > 126) goto done;
-    deadline = GetTickCount64() + 15000;
-    task.pipe = pipe->input; task.bytes = request; task.length = (DWORD)length; task.ok = FALSE;
-    writer = CreateThread(NULL, 0, write_request, &task, 0, NULL);
-    if (!writer) goto done;
-    if (WaitForSingleObject(writer, 15000) != WAIT_OBJECT_0) {
-        CancelSynchronousIo(writer);
-        /* Terminating the child closes its pipe endpoints and releases blocked writes. */
+    frame.pipe = pipe; frame.request = request; frame.reply = response;
+    frame.request_size = (DWORD)length;
+    frame.capacity = capacity < WRIT_POLICY_REPLY_MAX ? (DWORD)capacity : WRIT_POLICY_REPLY_MAX;
+    worker = CreateThread(NULL, 0, exchange_frames, &frame, 0, NULL);
+    if (!worker) goto done;
+    if (WaitForSingleObject(worker, 15000) != WAIT_OBJECT_0) {
+        CancelSynchronousIo(worker);
         TerminateJobObject(pipe->job, ERROR_TIMEOUT);
-        if (WaitForSingleObject(writer, 5000) != WAIT_OBJECT_0) {
+        /* A worker using this stack frame must finish before the caller returns. */
+        if (WaitForSingleObject(worker, 5000) != WAIT_OBJECT_0) {
             TerminateProcess(GetCurrentProcess(), ERROR_TIMEOUT);
             ExitProcess(ERROR_TIMEOUT);
         }
         goto done;
     }
-    if (!task.ok) goto done;
-    while (GetTickCount64() < deadline) {
-        DWORD available = 0, got = 0;
-        char byte;
-        if (!PeekNamedPipe(pipe->output, NULL, 0, NULL, &available, NULL)) goto done;
-        if (!available) {
-            if (WaitForSingleObject(pipe->process, 5) != WAIT_TIMEOUT) goto done;
-            continue;
-        }
-        if (!ReadFile(pipe->output, &byte, 1, &got, NULL) || got != 1) goto done;
-        if (byte == '\n') {
-            ULONGLONG limit = pipe->directory ? 0xffffffffffffULL : MAXDWORD;
-            response[used] = '\0';
-            /* One request has exactly one response. Never carry queued output
-               into another exchange or acknowledge a reply followed by junk. */
-            if (pipe->sequence >= limit || !canonical_reply(response, used, pipe->sequence + 1, limit) || !output_quiet(pipe)) goto done;
-            ++pipe->sequence;
-            ok = TRUE;
-            break;
-        }
-        if ((byte != '\t' && (unsigned char)byte < 32) || (unsigned char)byte > 126 ||
-            used + 1 >= capacity || used + 1 >= WRIT_POLICY_REPLY_MAX)
-            goto done;
-        response[used++] = byte;
-    }
+    limit = pipe->directory ? 0xffffffffffffULL : MAXDWORD;
+    if (!frame.reply_size || pipe->sequence >= limit ||
+        !canonical_reply(response, frame.reply_size, pipe->sequence + 1, limit) || !output_quiet(pipe)) goto done;
+    ++pipe->sequence;
+    ok = TRUE;
 done:
-    close_handle(&writer);
+    close_handle(&worker);
     if (!ok) {
         pipe->failed = TRUE;
         if (pipe->job) TerminateJobObject(pipe->job, ERROR_INVALID_DATA);

@@ -35,11 +35,13 @@ staging space determine what fits. [Amazon S3 multipart limits](https://docs.aws
 
 Each sync root stores one manifest containing its paths, revisions and deletion
 records. Writ streams that manifest through a staging file and uses the same
-multipart uploader as file data. The endpoint's object capacity, free staging
-space and memory for the directory index determine what fits. Each changed
-path published to S3 rewrites the complete manifest. When both sides already
-agree, the scan checkpoints their revisions together. Scans run serially with five seconds
-between successful scans and fifteen seconds after an error.
+multipart uploader as file data. The folder index and scan queue live in a
+temporary SQLite database in Writ's private state directory. A folder can grow
+past available RAM. Allow local disk space for the index, staged transfers and
+recovery copies. Each changed path published to S3 rewrites the complete
+manifest. When both sides already agree, the scan checkpoints their revisions
+together. Scans run serially with five seconds between successful scans and
+fifteen seconds after an error.
 
 Concurrent different edits produce **Needs attention** and preserve the local
 file and the previously published remote version. There is no automatic
@@ -75,6 +77,7 @@ and syncs the files already present in Writ Cloud with that new connection.
 | `writfs/DirectorySync.bend` | Per-path three-way reconciliation, revision checks, stream verification, exact publication/application acknowledgements |
 | `writfs/DirectoryNamespace.bend` | Unique native namespace identities, verified parent relationships, live directory ancestry, incremental revision/mutation checks |
 | `connection.hpp`, `connection_dialog.hpp` | Windows settings, Credential Manager ownership, UTF conversion and native storage form |
+| `index.hpp` | Windows SDK SQLite (WinSQLite3), private paged catalogs, exact folded-name lookups and ordered scan cursors |
 | `catalog.hpp`, `directory.hpp` | Buffered catalog framing, Windows filename facts, retained handles and private Bend pipe invocation |
 | `s3.hpp` | WinHTTP HTTPS, SigV4 signing, conditional requests and streaming file bodies. `multipart.hpp` handles part sizing and parses S3 completion XML |
 | `../file_stream.hpp` | BCrypt SHA-256 over exact retained ranges and native short-read/write handling |
@@ -85,12 +88,20 @@ Native code is trusted to capture Windows names, object identities and bytes,
 retain the exact handles across rechecks/effects, report HTTP completion honestly,
 and keep each path transaction on a private Bend monitor. A completed
 transaction can open the next path. A failed transaction retires its monitor.
-Bend indexes folded UTF-16 names within their parent directories. Each
-namespace message carries one folded path and its metadata within the private
-131,200-byte control frame. File contents travel through retained handles.
-The scan owns one child per monitor in a kill-on-close job. Each exchange has
-a deadline, and the directory index grows with validated records. The native layer never
-chooses conflict winners. The ordinary user's process, NTFS, OS credential store,
+For each namespace change, the binding reads the prior revision, parent kind
+and presence of a live child from the private index. Bend checks the exact
+parent and leaf, validates those facts against the requested change and
+authorizes each stored edge. Only admitted rows enter the namespace index.
+The monitor holds one pending name. Each private exchange fits in a
+131,200-byte frame and has a deadline. File contents travel through retained
+handles. A scan rebuilds its work tables from the durable baseline, local
+observations and the fetched manifest. An exclusive reservation identifies its
+disposable database and journal across interrupted scans. SQLite uses a 2 MiB
+page-cache target and can spill dirty pages during a transaction. The flushed
+baseline and conditionally published S3 manifest hold the durable history.
+[SQLite page-cache settings](https://sqlite.org/pragma.html#pragma_cache_size)
+
+The ordinary user's process, NTFS, OS credential store,
 TLS certificate trust, S3 service conditional-write semantics and remote account
 permissions remain in the trusted base. S3 ETags are opaque compare-and-swap
 tokens; Bend compares the observed SHA-256 and full file length for each decision.
@@ -129,7 +140,7 @@ separate gates.
 
 The large-file tests cover a short final part, an aborted HTTP 200 response
 containing an S3 error, and a competing conditional completion. The current
-native and fixture results are recorded in [large-file verification](../../../../verification/file-sizes/README.md) and [catalog verification](../../../../verification/directory-capacity/README.md).
+native and fixture results are recorded in [large-file verification](../../../../verification/file-sizes/README.md) and [catalog verification](../../../../verification/directory-capacity/README.md). The [disk-index tests](../../../../verification/directory-index/README.md) exercise memory pressure and interrupted scans.
 
 The required S3 conditional semantics are documented by
 [Amazon S3](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html)

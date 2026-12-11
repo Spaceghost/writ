@@ -1,0 +1,96 @@
+Windows x64 under Wine 10, packaged Windows Node 22.23.4, Microsoft WinSQLite3 3.53.4
+WinSQLite3 SHA-256 d3cd501d97ef92d1c46704b774939b2177385aaea600d2d73d1323654bf7689f
+SDK header and import library 10.0.26100.0
+
+writ-directory-probe --formats
+PASS: two scans cannot claim the same private work files
+PASS: restart discards an interrupted index and journal
+PASS: running out of index space rolls back every row in the interrupted transaction
+PASS: old public metadata round-trips
+PASS: wide public metadata preserves both size words
+PASS: old directory framing round-trips
+PASS: wide catalog preserves both words
+PASS: 32768 entries round-trip across the former catalog and single-upload boundaries
+PASS: failed bulk adoption preserves the acknowledged baseline
+PASS: one checkpoint retains all adopted entries and the existing baseline
+PASS: a wide entry count requires actual records
+PASS: an impossible path length is rejected before allocation
+PASS: trailing bytes cannot extend a sealed catalog
+PASS: invalid catalog import rolls back to the complete prior listing
+PASS: failed replacement and insertion restore the last catalog
+PASS: long NTFS components and nested paths retain their full identity
+PASS: dedicated bucket root uses the exact S3 key
+PASS: prefix can fill the S3 key allowance
+PASS: prefix leaves room for every content-addressed key
+PASS: largest S3 object uses exactly 10000 legal parts
+PASS: first byte beyond S3 capacity is rejected
+PASS: multipart success accepts keep-alive whitespace and XML entities
+PASS: HTTP 200 cannot hide a multipart completion error
+
+writ-directory-probe --namespace PACKAGE
+PASS: private Bend monitor validates a large listing and a deeply nested tombstone
+PASS: a folded alias still requires the exact successor revision
+PASS: a live sibling still keeps its directory
+PASS: checking a tombstone leaves the live edge intact
+PASS: removing the final child releases the parent and closes it to new children
+
+writ-directory-probe --disk-index PACKAGE
+PASS: the final record of a large disk-backed manifest survives a streaming round-trip
+PASS: the packaged Bend monitor sealed every record in the paged manifest
+PASS: the stable disk queue visits unique names and removes old directories child-first
+records=262144 manifest_bytes=73551366 database_bytes=711458816 peak_working_set_bytes=19206144
+PASS: the manifest alone exceeds the peak working set
+
+writ-directory-probe --catalog-s3 LOOPBACK
+PASS: read fixture manifest precondition
+PASS: multipart catalog publication returns the completion ETag
+PASS: multipart catalog replacement uses the observed ETag
+PASS: stale multipart completion loses the race
+PASS: create-only multipart completion preserves an existing catalog
+PASS: fresh download preserves every byte of the winning catalog
+
+writfs-transport-probe NODE BRIDGE MOUNT
+PASS native private pipes execute actual Bend admission, read, revocation and cleanup
+PASS native policy child ignores injected Node environment
+PASS native 64 KiB payload traverses private pipes with exact Bend digest
+PASS native fragmented reply is accepted exactly once
+PASS native malformed peer early poisons the pipe, retires the child and refuses retry
+PASS native malformed peer after-lf poisons the pipe, retires the child and refuses retry
+PASS native malformed peer sequence poisons the pipe, retires the child and refuses retry
+PASS native malformed peer replay poisons the pipe, retires the child and refuses retry
+PASS native malformed peer leading-zero poisons the pipe, retires the child and refuses retry
+PASS native malformed peer sequence-overflow poisons the pipe, retires the child and refuses retry
+PASS native malformed peer value-overflow poisons the pipe, retires the child and refuses retry
+PASS native malformed peer trailing-field poisons the pipe, retires the child and refuses retry
+PASS native malformed peer status poisons the pipe, retires the child and refuses retry
+PASS native malformed peer reason poisons the pipe, retires the child and refuses retry
+PASS native malformed peer cr poisons the pipe, retires the child and refuses retry
+PASS native malformed peer non-ascii poisons the pipe, retires the child and refuses retry
+PASS native malformed peer nul poisons the pipe, retires the child and refuses retry
+PASS native malformed peer oversize poisons the pipe, retires the child and refuses retry
+PASS native malformed peer partial poisons the pipe, retires the child and refuses retry
+PASS native malformed peer eof poisons the pipe, retires the child and refuses retry
+PASS native malformed peer read-timeout poisons the pipe, retires the child and refuses retry
+PASS native malformed peer write-timeout poisons the pipe, retires the child and refuses retry
+ALL WINDOWS NATIVE TRANSPORT CHECKS PASSED (22 assertions)
+
+Windows Node folded path check
+accepted folded key characters=128132
+
+Full disk/index probe under Wine, elapsed 885 seconds
+namespace_monitor_peak_resident_KiB_observed=152936
+
+Bazzite / Btrfs, 33554432-byte process address-space limit
+records=262144 database_bytes=439025664
+peak_resident_KiB=11464
+
+Debian 13 / ZFS, distribution SQLite
+address_limit_bytes= 33554432
+records=262144 database_bytes=439025664
+peak_rss_KiB= 8996
+
+Bend namespace pressure, 24 MiB V8 old generation
+WRITFS1	262145	OK	131072	NAMESPACE_VALID peak_RSS_KiB=139964
+
+Complete provider startup under Wine
+ERROR placeholder visibility API required (50)

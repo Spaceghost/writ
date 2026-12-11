@@ -167,6 +167,8 @@ try {
     Client C $false
     Assert ([IO.File]::ReadAllText((Join-Path $base 'C-retained\desktop-created.txt')) -eq 'Saved through cloud desktop') 'Replacement root identity cannot reuse previous baseline'
     $catalogProbe = Join-Path (Split-Path -Parent $ProbeExe) 'writ-directory-probe.exe'
+    & $catalogProbe --disk-index
+    Assert ($LASTEXITCODE -eq 0) 'A manifest larger than process memory round-trips through the disk index'
     & $catalogProbe --namespace $PackageDir
     Assert ($LASTEXITCODE -eq 0) 'Packaged namespace monitor validates a large listing'
     & $catalogProbe --catalog-s3 $endpoint

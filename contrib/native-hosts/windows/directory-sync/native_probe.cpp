@@ -3,6 +3,7 @@
 #include "s3.hpp"
 #include "../../public_meta.hpp"
 #include <thread>
+#include <psapi.h>
 
 using namespace writ_sync;
 static void require(bool condition, const char* name) {
@@ -12,49 +13,88 @@ static void require(bool condition, const char* name) {
 static std::string read(const fs::path& path) {
     auto file = frozen(path); auto bytes = writ::read_record(file, 8); return std::string(bytes.begin(), bytes.end());
 }
-static Catalog large_catalog() {
-    Catalog catalog;
-    std::string stem(195, 'a');
-    for (unsigned i = 0; i < 32768; ++i)
-        catalog.emplace(stem + std::to_string(i), Snapshot{1, 1, i, empty_hash()});
-    return catalog;
+struct ProbeDirectory {
+    fs::path path = fs::temp_directory_path() / ("writ-index-" + writ::nonce());
+    ProbeDirectory() { writ::check(CreateDirectoryW(path.c_str(), nullptr), "Create private probe directory"); }
+    ~ProbeDirectory() { DeleteFileW((path / L"scan-index.owner").c_str()); RemoveDirectoryW(path.c_str()); }
+};
+
+static std::string catalog_path(unsigned number) { return std::string(195, 'a') + std::to_string(number); }
+static void large_catalog(Catalog& catalog, unsigned count = 32768) {
+    catalog.index.transaction([&] {
+        for (unsigned i = 0; i < count; ++i) catalog.put(catalog_path(i), {1, 1, i, empty_hash()});
+    });
 }
 
-static void check_formats() {
+static void check_index_recovery() {
+    ProbeDirectory scratch;
+    fs::path reserved;
+    {
+        IndexFiles files(scratch.path);
+        reserved = files.file;
+        bool busy = false;
+        try { IndexFiles competing(scratch.path); } catch (const writ::Error&) { busy = true; }
+        require(busy, "two scans cannot claim the same private work files");
+    }
+    auto journal = fs::path(reserved.native() + L"-journal");
+    writ::durable_file(reserved, "old", 3);
+    writ::durable_file(journal, "old", 3);
+    IndexFiles next(scratch.path);
+    require(next.file == reserved && !fs::exists(reserved) && !fs::exists(journal), "restart discards an interrupted index and journal");
+
+    Index limited(next.file);
+    Catalog baseline(limited, Listing::baseline);
+    baseline.put("retained", {1, 1, 7, empty_hash()});
+    Statement pages(limited.handle(), "PRAGMA page_count");
+    pages.next();
+    auto limit = "PRAGMA max_page_count=" + std::to_string(pages.number(0));
+    limited.exec(limit.c_str());
+    bool full = false;
+    try { large_catalog(baseline, 8192); } catch (const IndexError& error) { full = error.code == SQLITE_FULL; }
+    require(full && baseline.dimensions().count == 1 && baseline.get("retained").size == 7,
+            "running out of index space rolls back every row in the interrupted transaction");
+}
+
+static void check_formats(Index& index) {
     for (int64_t size : {int64_t{17}, (int64_t{1} << 32) + 17}) {
         writ::Meta meta{9, size, empty_hash()};
         auto bytes = writ::frame(meta);
         auto decoded = writ::decode_frame(bytes.data(), bytes.size());
         require(decoded && writ::same(*decoded, meta), size <= MAXDWORD ? "old public metadata round-trips" : "wide public metadata preserves both size words");
     }
-    Catalog catalog{{"small", {1, 1, 17, empty_hash()}}};
+    Catalog catalog(index, Listing::local), decoded(index, Listing::remote);
+    catalog.put("small", {1, 1, 17, empty_hash()});
     Temporary old(fs::temp_directory_path());
     encode(old.handle, catalog);
-    require(CatalogReader(old.handle).text(8) == "WRITDIR1" && decode(old.handle).at("small").size == 17, "old directory framing round-trips");
+    decode(old.handle, decoded);
+    require(CatalogReader(old.handle).text(8) == "WRITDIR1" && decoded.get("small").size == 17, "old directory framing round-trips");
     uint64_t wide = (uint64_t{1} << 32) + 17;
-    catalog["large"] = {1, 2, wide, empty_hash()};
+    catalog.put("large", {1, 2, wide, empty_hash()});
     Temporary newer(fs::temp_directory_path());
     encode(newer.handle, catalog);
-    require(CatalogReader(newer.handle).text(8) == "WRITDIR2" && decode(newer.handle).at("large").size == wide, "wide catalog preserves both words");
+    decode(newer.handle, decoded);
+    require(CatalogReader(newer.handle).text(8) == "WRITDIR2" && decoded.get("large").size == wide, "wide catalog preserves both words");
     Temporary large(fs::temp_directory_path());
-    auto entries = large_catalog();
+    Catalog entries(index, Listing::adopted); large_catalog(entries);
     auto length = encode(large.handle, entries);
-    require(length > preferred_part_size && decode(large.handle).size() == entries.size(),
+    decode(large.handle, decoded);
+    require(length > preferred_part_size && decoded.dimensions().count == 32768,
             "32768 entries round-trip across the former catalog and single-upload boundaries");
-    Catalog baseline{{"original", {1, 1, 5, empty_hash()}}};
+    Catalog baseline(index, Listing::baseline); baseline.put("original", {1, 1, 5, empty_hash()});
     // A held destination excludes replacement. Retry with the same observations.
     Temporary checkpoint(fs::temp_directory_path());
     bool failed = false;
     try { persist_adoptions(checkpoint.path, baseline, entries); } catch (const writ::Error&) { failed = true; }
-    require(failed && baseline.size() == 1, "failed bulk adoption preserves the acknowledged baseline");
+    require(failed && baseline.dimensions().count == 1, "failed bulk adoption preserves the acknowledged baseline");
     checkpoint.close();
     persist_adoptions(checkpoint.path, baseline, entries);
     auto disk = writ::open(checkpoint.path, GENERIC_READ, FILE_SHARE_READ);
-    require(baseline.size() == entries.size() + 1 && decode(disk).size() == baseline.size(), "one checkpoint retains all adopted entries and the existing baseline");
-    auto invalid = [](const std::string& bytes) {
+    decode(disk, decoded);
+    require(baseline.dimensions().count == 32769 && decoded.dimensions().count == baseline.dimensions().count, "one checkpoint retains all adopted entries and the existing baseline");
+    auto invalid = [&](const std::string& bytes) {
         Temporary stage(fs::temp_directory_path());
         writ::write_exact(stage.handle, bytes.data(), static_cast<DWORD>(bytes.size()));
-        try { decode(stage.handle); } catch (const writ::Error&) { return true; }
+        try { decode(stage.handle, decoded); } catch (const writ::Error&) { return true; }
         return false;
     };
     std::string short_count = "WRITDIR3";
@@ -65,10 +105,11 @@ static void check_formats() {
     require(invalid(bad), "an impossible path length is rejected before allocation");
     bad = "WRITDIR1"; append_word(bad, 0); bad += 'x';
     require(invalid(bad), "trailing bytes cannot extend a sealed catalog");
+    require(decoded.dimensions().count == 32769 && decoded.get("original").size == 5, "invalid catalog import rolls back to the complete prior listing");
     auto reject = [](const Catalog&) { throw writ::Error("test publication rejected", ERROR_WRITE_FAULT); };
     try { update_catalog(catalog, "small", Snapshot{}, reject); } catch (const writ::Error&) {}
     try { update_catalog(catalog, "new", Snapshot{}, reject); } catch (const writ::Error&) {}
-    require(catalog.size() == 2 && catalog.at("small").size == 17, "failed replacement and insertion restore the last catalog");
+    require(catalog.dimensions().count == 2 && catalog.get("small").size == 17, "failed replacement and insertion restore the last catalog");
     std::string component(250, 'n');
     auto path = relative_path(component + "/" + component + "/" + component);
     require(namespace_key(path).size() == 3002, "long NTFS components and nested paths retain their full identity");
@@ -96,31 +137,78 @@ static void check_formats() {
     catch (const writ::Error&) { embedded_error = true; }
     require(embedded_error, "HTTP 200 cannot hide a multipart completion error");
 }
-static void check_namespace(const fs::path& package) {
-    Monitor names(writ::canonical(package), L"directory-namespace.mjs");
-    for (unsigned i = 0; i < 4097; ++i)
-        namespace_record(names, "ENTRY", "file-" + std::to_string(i), {1, 1, 0, empty_hash()});
-    std::string component(250, 'x'), path = component;
-    for (unsigned i = 0; i < 8; ++i) path += "/" + component;
-    namespace_record(names, "ENTRY", path, {0, 1, 0, empty_hash()});
-    require(names.require("END").value == 4098, "private Bend monitor validates a large listing and a deeply nested tombstone");
-    auto alias = names.call("SET", 1, 1, 0, namespace_key(relative_path("FILE-4096")) + ":" + empty_hash());
-    require(!alias.ok, "an alias in the last indexed entry still requires its exact successor revision");
+static void check_namespace(Index& index, const fs::path& package) {
+    Namespace names(writ::canonical(package), index);
+    index.transaction([&] {
+        for (unsigned i = 0; i < 4097; ++i)
+            names.record("ENTRY", "file-" + std::to_string(i), {1, 1, 0, empty_hash()});
+        std::string component(250, 'x'), path = component;
+        for (unsigned i = 0; i < 8; ++i) path += "/" + component;
+        names.record("ENTRY", path, {0, 1, 0, empty_hash()});
+        names.record("ENTRY", "dir", {2, 1, 0, empty_hash()});
+        names.record("ENTRY", "dir/a", {1, 1, 0, empty_hash()});
+        names.record("ENTRY", "dir/b", {1, 1, 0, empty_hash()});
+    });
+    require(names.seal() == 4101, "private Bend monitor validates a large listing and a deeply nested tombstone");
+    auto denied = [&](const std::string& name, const Snapshot& value) {
+        try { names.record("CHECK", name, value); } catch (const writ::Error&) { return true; }
+        return false;
+    };
+    require(denied("FILE-4096", {1, 1, 0, empty_hash()}), "a folded alias still requires the exact successor revision");
+    Snapshot deleted{0, 2, 0, empty_hash()};
+    names.record("SET", "dir/a", deleted);
+    require(denied("dir", deleted), "a live sibling still keeps its directory");
+    names.record("CHECK", "dir/b", deleted);
+    require(denied("dir", deleted), "checking a tombstone leaves the live edge intact");
+    names.record("SET", "dir/b", deleted);
+    names.record("SET", "dir", deleted);
+    require(denied("dir/c", {1, 1, 0, empty_hash()}), "removing the final child releases the parent and closes it to new children");
+}
+
+static void check_disk_index(Index& index, const fs::path& database, const fs::path& package) {
+    constexpr unsigned count = 262144;
+    Catalog local(index, Listing::local), remote(index, Listing::remote), baseline(index, Listing::baseline);
+    large_catalog(local, count);
+    Temporary manifest(fs::temp_directory_path());
+    auto bytes = encode(manifest.handle, local);
+    decode(manifest.handle, remote);
+    require(remote.dimensions().count == count && remote.get(catalog_path(count - 1)).size == count - 1,
+            "the final record of a large disk-backed manifest survives a streaming round-trip");
+    if (!package.empty()) {
+        Namespace names(writ::canonical(package), index);
+        require(names.validate(remote) == count, "the packaged Bend monitor sealed every record in the paged manifest");
+    }
+    baseline.put("dir", {2, 1, 0, empty_hash()});
+    baseline.put("dir/sub", {2, 1, 0, empty_hash()});
+    plan_paths(index);
+    uint64_t visited = 0;
+    std::string previous, last;
+    visit_paths(index, [&](const std::string& name) {
+        if (!visited) local.put("after-plan", {});
+        ++visited; previous.swap(last); last = name; return true;
+    });
+    require(visited == count + 2 && previous == "dir/sub" && last == "dir",
+            "the stable disk queue visits unique names and removes old directories child-first");
+    PROCESS_MEMORY_COUNTERS memory{};
+    writ::check(GetProcessMemoryInfo(GetCurrentProcess(), &memory, sizeof(memory)), "Measure index probe working set");
+    std::cout << "records=" << count << " manifest_bytes=" << bytes << " database_bytes=" << fs::file_size(database)
+              << " peak_working_set_bytes=" << memory.PeakWorkingSetSize << std::endl;
+    require(memory.PeakWorkingSetSize && bytes > memory.PeakWorkingSetSize, "the manifest alone exceeds the peak working set");
 }
 // Exercise the signed production transport against the smoke suite's disposable
 // loopback fixture. Reuse its existing Credential Manager and TLS setup.
-static void check_catalog_s3(const std::string& endpoint) {
+static void check_catalog_s3(Index& index, const std::string& endpoint) {
     if (endpoint.rfind("https://localhost:", 0) != 0) throw writ::Error("Loopback fixture required", ERROR_INVALID_PARAMETER);
     S3 storage(Connection{endpoint, "writ-test", "writ", "auto"});
     Temporary previous(fs::temp_directory_path());
     auto observed = storage.get_manifest(previous.handle);
     require(observed.status == 404 || (observed.status == 200 && !observed.etag.empty()), "read fixture manifest precondition");
-    auto entries = large_catalog();
+    Catalog entries(index, Listing::adopted); large_catalog(entries);
     Temporary first(fs::temp_directory_path());
     auto length = encode(first.handle, entries);
     auto published = storage.put_manifest(first.handle, length, observed.etag);
     require(published.status == 200 && !published.etag.empty(), "multipart catalog publication returns the completion ETag");
-    entries.begin()->second.version = 2;
+    entries.put(catalog_path(0), {1, 2, 0, empty_hash()});
     Temporary second(fs::temp_directory_path());
     auto updated_length = encode(second.handle, entries);
     auto updated = storage.put_manifest(second.handle, updated_length, published.etag);
@@ -129,18 +217,26 @@ static void check_catalog_s3(const std::string& endpoint) {
     require(storage.put_manifest(first.handle, length, "").status == 412, "create-only multipart completion preserves an existing catalog");
     Temporary downloaded(fs::temp_directory_path());
     auto received = storage.get_manifest(downloaded.handle);
-    auto actual = decode(downloaded.handle);
+    Catalog actual(index, Listing::remote); decode(downloaded.handle, actual);
     require(received.status == 200 && received.etag == updated.etag && received.bytes == updated_length &&
-            actual.size() == entries.size() && actual.begin()->second.version == 2 &&
+            actual.dimensions().count == entries.dimensions().count && actual.get(catalog_path(0)).version == 2 &&
             writ::file_digest(downloaded.handle, 0, received.bytes) == writ::file_digest(second.handle, 0, updated_length),
             "fresh download preserves every byte of the winning catalog");
 }
 int wmain(int argc, wchar_t** argv) {
     try {
-        if (argc == 3 && std::wstring(argv[1]) == L"--namespace") { check_namespace(argv[2]); return 0; }
-        if (argc == 3 && std::wstring(argv[1]) == L"--catalog-s3") { check_catalog_s3(utf8(argv[2])); return 0; }
+        ProbeDirectory scratch;
+        set_index_directory(scratch.path);
+        IndexFiles files(scratch.path);
+        Index index(files.file);
+        if ((argc == 2 || argc == 3) && std::wstring(argv[1]) == L"--disk-index") {
+            check_disk_index(index, files.file, argc == 3 ? fs::path(argv[2]) : fs::path{}); return 0;
+        }
+        if (argc == 3 && std::wstring(argv[1]) == L"--namespace") { check_namespace(index, argv[2]); return 0; }
+        if (argc == 3 && std::wstring(argv[1]) == L"--catalog-s3") { check_catalog_s3(index, utf8(argv[2])); return 0; }
         if (argc != 2) throw writ::Error("Pass a new disposable directory or --formats", ERROR_INVALID_PARAMETER);
-        check_formats();
+        check_index_recovery();
+        check_formats(index);
         if (std::wstring(argv[1]) == L"--formats") return 0;
         auto root = writ::canonical(argv[1]); writ::local_user_path(root);
         require(!fs::exists(root), "probe owns a fresh directory"); writ::private_directory(root);

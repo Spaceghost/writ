@@ -5,78 +5,95 @@ import ./Mount.bend as Mount
 import ../Test.bend as Test
 import ../lib/Sha256.bend as Sha
 
-def entry(state: N.State, kind: U32, name: String, parent: String) -> N.Step:
-  N.command(Mount.Request{"ENTRY", kind, 1, 0, 0, name ++ ":" ++ parent ++ ":" ++ Sync.empty_hash()}, state)
+# Synthetic reads of the private index. The native probe separately exercises
+# these transitions using real folded names, stored edges and the private pipe.
+type Row is Data:
+  Row{kind: U32, revision: U32, children: U32, parent_kind: U32}
+
+def absent(parent_kind: U32) -> Row:
+  Row{3, 0, 0, parent_kind}
+
 def ok(step: N.Step) -> Bool:
   N.Step{_, N.Reply{status, _, _}} = step
   String.eq(status, "OK")
-def folder() -> N.State:
-  N.next(entry(N.initial(), 2, "6100", "-"))
-def end() -> Mount.Request:
-  Mount.Request{"END", 0, 0, 0, 0, "-"}
-def change(op: String, kind: U32, version: U32, key: String, parent: String) -> Mount.Request:
-  Mount.Request{op, kind, version, 0, 0, key ++ ":" ++ parent ++ ":" ++ Sync.empty_hash()}
+
+def reports(step: N.Step, expected: String) -> Bool:
+  N.Step{_, N.Reply{status, _, detail}} = step
+  String.eq(status, "OK") && String.eq(detail, expected)
+
+def begin(state: N.State, op: String, kind: U32, version: U32, key: String) -> N.Step:
+  N.command(Mount.Request{op, kind, version, 0, 0, key ++ ":" ++ Sync.empty_hash()}, state)
+
+def finish(step: N.Step, address: String, row: Row) -> N.Step:
+  Row{kind, revision, children, parent_kind} = row
+  N.command(Mount.Request{"FACTS", kind, revision, children, parent_kind, address}, N.next(step))
+
+def observe(state: N.State, op: String, kind: U32, version: U32, key: String, address: String, row: Row) -> N.Step:
+  finish(begin(state, op, kind, version, key), address, row)
+
+def entry(kind: U32, key: String, address: String, row: Row) -> N.Step:
+  observe(N.initial(), "ENTRY", kind, 1, key, address, row)
+
+def end(state: N.State) -> N.Step:
+  N.command(Mount.Request{"END", 0, 0, 0, 0, "-"}, state)
+
 def sealed() -> N.State:
-  N.next(N.command(end(), folder()))
-def populated() -> N.State:
-  N.next(N.command(end(), N.next(entry(folder(), 1, "6100/6200", "6100"))))
+  N.next(end(N.initial()))
+
+def change(op: String, kind: U32, version: U32, key: String, address: String, row: Row) -> N.Step:
+  observe(sealed(), op, kind, version, key, address, row)
 
 def fill(left: Nat, +number: U32, state: N.State) -> N.State:
   match left:
     case 0n: state
-    case 1n+rest: fill(rest, (number + 1 : U32), N.next(entry(state, 1, Sha.word_hex(8n, number, ""), "-")))
+    case 1n+rest:
+      +key = Sha.word_hex(8n, number, "")
+      fill(rest, (number + 1 : U32), N.next(observe(state, "ENTRY", 1, 1, key, "-:" ++ key, absent(3))))
 
 def many(step: N.Step) -> Bool:
   N.Step{_, N.Reply{status, count, _}} = step
   String.eq(status, "OK") && Nat.is_eq(count, 4097n)
 
-def deep_key() -> String:
-  String.repeat(String.repeat("6100", 250n) ++ "/", 32n) ++ "6200"
-
 def deep() -> Bool:
-  +frame = "WRITFS1\tENTRY\t0\t1\t0\t0\t" ++ deep_key() ++ ":" ++ Sync.empty_hash()
-  +first = N.dispatch(N.initial(), frame)
-  ok(first) && Bool.not(ok(N.dispatch(N.next(first), frame)))
-
-def two_children() -> N.State:
-  N.next(N.command(change("SET", 1, 1, "6100/6300", "6100"), populated()))
-
-def remove_first() -> N.State:
-  N.next(N.command(change("SET", 0, 2, "6100/6200", "6100"), two_children()))
-
-def next_sequence(state: N.State) -> String:
-  N.State{_, count, finished, root} = state
-  N.reply(N.dispatch(N.State{4294967295n, (count + 4294967295n : Nat), finished, root}, "WRITFS1\tEND\t0\t0\t0\t0\t-"))
+  +part = String.repeat("6100", 250n)
+  +parent = String.repeat(part ++ "/", 31n) ++ part
+  +frame = "WRITFS1\tENTRY\t0\t1\t0\t0\t" ++ parent ++ "/6200:" ++ Sync.empty_hash()
+  +first = finish(N.dispatch(N.initial(), frame), parent ++ ":6200", absent(3))
+  ok(first) && Bool.not(ok(finish(N.dispatch(N.next(first), frame), parent ++ ":6200", Row{0, 1, 0, 3})))
 
 def main() -> IO(Unit):
   do IO<Unit>:
-    Test.check(ok(entry(N.initial(), 2, "6100", "-")), "namespace root folder admitted")
-    Test.check(ok(entry(folder(), 1, "6100/6200", "6100")), "namespace nested file has directory parent")
-    Test.check(Bool.not(ok(entry(folder(), 1, "6100", "-"))), "namespace rejects duplicate folded key")
-    Test.check(Bool.not(ok(entry(N.initial(), 1, "6100/6200", "6100"))), "namespace rejects missing directory parent")
-    Test.check(Bool.not(ok(entry(N.next(entry(N.initial(), 1, "6100", "-")), 1, "6100/6200", "6100"))), "namespace file cannot contain descendants")
-    Test.check(Bool.not(ok(entry(N.next(entry(N.initial(), 0, "6100", "-")), 1, "6100/6200", "6100"))), "namespace tombstone cannot contain live descendants")
-    Test.check(ok(entry(N.initial(), 0, "6100/6200", "6100")), "namespace deleted descendants survive parent removal")
-    Test.check(Bool.not(ok(entry(N.initial(), 1, "zz", "-"))), "namespace rejects malformed native identity")
-    Test.check(Bool.not(ok(entry(N.initial(), 1, "", "-"))), "namespace rejects empty identity")
-    Test.check(Bool.not(ok(entry(N.initial(), 3, "6100", "-"))), "namespace rejects unknown object kind")
-    Test.check(many(N.command(end(), fill(4097n, 0, N.initial()))), "namespace indexes and seals 4097 distinct paths")
-    Test.check(ok(N.command(end(), folder())), "namespace seal confirms complete catalog")
-    Test.check(Bool.not(ok(entry(N.next(N.command(end(), folder())), 1, "6200", "-"))), "namespace cannot append after seal")
-    Test.check(Bool.not(ok(N.command(end(), N.next(N.command(end(), folder()))))), "namespace cannot seal twice")
-    Test.check(Bool.not(ok(entry(folder(), 1, "6100/6200", "-"))), "namespace child cannot claim root parent")
-    Test.check(Bool.not(ok(entry(folder(), 1, "6200/6300", "6100"))), "namespace cannot claim unrelated directory parent")
-    Test.check(ok(N.command(change("CHECK", 1, 1, "6100/6200", "6100"), sealed())), "namespace checks new child without mutating catalog")
-    Test.check(ok(N.command(change("SET", 1, 1, "6100/6200", "6100"), sealed())), "namespace commits admitted new child")
-    Test.check(Bool.not(ok(N.command(change("SET", 0, 2, "6100", "-"), populated()))), "namespace cannot remove folder with live descendants")
-    Test.check(Bool.not(ok(N.command(change("SET", 1, 2, "6100", "-"), populated()))), "namespace cannot replace nonempty folder with file")
-    Test.check(Bool.not(ok(N.command(change("SET", 1, 1, "6100", "-"), sealed()))), "namespace rejects new spelling colliding with existing folded name")
-    Test.check(Bool.not(ok(N.command(change("SET", 1, 3, "6100/6200", "6100"), sealed()))), "namespace new entry begins at revision one")
-    Test.check(Bool.not(ok(N.command(change("SET", 0, 0, "6200", "-"), sealed()))), "namespace publication requires a nonzero revision")
-    Test.check(Bool.not(ok(N.command(change("SET", 1, 1, "6100/6200", "6100"), folder()))), "namespace cannot mutate an unsealed listing")
-    Test.check(deep(), "deep folded paths cross the wire intact and retain duplicate detection")
-    Test.check(Bool.not(ok(N.command(change("SET", 0, 2, "6100", "-"), remove_first()))), "one remaining live sibling keeps the parent directory")
-    Test.check(ok(N.command(change("SET", 0, 2, "6100", "-"), N.next(N.command(change("SET", 0, 2, "6100/6300", "6100"), remove_first())))), "the last child deletion releases the parent directory")
-    Test.check(ok(entry(N.next(entry(N.initial(), 0, "6100/6200", "6100")), 2, "6100", "-")), "a retained descendant tombstone permits a later parent")
-    Test.check(String.eq(next_sequence(folder()), "WRITFS1\t4294967296\tOK\t4294967296\tNAMESPACE_VALID\n"), "large listings keep exact counts and reply order across 32 bits")
-    IO.print("29 directory namespace checks passed\n")
+    Test.check(reports(entry(2, "6100", "-:6100", absent(3)), "STORE_LIVE"), "namespace root folder admitted")
+    Test.check(ok(entry(1, "6100/6200", "6100:6200", absent(2))), "namespace nested file has directory parent")
+    Test.check(Bool.not(ok(entry(1, "6100", "-:6100", Row{2, 1, 0, 3}))), "namespace rejects duplicate folded key")
+    Test.check(Bool.not(ok(entry(1, "6100/6200", "6100:6200", absent(3)))), "namespace rejects missing directory parent")
+    Test.check(Bool.not(ok(entry(1, "6100/6200", "6100:6200", absent(1)))), "namespace file cannot contain descendants")
+    Test.check(Bool.not(ok(entry(1, "6100/6200", "6100:6200", absent(0)))), "namespace tombstone cannot contain live descendants")
+    Test.check(reports(entry(0, "6100/6200", "6100:6200", absent(3)), "STORE_DELETED"), "a retained tombstone has no live parent edge")
+    Test.check(Bool.not(ok(entry(1, "zz", "-:zz", absent(3)))), "namespace rejects malformed native identity")
+    Test.check(Bool.not(ok(entry(1, "", "-:", absent(3)))), "namespace rejects empty identity")
+    Test.check(Bool.not(ok(entry(3, "6100", "-:6100", absent(3)))), "namespace rejects unknown object kind")
+    Test.check(many(end(fill(4097n, 0, N.initial()))), "namespace counts and seals 4097 disk observations")
+    Test.check(ok(end(N.initial())), "namespace seal confirms complete catalog")
+    Test.check(Bool.not(ok(observe(sealed(), "ENTRY", 1, 1, "6200", "-:6200", absent(3)))), "namespace cannot append after seal")
+    Test.check(Bool.not(ok(end(sealed()))), "namespace cannot seal twice")
+    Test.check(Bool.not(ok(entry(1, "6100/6200", "-:6200", absent(3)))), "namespace child cannot claim root parent")
+    Test.check(Bool.not(ok(entry(1, "6200/6300", "6100:6300", absent(2)))), "namespace cannot claim unrelated directory parent")
+    Test.check(reports(change("CHECK", 1, 1, "6100/6200", "6100:6200", absent(2)), "NAMESPACE_CHECKED"), "checking a new child emits no store effect")
+    Test.check(reports(change("SET", 1, 1, "6100/6200", "6100:6200", absent(2)), "STORE_LIVE"), "committing a new child records its live edge")
+    Test.check(Bool.not(ok(change("SET", 0, 2, "6100", "-:6100", Row{2, 1, 1, 3}))), "namespace cannot remove folder with live descendants")
+    Test.check(Bool.not(ok(change("SET", 1, 2, "6100", "-:6100", Row{2, 1, 1, 3}))), "namespace cannot replace nonempty folder with file")
+    Test.check(Bool.not(ok(change("SET", 1, 1, "6100", "-:6100", Row{2, 1, 0, 3}))), "namespace rejects a folded alias at the old revision")
+    Test.check(Bool.not(ok(change("SET", 1, 3, "6100/6200", "6100:6200", absent(2)))), "new entry begins at revision one")
+    Test.check(Bool.not(ok(change("SET", 0, 0, "6200", "-:6200", absent(3)))), "publication requires a nonzero revision")
+    Test.check(Bool.not(ok(observe(N.initial(), "SET", 1, 1, "6100", "-:6100", absent(3)))), "cannot mutate an unsealed listing")
+    Test.check(deep(), "deep folded paths and their indexed addresses cross the wire intact")
+    Test.check(ok(change("SET", 0, 2, "6100", "-:6100", Row{2, 1, 0, 3})), "the last child deletion releases the parent directory")
+    Test.check(Bool.not(ok(entry(1, "6100/6200", "6100:6300", absent(2)))), "the indexed leaf must match the requested name")
+    Test.check(Bool.not(ok(finish(end(N.initial()), "-:6100", absent(3)))), "uncorrelated facts cannot authorize a store")
+    Test.check(Bool.not(ok(end(N.next(begin(N.initial(), "ENTRY", 2, 1, "6100"))))), "a pending lookup cannot be sealed")
+    Test.check(Bool.not(ok(entry(1, "6100", "-:6100", Row{3, 7, 0, 3}))), "a missing row cannot supply a revision")
+    Test.check(Bool.not(ok(change("SET", 0, 1, "6100", "-:6100", Row{2, 4294967295, 0, 3}))), "revision exhaustion cannot wrap")
+    Test.check(Bool.not(ok(entry(1, "6100/6200:-", "6100:6200", absent(2)))), "a supplied parent claim must match the path")
+    Test.check(String.eq(N.reply(N.dispatch(N.State{4294967295n, (4294967295n + 1n : Nat), False{}, N.Idle{}}, "WRITFS1\tEND\t0\t0\t0\t0\t-")), "WRITFS1\t4294967296\tOK\t4294967296\tNAMESPACE_VALID\n"), "exact counts and sequence cross 32 bits")
+    IO.print("33 directory namespace checks passed\n")

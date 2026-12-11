@@ -1,25 +1,16 @@
 #pragma once
 #include "../file_stream.hpp"
-#include <map>
+#include "index.hpp"
 
 namespace writ_sync {
-inline std::string empty_hash() { return "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"; }
-struct Snapshot { DWORD kind = 0, version = 0; uint64_t size = 0; std::string hash = empty_hash(); };
-using Catalog = std::map<std::string, Snapshot>;
-
-// Keep the in-memory catalog at the last acknowledged publication. A failed
-// update restores just the affected entry, even for a very large folder.
+// Publish the candidate while it is inside the transaction. A failed write
+// leaves the previous row visible to a retry.
 template<class Publish>
-void update_catalog(Catalog& catalog, const std::string& path, Snapshot value, Publish publish) {
-    auto [entry, inserted] = catalog.try_emplace(path);
-    std::swap(entry->second, value);
-    try {
+void update_catalog(Catalog& catalog, const std::string& path, const Snapshot& value, Publish publish) {
+    catalog.index.transaction([&] {
+        catalog.put(path, value);
         publish(catalog);
-    } catch (...) {
-        if (inserted) catalog.erase(entry);
-        else std::swap(entry->second, value);
-        throw;
-    }
+    });
 }
 
 // An extended Windows path has at most 32,767 UTF-16 units. Each unit
@@ -66,7 +57,7 @@ public:
     }
 };
 
-inline Catalog decode(HANDLE file) {
+inline void read_records(HANDLE file, Catalog& catalog) {
     CatalogReader input(file);
     auto magic = input.text(8);
     if (magic != "WRITDIR1" && magic != "WRITDIR2" && magic != "WRITDIR3")
@@ -80,23 +71,30 @@ inline Catalog decode(HANDLE file) {
     // A record needs a length, at least one path byte, metadata and a digest.
     const unsigned minimum_record = 4 + 1 + 12 + (wide_size ? 4 : 0) + 64;
     if (count > input.remaining() / minimum_record) throw writ::Error("Truncated directory catalog", ERROR_INVALID_DATA);
-    Catalog catalog;
+    std::string previous;
     bool needs_wide_size = false;
     for (uint64_t i = 0; i < count; ++i) {
         uint32_t length = input.word();
         if (!length || length > max_encoded_path) throw writ::Error("Invalid Windows path length", ERROR_BAD_PATHNAME);
         auto path = input.text(length);
-        if (!catalog.empty() && path <= catalog.rbegin()->first) throw writ::Error("Noncanonical directory order", ERROR_INVALID_DATA);
+        if (path <= previous) throw writ::Error("Noncanonical directory order", ERROR_INVALID_DATA);
         Snapshot value;
         value.kind = input.word(); value.version = input.word(); value.size = input.word();
         if (wide_size) value.size |= uint64_t(input.word()) << 32;
         needs_wide_size |= value.size > UINT32_MAX;
         value.hash = input.text(64);
-        catalog.emplace_hint(catalog.end(), std::move(path), std::move(value));
+        catalog.put(path, value);
+        previous = std::move(path);
     }
     if (magic == "WRITDIR2" && !needs_wide_size) throw writ::Error("Noncanonical wide directory catalog", ERROR_INVALID_DATA);
     if (input.remaining()) throw writ::Error("Trailing directory bytes", ERROR_INVALID_DATA);
-    return catalog;
+}
+
+inline void decode(HANDLE file, Catalog& catalog) {
+    catalog.index.transaction([&] {
+        catalog.clear();
+        read_records(file, catalog);
+    });
 }
 
 inline void append_word(std::string& out, uint32_t value) {
@@ -105,11 +103,9 @@ inline void append_word(std::string& out, uint32_t value) {
 
 // The caller owns a fresh staging handle. Flush complete records in batches.
 inline uint64_t encode(HANDLE file, const Catalog& catalog) {
-    uint64_t count = catalog.size();
+    auto [count, has_wide_file] = catalog.dimensions();
     bool wide_count = count > UINT32_MAX;
-    bool wide_size = wide_count || std::any_of(catalog.begin(), catalog.end(), [](const auto& item) {
-        return item.second.size > UINT32_MAX;
-    });
+    bool wide_size = wide_count || has_wide_file;
     std::string batch = wide_count ? "WRITDIR3" : wide_size ? "WRITDIR2" : "WRITDIR1";
     append_word(batch, static_cast<uint32_t>(count));
     if (wide_count) append_word(batch, static_cast<uint32_t>(count >> 32));
@@ -119,7 +115,7 @@ inline uint64_t encode(HANDLE file, const Catalog& catalog) {
         written += batch.size();
         batch.clear();
     };
-    for (const auto& [path, value] : catalog) {
+    catalog.each([&](const std::string& path, const Snapshot& value) {
         if (path.empty() || path.size() > max_encoded_path || value.hash.size() != 64)
             throw writ::Error("Invalid directory record", ERROR_INVALID_DATA);
         append_word(batch, static_cast<uint32_t>(path.size())); batch += path;
@@ -128,7 +124,7 @@ inline uint64_t encode(HANDLE file, const Catalog& catalog) {
         if (wide_size) append_word(batch, static_cast<uint32_t>(value.size >> 32));
         batch += value.hash;
         if (batch.size() >= 65536) flush();
-    }
+    });
     flush();
     return written;
 }

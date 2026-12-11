@@ -1,7 +1,6 @@
 #pragma once
 #include "connection.hpp"
 #include "catalog.hpp"
-#include <set>
 extern "C" {
 #include "../policy_pipe.h"
 }
@@ -85,24 +84,74 @@ inline std::string namespace_key(const fs::path& path) {
     }
     return key;
 }
-inline void namespace_record(Monitor& names, const char* command, const std::string& path, const Snapshot& value) {
-    auto relative = relative_path(path);
-    names.require(command, value.kind, value.version, value.size, namespace_key(relative) + ":" + value.hash);
-}
-inline void validate_catalog(Monitor& names, const Catalog& catalog) {
-    for (const auto& [path, value] : catalog) {
-        namespace_record(names, "ENTRY", path, value);
+class Namespace {
+    Monitor monitor;
+    NameIndex rows;
+public:
+    Namespace(const fs::path& package, Index& index) : monitor(package, L"directory-namespace.mjs"), rows(index) {}
+    void record(const char* command, const std::string& path, const Snapshot& value) {
+        auto key = namespace_key(relative_path(path));
+        const auto slash = key.rfind('/');
+        auto parent = slash == std::string::npos ? "-" : key.substr(0, slash);
+        auto leaf = slash == std::string::npos ? key : key.substr(slash + 1);
+        if (monitor.require(command, value.kind, value.version, value.size, key + ":" + value.hash).detail != "LOOKUP")
+            throw std::runtime_error("Unexpected Bend namespace lookup");
+        auto facts = rows.lookup(key, parent);
+        auto decision = monitor.require("FACTS", facts.kind, facts.revision,
+            (uint64_t{facts.parent_kind} << 32) | facts.has_live_child, parent + ":" + leaf);
+        if (decision.detail == "NAMESPACE_CHECKED") return;
+        if (decision.detail != "STORE_LIVE" && decision.detail != "STORE_DELETED")
+            throw std::runtime_error("Unexpected Bend namespace effect");
+        rows.put(key, parent, value, decision.detail == "STORE_LIVE");
     }
-    if (names.require("END").value != catalog.size()) throw writ::Error("Bend catalog count mismatch", ERROR_INVALID_DATA);
-}
-inline void validate_catalog(const fs::path& package, const Catalog& catalog) {
-    Monitor names(package, L"directory-namespace.mjs"); validate_catalog(names, catalog);
-}
-inline const Snapshot& get(const Catalog& catalog, const std::string& path) {
-    static const Snapshot absent;
-    auto found = catalog.find(path);
-    return found == catalog.end() ? absent : found->second;
-}
+    uint64_t seal() { return monitor.require("END").value; }
+    uint64_t validate(const Catalog& catalog) {
+        uint64_t count = 0;
+        catalog.index.transaction([&] {
+            catalog.each([&](const std::string& path, const Snapshot& value) {
+                record("ENTRY", path, value);
+                ++count;
+            });
+            if (seal() != count) throw std::runtime_error("Bend catalog count mismatch");
+        });
+        return count;
+    }
+};
+
+// Reserve a random scratch name once in the bound state directory. After a
+// crash only that reservation's database and journal may be discarded.
+class IndexFiles {
+    writ::Handle owner;
+public:
+    const fs::path file;
+private:
+    fs::path journal;
+    static writ::Handle claim(const fs::path& state) {
+        auto path = state / L"scan-index.owner";
+        if (!fs::exists(path)) {
+            auto record = "WRITIDX1" + writ::nonce();
+            writ::publish_file(path, 0, [&](HANDLE out) { writ::write_exact(out, record.data(), static_cast<DWORD>(record.size())); });
+        }
+        return writ::open(path, GENERIC_READ, 0, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    static fs::path reserved_file(const fs::path& state, HANDLE owner) {
+        auto bytes = writ::read_record(owner, 40);
+        std::string record(bytes.begin(), bytes.end());
+        if (record.size() != 40 || record.compare(0, 8, "WRITIDX1") || record.find_first_not_of("0123456789abcdef", 8) != std::string::npos)
+            throw writ::Error("Invalid directory index reservation", ERROR_INVALID_DATA);
+        return state / ("scan-" + record.substr(8) + ".sqlite");
+    }
+    static void discard(const fs::path& path) {
+        if (!DeleteFileW(path.c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND)
+            writ::check(false, "Remove previous directory index");
+    }
+public:
+    explicit IndexFiles(const fs::path& state) : owner(claim(state)), file(reserved_file(state, owner)),
+        journal(file.native() + L"-journal") {
+        discard(journal); discard(file);
+    }
+    ~IndexFiles() { DeleteFileW(journal.c_str()); DeleteFileW(file.c_str()); }
+};
 inline Snapshot inspect(HANDLE handle) {
     FILE_ATTRIBUTE_TAG_INFO attributes{}; FILE_STANDARD_INFO info{};
     writ::check(GetFileInformationByHandleEx(handle, FileAttributeTagInfo, &attributes, sizeof(attributes)), "Directory file attributes");
@@ -172,16 +221,17 @@ inline void write_catalog(const fs::path& path, const Catalog& catalog) {
 
 // ADOPT observes identical bytes on both sides. A scan can checkpoint these
 // observations together. Native file effects still checkpoint individually.
-inline void persist_adoptions(const fs::path& path, Catalog& baseline, Catalog adopted) {
+inline void persist_adoptions(const fs::path& path, Catalog& baseline, const Catalog& adopted) {
     if (adopted.empty()) return;
-    for (const auto& [name, snapshot] : baseline) adopted.try_emplace(name, snapshot);
-    write_catalog(path, adopted);
-    baseline.swap(adopted);
+    baseline.index.transaction([&] {
+        baseline.overlay(adopted);
+        write_catalog(path, baseline);
+    });
 }
-inline Catalog read_catalog(const fs::path& path) {
+inline void read_catalog(const fs::path& path, Catalog& target) {
     auto handle = frozen(path);
-    if (handle.value == INVALID_HANDLE_VALUE) return {};
+    if (handle.value == INVALID_HANDLE_VALUE) return;
     if (inspect(handle).kind != 1) throw writ::Error("Baseline must be a file", ERROR_INVALID_DATA);
-    return decode(handle);
+    decode(handle, target);
 }
 } // namespace writ_sync

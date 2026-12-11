@@ -73,3 +73,11 @@ retain data and produce visible errors.
 - **AND** namespace validation SHALL retain exact folded identities, live parent relationships and revision checks
 - **AND** a multipart manifest replacement SHALL require the observed ETag at completion
 - **AND** a lost comparison SHALL preserve the winning manifest.
+
+#### Scenario: The directory index exceeds available memory
+
+- **WHEN** the catalog and traversal queue exceed the provider's available memory
+- **THEN** the provider SHALL page listing records, namespace lookups and pending work through private local storage
+- **AND** the namespace monitor SHALL retain only the path being checked and its protocol state
+- **AND** a failed import or checkpoint SHALL preserve the last acknowledged baseline
+- **AND** the next scan SHALL reconstruct its work index from the bound baseline, current local observations and the remote manifest.

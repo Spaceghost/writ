@@ -1,6 +1,5 @@
 #include "directory.hpp"
 #include "s3.hpp"
-#include <deque>
 
 namespace writ_sync {
 inline fs::path home_directory() {
@@ -13,12 +12,11 @@ inline std::wstring object_name(const fs::path& root, const wchar_t* suffix) {
     auto path = writ::folded(root); auto key = writ::digest(path.data(), path.size() * sizeof(wchar_t));
     return L"Local\\WritDirectory-" + utf16(key) + suffix;
 }
-static Catalog scan(const fs::path& root) {
+static void scan(const fs::path& root, Catalog& found) {
     // Keep each enumerated ancestor frozen until its iterator is exhausted.
     struct Directory { writ::Handle guard; fs::directory_iterator next; };
     std::vector<Directory> pending;
     pending.push_back({frozen(root), fs::directory_iterator(root)});
-    Catalog found;
     while (!pending.empty()) {
         auto& next = pending.back().next;
         if (next == fs::directory_iterator{}) { pending.pop_back(); continue; }
@@ -30,33 +28,38 @@ static Catalog scan(const fs::path& root) {
         if (handle.value == INVALID_HANDLE_VALUE) continue;
         auto value = inspect(handle);
         value.version = 1;
-        found.emplace(std::move(name), value);
+        found.put(name, value);
         if (value.kind == 2) pending.push_back({std::move(handle), fs::directory_iterator(path)});
     }
-    return found;
 }
+struct Scan {
+    Catalog baseline, local, remote, adopted;
+    std::string etag;
+    bool publication_pending = false;
+    explicit Scan(Index& index) : baseline(index, Listing::baseline), local(index, Listing::local),
+        remote(index, Listing::remote), adopted(index, Listing::adopted) {}
+};
 class Provider {
     fs::path package, root, state, recovery;
     S3 s3;
-    Catalog baseline;
     writ::Handle stopped, ownership;
     std::string last_error;
 
-    void persist(const std::string& name, const Snapshot& snapshot) {
+    void persist(Catalog& baseline, const std::string& name, const Snapshot& snapshot) {
         update_catalog(baseline, name, snapshot, [&](const Catalog& updated) { write_catalog(state / L"baseline", updated); });
     }
-    std::pair<Catalog, std::string> remote() {
+    std::string remote(Catalog& catalog, const Catalog& baseline) {
         Temporary manifest(state);
         auto response = s3.get_manifest(manifest.handle);
         if (response.status == 404) {
             if (!baseline.empty() || fs::exists(state / L"remote-established")) throw writ::Error("Established remote manifest is missing; local files retained", ERROR_FILE_NOT_FOUND);
-            return {{}, ""};
+            return "";
         }
         if (response.status != 200) throw writ::Error("Cannot read the S3 manifest", response.status);
-        auto catalog = decode(manifest.handle);
-        return {std::move(catalog), std::move(response.etag)};
+        decode(manifest.handle, catalog);
+        return response.etag;
     }
-    void apply(Monitor& monitor, const std::string& name, const Snapshot& remote_value, Temporary& download) {
+    void apply(Catalog& baseline, Monitor& monitor, const std::string& name, const Snapshot& remote_value, Temporary& download) {
         auto target = root / relative_path(name);
         Parents parents(target.parent_path(), remote_value.kind == 0);
         auto current = frozen(target, true);
@@ -83,15 +86,16 @@ class Provider {
         }
         // For a deletion, a new local creator remains in place and is a new
         // change against this tombstone on the next scan.
-        monitor.snapshot("APPLIED", remote_value); persist(name, remote_value);
+        monitor.snapshot("APPLIED", remote_value); persist(baseline, name, remote_value);
         std::cout << "COMMIT Downloaded " << name << std::endl;
     }
-    void reconcile(const std::string& name, Catalog& catalog, std::string& etag, Monitor& names, Monitor& monitor, Catalog& adopted) {
+    void reconcile(const std::string& name, Scan& scan, Namespace& names, Monitor& monitor) {
         auto target = root / relative_path(name);
         // One validated remote snapshot per scan. Exact conditional publication
         // serializes updates; a competing writer is reconsidered next scan.
-        auto remote_value = get(catalog, name);
-        monitor.snapshot("OPEN", get(baseline, name));
+        auto remote_value = scan.remote.get(name);
+        auto base = scan.baseline.get(name);
+        monitor.snapshot("OPEN", base);
         std::optional<Temporary> snapshot;
         Snapshot local;
         Reply decision;
@@ -116,13 +120,13 @@ class Provider {
         }
         if (decision.detail == "ADOPT") {
             // Bend rejects a changed snapshot at the same revision.
-            if (remote_value.version != get(baseline, name).version) adopted.emplace(name, remote_value);
+            if (remote_value.version != base.version) scan.adopted.put(name, remote_value);
             return;
         }
         if (decision.detail == "UPLOAD") {
             if (decision.value > MAXDWORD) throw writ::Error("Invalid Bend file revision", ERROR_INVALID_DATA);
             local.version = static_cast<DWORD>(decision.value);
-            namespace_record(names, "CHECK", name, local);
+            names.record("CHECK", name, local);
             if (local.kind == 1) {
                 auto upload = s3.put_object(snapshot->handle, local.size, local.hash);
                 if (upload.status == 412) {
@@ -136,16 +140,22 @@ class Provider {
                     if (check.snapshot("REMOTE", local).detail != "ADOPT") throw writ::Error("Existing S3 object checksum mismatch", ERROR_CRC);
                 } else if (upload.status != 200) throw writ::Error("S3 object upload failed", upload.status);
             }
-            update_catalog(catalog, name, local, [&](const Catalog& candidate) {
+            std::string published_etag;
+            update_catalog(scan.remote, name, local, [&](const Catalog& candidate) {
                 Temporary manifest(state);
                 auto size = encode(manifest.handle, candidate);
-                auto written = s3.put_manifest(manifest.handle, size, etag);
+                scan.publication_pending = true;
+                auto written = s3.put_manifest(manifest.handle, size, scan.etag);
                 if (written.status != 200) throw writ::Error("Remote changed or S3 manifest publication failed; local files retained", written.status);
-                monitor.snapshot("PUBLISHED", local);
-                persist(name, local);
-                namespace_record(names, "SET", name, local);
-                etag.swap(written.etag);
+                published_etag = std::move(written.etag);
             });
+            // S3 has committed. Any later failure must refetch before another
+            // publication, even if the durable baseline could not be updated.
+            monitor.snapshot("PUBLISHED", local);
+            names.record("SET", name, local);
+            persist(scan.baseline, name, local);
+            scan.etag = std::move(published_etag);
+            scan.publication_pending = false;
             std::cout << "COMMIT Uploaded " << name << std::endl;
         } else if (decision.detail == "DOWNLOAD") {
             Temporary download(state);
@@ -158,7 +168,7 @@ class Provider {
                 received.hash = writ::file_digest(download.handle, 0, received.size);
             }
             monitor.snapshot("READ_FILE", received);
-            apply(monitor, name, remote_value, download);
+            apply(scan.baseline, monitor, name, remote_value, download);
         } else throw writ::Error("Unknown Bend directory action", ERROR_INVALID_DATA);
     }
 public:
@@ -189,59 +199,55 @@ public:
             if (fs::exists(state / L"baseline")) throw writ::Error("Unbound sync state cannot be reused", ERROR_INVALID_DATA);
             writ::durable_file(state / L"binding", binding.data(), static_cast<DWORD>(binding.size()));
         }
+        set_index_directory(state);
         stopped.value = CreateEventW(nullptr, TRUE, FALSE, object_name(root, L"-stop").c_str());
         writ::check(stopped.value != nullptr, "Directory stop event"); ResetEvent(stopped);
-        baseline = read_catalog(state / L"baseline");
-        validate_catalog(package, baseline);
     }
     int run(bool once) {
-        std::cout << "READY S3 folder sync" << std::endl;
+        bool ready = false;
         bool failed = false;
         do {
             failed = false;
             try {
                 Parents root_guard(root), state_guard(state), recovery_guard(recovery);
-                auto local = scan(root); validate_catalog(package, local);
-                auto remote_state = remote();
-                auto& catalog = remote_state.first;
-                auto& etag = remote_state.second;
-                Monitor names(package, L"directory-namespace.mjs"); validate_catalog(names, catalog);
-                if (!etag.empty() && !fs::exists(state / L"remote-established"))
-                    writ::durable_file(state / L"remote-established", "1", 1);
-                std::set<std::string> paths;
-                for (const auto* list : {&local, &catalog, &baseline}) for (const auto& [name, value] : *list) { (void)value; paths.insert(name); }
-                // A path sorts before its descendants. Visit live directories
-                // parent-first and remove or replace old directories child-first.
-                std::deque<std::string> ordered;
-                while (!paths.empty()) {
-                    auto item = paths.extract(std::prev(paths.end()));
-                    auto& name = item.value();
-                    if (get(baseline, name).kind == 2 && (get(local, name).kind != 2 || get(catalog, name).kind != 2))
-                        ordered.push_back(std::move(name));
-                    else
-                        ordered.push_front(std::move(name));
+                IndexFiles scratch(state);
+                Index index(scratch.file);
+                Scan listings(index);
+                read_catalog(state / L"baseline", listings.baseline);
+                Namespace(package, index).validate(listings.baseline);
+                if (!ready) {
+                    std::cout << "READY S3 folder sync" << std::endl;
+                    ready = true;
                 }
-                Catalog adopted;
+                index.transaction([&] { scan(root, listings.local); });
+                Namespace(package, index).validate(listings.local);
+                listings.etag = remote(listings.remote, listings.baseline);
+                Namespace names(package, index);
+                names.validate(listings.remote);
+                if (!listings.etag.empty() && !fs::exists(state / L"remote-established"))
+                    writ::durable_file(state / L"remote-established", "1", 1);
+                plan_paths(index);
                 std::optional<Monitor> monitor;
-                for (const auto& name : ordered) {
-                    if (WaitForSingleObject(stopped, 0) == WAIT_OBJECT_0) {
-                        persist_adoptions(state / L"baseline", baseline, std::move(adopted));
-                        return 0;
-                    }
+                bool stopping = false;
+                visit_paths(index, [&](const std::string& name) {
+                    if (WaitForSingleObject(stopped, 0) == WAIT_OBJECT_0) { stopping = true; return false; }
                     try {
                         if (!monitor) monitor.emplace(package);
-                        reconcile(name, catalog, etag, names, *monitor, adopted);
+                        reconcile(name, listings, names, *monitor);
                     } catch (const writ::Error& error) {
                         monitor.reset();
                         failed = true; std::string message = "ERROR " + name + ": " + error.what() + " (" + std::to_string(error.code) + ")";
                         if (message != last_error) std::cout << message << std::endl;
                         last_error = message;
-                        if (error.code == 409 || error.code == 412) break; // Refetch the manifest before any more writes.
+                        if (listings.publication_pending || error.code == 409 || error.code == 412) return false;
                     }
-                }
-                persist_adoptions(state / L"baseline", baseline, std::move(adopted));
+                    return true;
+                });
+                persist_adoptions(state / L"baseline", listings.baseline, listings.adopted);
+                if (stopping) return 0;
                 if (!failed) { last_error.clear(); std::cout << "SYNCED Folder scan complete" << std::endl; }
             } catch (const std::exception& error) {
+                if (!ready) throw;
                 failed = true; std::string message = "ERROR " + std::string(error.what());
                 if (message != last_error) std::cout << message << std::endl;
                 last_error = message;
