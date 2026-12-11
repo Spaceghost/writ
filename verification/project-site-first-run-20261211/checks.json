@@ -1,0 +1,133 @@
+{
+  "url": "https://spacegho.st/writ/",
+  "source_commit": "0df7901a6f9eb83775f493d56be9629023b88c7b",
+  "worker": "writ-site",
+  "deployed_at_utc": "2026-12-11T17:57:12.904874Z",
+  "deployment_id": "a341c3f8-1482-41b8-9db6-b2084795dc60",
+  "version_id": "7def4b41-5fe5-4376-9dbc-bf2cfefc17fa",
+  "traffic_percent": 100,
+  "previous_version_id": "1fc70efe-fa24-46be-aebf-53d9cbe2a424",
+  "routes": [
+    "spacegho.st/writ",
+    "spacegho.st/writ/*"
+  ],
+  "bundle_bytes": 204222,
+  "bundle_sha256": "b48df0a6a8a8dc390693ae79eda84aad78d011dc60a95016c51186fb7b4037d6",
+  "public_checks": {
+    "get_200": 14,
+    "head_200": 14,
+    "conditional_get_304": 14,
+    "redirects_308_preserved_query": 12,
+    "missing_page": 404,
+    "unsupported_method": 405,
+    "asset_sha256": {
+      "index.html": "8ecb610de3847284a70b8573ef3249fbbde310abc92e42fdad472c06dc4f571d",
+      "policy/index.html": "808b4eb11f59f2d76dca74abf25c85f1dc129385e2d976c12fdfe32c1e351f3a",
+      "help/index.html": "c8ae2f6baa892fa419c75da26e05ca90f8b5959c2d429b8975ce5ecd969394c9",
+      "desktop/index.html": "1e779341b96860db2557259e7af163ebc73f54c4ae3cbe7b44dce1c2a47dd0a6",
+      "folder-sync/index.html": "9421975574627af23d5c2f64625bede0097469b2c775df42034905a3aeaf956f",
+      "evidence/index.html": "41273b0ce39060dd15c40b529067f38a84212431ef528e0a6d574e736adc9cc8",
+      "style.css": "cb2ef91a1cbbdd354d8edb16dc52dfcd172ce3cf50f346464b93472d8b4466dc",
+      "site.js": "f72828af33ea6b4756d1371b0199f6a2bb0bc6920580695814428bf9b1878611",
+      "mark.svg": "a3beea32d805bad5edfc135e36f5ec5f7097784ac1368a3b6c431830733d2794",
+      "media/origins.webp": "4728b1a21d0fd2b74dea5e157d08923b350a141cdf7edca669c3cc86247d8498",
+      "media/copy-window.webp": "8499d7269e972d3ab4d1da03aee31471256d018f579543ee2cdc464f90b2cd7d",
+      "fonts/instrument-serif-normal.woff2": "5eb09b5ac0e28b67c2f041c8ba6d244604ca0c0980d65912ab2d47fed84ddc31",
+      "fonts/instrument-serif-italic.woff2": "5a51946dfffa82972bc98745359c46761515641fda557c25116459a9f83da4a7",
+      "fonts/OFL.txt": "b6b2292aa580937fb63796878d65a027a27f8c3db2d97601d0c34d9031f4ca17"
+    },
+    "edge_html_insertions_excluded_from_comparison": [
+      "Cloudflare JavaScript detection",
+      "Cloudflare Web Analytics"
+    ],
+    "external_links_returning_200": 24
+  },
+  "visitor_checks": {
+    "chromium": "159.0.8154.6",
+    "targets": [
+      "local package",
+      "public site"
+    ],
+    "pages": [
+      "/writ/",
+      "/writ/desktop/",
+      "/writ/help/",
+      "/writ/policy/",
+      "/writ/folder-sync/",
+      "/writ/evidence/"
+    ],
+    "widths_px": [
+      320,
+      390,
+      768,
+      1440
+    ],
+    "journeys": [
+      "both sample copies with no requests",
+      "Windows and Linux download routes",
+      "storage help and return to walkthrough",
+      "all policy choices and deep links",
+      "clipboard success and denial",
+      "keyboard and script-free operation"
+    ],
+    "uncaught_page_errors": [],
+    "axe_core": "4.11.0",
+    "audit_tags": [
+      "wcag2a",
+      "wcag2aa",
+      "wcag21a",
+      "wcag21aa",
+      "wcag22aa"
+    ],
+    "automated_violations": 0,
+    "additional_public_browser_checks": [
+      {
+        "engine": "firefox",
+        "version": "159.0",
+        "widths": [
+          390,
+          320
+        ],
+        "direct_and_script_free": true
+      },
+      {
+        "engine": "WebKitGTK",
+        "version": "2.54.1",
+        "viewport_width_requested": 390,
+        "checks": [
+          "both sample copy outcomes",
+          "Windows setup",
+          "storage help",
+          "return to first copy"
+        ]
+      }
+    ]
+  },
+  "desktop_release": {
+    "tag": "desktop-v0.1.0-preview.4",
+    "verified_downloads": [
+      {
+        "name": "Writ-0.1.0-preview.4-linux-x64-portable.tar.gz",
+        "bytes": 49454768,
+        "sha256": "462e75565b394adb30d6cc529cbbd1ba5234172d4e9ef0160c16181108551bf6"
+      },
+      {
+        "name": "Writ-0.1.0-preview.4-linux-x64-setup.run",
+        "bytes": 49455310,
+        "sha256": "72ef3990ee1bc2d082ba21f3fe462d9d759c98c1c4bc6147c46abfcf7740952b"
+      },
+      {
+        "name": "Writ-0.1.0-preview.4-windows-x64-portable.zip",
+        "bytes": 35385446,
+        "sha256": "1e9fa92d9026d8a1b143be2ef25082457877c8047740e18de64e589814c809ec"
+      },
+      {
+        "name": "Writ-0.1.0-preview.4-windows-x64-setup.exe",
+        "bytes": 23992548,
+        "sha256": "6b7814a399de0da6284926ee3db7adeeb0122e7ea1734e5398da4fa8a48e7d88"
+      }
+    ],
+    "screenshot_source": "Writ-0.1.0-preview.4-linux-verification.tar.gz/logs/drive-browser/denied-copy.png",
+    "screenshot_archive_sha256": "9c866fbe2b30e266f7f14463b41963c32937b0fb315f34ead2f5767678cf8a60"
+  }
+}
