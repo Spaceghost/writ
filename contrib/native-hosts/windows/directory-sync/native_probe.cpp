@@ -1,6 +1,7 @@
 // Native framing, transport and OS exclusion checks.
 #include "remote_catalog.hpp"
 #include <fstream>
+#include <future>
 #include "../../public_meta.hpp"
 #include <thread>
 #include <psapi.h>
@@ -122,6 +123,16 @@ static void check_formats(Index& index) {
     connection.prefix.assign(s3_key_bytes - longest_writ_suffix, 'p');
     connection.validate();
     require(connection.object_key("objects/" + empty_hash()).size() == 1024, "prefix can fill the S3 key allowance");
+    require(connection.object_key("edits/" + compact_hex(writ::nonce()) + "/" + edit_slot("name", 1)).size() == 1024,
+            "the journal fits every prefix accepted for file objects");
+    auto slot = edit_slot("name", 1);
+    auto key = "edits/" + compact_hex(writ::nonce()) + "/" + slot;
+    DirectoryEdit edit{"name", sha256(snapshot_wire(Snapshot{})), {1,1,17,empty_hash()}};
+    auto record = edit.encode(key);
+    bool copied = false;
+    try { decode_edit(record, "edits/" + compact_hex(writ::nonce()) + "/" + slot); }
+    catch (const writ::Error& error) { copied = error.code == ERROR_CRC; }
+    require(decode_edit(record, key).value.size == 17 && copied, "immutable revisions are bound to their generation and slot");
     connection.prefix += 'p';
     bool oversized_key = false;
     try { connection.validate(); } catch (const writ::Error&) { oversized_key = true; }
@@ -202,158 +213,241 @@ static void check_disk_index(Index& index, const fs::path& database, const fs::p
 // the probe from changing a preexisting flag or another test's request trace.
 struct FixtureFlag {
     fs::path path;
-    FixtureFlag(const fs::path& fixture, const char* name) : path(fixture / name) {
-        writ::durable_file(path, "", 0);
+    FixtureFlag(const fs::path& fixture, const char* name, const std::string& data = {}) : path(fixture / name) {
+        writ::durable_file(path, data.data(), static_cast<DWORD>(data.size()));
     }
     ~FixtureFlag() { DeleteFileW(path.c_str()); }
 };
-struct PageTraffic {
-    struct Requests { unsigned gets = 0, puts = 0; };
-    Requests pages, root;
-    uint64_t written = 0;
-    explicit PageTraffic(const FixtureFlag& trace) {
-        std::ifstream input(trace.path);
-        std::string method, key;
-        uint64_t size;
-        while (input >> method >> key >> size) {
-            bool head = key == "manifest.writ";
-            if (head && size != 72) throw std::runtime_error("Unexpected root size");
-            if (!head && key.rfind("catalog/", 0) != 0) throw std::runtime_error("Unexpected metadata key");
-            auto& requests = head ? root : pages;
-            if (method == "PUT") { ++requests.puts; written += size; }
-            else if (method == "GET") ++requests.gets;
-            else throw std::runtime_error("Unexpected metadata request");
-        }
-        if (!input.eof()) throw std::runtime_error("Cannot read metadata trace");
+template<class Action> static DWORD status_of(Action attempt) {
+    try { attempt(); return 200; }
+    catch (const writ::Error& error) { return error.code; }
+}
+struct JournalClient {
+    ProbeDirectory state;
+    IndexFiles files{state.path};
+    Index index{files.file};
+    Catalog view{index, Listing::remote};
+    S3 s3;
+    RemoteCatalog storage;
+    CatalogHead head;
+    JournalClient(const Connection& connection, const fs::path& package) : s3(connection), storage(s3, index, files.file, package) {}
+    void read() { head = storage.read(view); }
+    void put(const std::string& name, const Snapshot& value) {
+        head = storage.publish(view, head, name, value, [] {});
+        storage.confirm(name, value);
     }
 };
-template<class Action> static bool refused(DWORD status, Action attempt) {
-    try { attempt(); } catch (const writ::Error& error) { return error.code == status; }
-    return false;
+template<class A, class B> static std::pair<DWORD,DWORD> concurrent(A first, B second) {
+    std::promise<void> start;
+    auto signal = start.get_future();
+    auto worker = std::async(std::launch::async, [&] { signal.wait(); return status_of(first); });
+    start.set_value();
+    auto b = status_of(second);
+    return {worker.get(), b};
 }
-static void check_paged_s3(S3& storage, Catalog& local, const fs::path& database,
-                           const std::string& legacy_etag, const fs::path& fixture) {
-    RemoteCatalog writer(storage, local.index, database);
-    auto legacy = writer.read(local);
-    require(legacy.root.empty() && legacy.etag == legacy_etag, "opening the legacy catalog preserves its format and ETag");
-    const Snapshot wide{1, 3, (uint64_t{1} << 32) + 17, empty_hash()};
-    auto first = writer.publish(local, legacy, catalog_path(0), wide);
-    require(catalog_digest(first.root) && storage.put_root(first.root, legacy.etag).status == 412 &&
-            storage.put_root(first.root, {}).status == 412, "migration invalidates the legacy writer and the empty-bucket precondition");
-    Temporary head(database.parent_path());
-    auto migrated = storage.get_manifest(head.handle);
-    bool legacy_rejected = refused(ERROR_INVALID_DATA, [&] { decode(head.handle, local); });
-    require(migrated.bytes == 72 && migrated.etag == first.etag && legacy_rejected, "legacy reader rejects the 72-byte paged head");
 
-    ProbeDirectory second_state;
-    IndexFiles second_files(second_state.path);
-    Index second_db(second_files.file);
-    Catalog copy(second_db, Listing::remote);
-    RemoteCatalog reader(storage, second_db, second_files.file);
-    auto observed = reader.read(copy);
-    require(copy.dimensions().count == 32768 && copy.get(catalog_path(0)).size == wide.size &&
-            observed.root == first.root, "a fresh client opens the migrated tree and preserves a 64-bit file size");
-
-    const auto changed = catalog_path(12345);
-    const Snapshot tombstone{0, 2, 0, empty_hash()};
-    CatalogHead winner;
-    {
-        FixtureFlag trace(fixture, "metadata-trace");
-        winner = writer.publish(local, first, changed, tombstone);
-        PageTraffic requests(trace);
-        require(requests.pages.puts == 3 && requests.root.puts == 1 && !requests.pages.gets && !requests.root.gets,
-                "one replacement writes one leaf, two branches and a 72-byte head");
-        std::cout << "records=32768 page_puts=" << requests.pages.puts << " head_bytes=72 metadata_bytes=" << requests.written << std::endl;
+// The fixture holds every revision PUT until eight distinct clients arrive.
+static void check_parallel_checkpoint(const Connection& connection, const fs::path& package, const fs::path& fixture) {
+    const Snapshot file{1,1,7,empty_hash()};
+    std::vector<std::unique_ptr<JournalClient>> peers;
+    for (unsigned i = 0; i < 8; ++i) {
+        peers.push_back(std::make_unique<JournalClient>(connection, package));
+        peers.back()->read();
     }
-    const auto inserted = std::string("0-first");
-    const Snapshot created{2, 1, 0, empty_hash()};
-    require(refused(412, [&] { reader.publish(copy, observed, inserted, created); }) &&
-            copy.get(inserted).version == 0, "stale split and insertion leave the losing client and winning head intact");
+    auto original = peers.front()->head.etag;
     {
-        FixtureFlag trace(fixture, "metadata-trace");
-        observed = reader.read(copy);
-        auto value = copy.get(changed);
-        PageTraffic requests(trace);
-        require(observed.root == winner.root && value.kind == 0 && value.version == 2 &&
-                requests.root.gets == 1 && requests.pages.gets == 3 && !requests.pages.puts && !requests.root.puts,
-                "warm client downloads just the changed three pages and sees the tombstone");
+        FixtureFlag together(fixture, "eight-writers");
+        std::vector<std::future<void>> workers;
+        for (unsigned i = 0; i < peers.size(); ++i) {
+            workers.push_back(std::async(std::launch::async, [&,i] {
+                for (unsigned j = 0; j < 8; ++j)
+                    peers[i]->put("dir/parallel-" + std::to_string(i) + "-" + std::to_string(j), file);
+            }));
+        }
+        for (auto& worker : workers) worker.get();
     }
-    {
-        FixtureFlag trace(fixture, "metadata-trace");
-        observed = reader.read(copy);
-        PageTraffic requests(trace);
-        require(requests.root.gets == 1 && !requests.pages.gets && !requests.root.puts && !requests.pages.puts,
-                "idle warm scan issues one head GET and no metadata writes");
+    // Only the two observers need their private monitors after publication.
+    auto last = std::move(peers.back());
+    peers.resize(1);
+    auto& observer = *peers.front();
+    observer.read();
+    require(observer.head.etag == original && observer.head.edits == 64 && observer.head.needs_checkpoint(),
+            "eight simultaneous publishers commit 64 siblings without replacing the shared root");
+    observer.storage.checkpoint_if_due(observer.head);
+    auto& fresh = *last;
+    require(status_of([&]{ fresh.storage.checkpoint_if_due(observer.head); }) == 200,
+            "a competing maintenance checkpoint leaves successful publishes acknowledged");
+    fresh.read();
+    for (unsigned i = 0; i < 8; ++i) for (unsigned j = 0; j < 8; ++j) {
+        auto name = "dir/parallel-" + std::to_string(i) + "-" + std::to_string(j);
+        if (fresh.view.get(name).size != file.size) throw std::runtime_error("Checkpoint missed a committed sibling");
     }
-    {
-        auto cached_root = fs::path(second_files.file).replace_extension(L".pages") / observed.root;
-        writ::atomic_file(cached_root, "damaged", 7);
-        FixtureFlag trace(fixture, "metadata-trace");
-        auto repaired = reader.read(copy);
-        PageTraffic requests(trace);
-        require(repaired.root == observed.root && requests.root.gets == 1 && requests.pages.gets == 1 && !requests.pages.puts && !requests.root.puts,
-                "a damaged local cache entry refetches just that page");
-    }
-    // The stale attempt staged immutable split pages. A retry must verify a
-    // preexisting page from S3, even when the local cache already has it.
+    require(fresh.head.etag != original && fresh.head.edits == 0, "automatic checkpoint covers all 64 revisions and opens an empty journal");
+}
+static void check_journal_s3(S3& storage, Index& index, const fs::path& database, const Connection& connection,
+                             const fs::path& fixture, const fs::path& package, const std::string& legacy_etag) {
+    const Snapshot directory{2,1,0,empty_hash()}, file{1,1,17,empty_hash()}, removed{0,2,0,empty_hash()};
+    Catalog seed(index, Listing::adopted);
+    seed.clear();
+    seed.put("deleted", {0,3,0,empty_hash()});
+    seed.put("kept", file);
+    Temporary flat(database.parent_path());
+    auto size = encode(flat.handle, seed);
+    auto v1 = storage.put_legacy_manifest(flat.handle, size, legacy_etag);
+    require(v1.status == 200, "seed a flat manifest with a tombstone");
+    JournalClient a(connection, package), b(connection, package);
+    a.read();
+    require(a.head.etag == v1.etag && a.head.epoch.empty() && a.view.get("deleted").version == 3,
+            "opening a flat manifest preserves its records and format");
+    a.put("kept", {1,2,(uint64_t{1}<<32)+17,empty_hash()});
+    b.read();
+    require(b.view.get("deleted").version == 3 && b.view.get("kept").size == (uint64_t{1}<<32)+17 &&
+            storage.put_legacy_manifest(flat.handle, size, v1.etag).status == 412,
+            "direct migration preserves a flat manifest's tombstone, new file length and writer precondition");
+    seed.clear();
+    for (auto name : {"dir", "empty", "old"}) seed.put(name, directory);
+    for (auto name : {"dir/a", "dir/b"}) seed.put(name, file);
+    for (unsigned i = 0; i < 128; ++i) seed.put(catalog_path(i), file);
+    RemotePages pages(storage, index, database);
+    auto old_root = CatalogTree<RemotePages>(pages).build(seed);
+    auto v4 = storage.put_checkpoint("WRITDIR4" + old_root, b.head.etag);
+    require(v4.status == 200, "seed a paged v4 checkpoint for upgrade");
     {
         FixtureFlag corrupt(fixture, "corrupt-page");
-        require(refused(ERROR_CRC, [&] { reader.publish(copy, observed, inserted, created); }) &&
-                copy.get(inserted).version == 0, "damaged preexisting page stops a retry before publication");
+        require(status_of([&]{ pages.save(pages.load(old_root)); }) == ERROR_CRC,
+                "even a cached page must match the existing remote object on a create collision");
+    }
+    a.read();
+    require(a.head.root == old_root && a.head.epoch.empty(), "v4 opens without a format change");
+    {
+        FixtureFlag denied(fixture, "deny-list");
+        require(status_of([&] { a.put("wide", {1,1,(uint64_t{1}<<32)+17,empty_hash()}); }) == 403,
+                "missing list permission leaves the legacy prefix writable by its previous client");
+    }
+    a.put("wide", {1,1,(uint64_t{1}<<32)+17,empty_hash()});
+    require(!a.head.epoch.empty() && storage.put_checkpoint("WRITDIR4" + old_root, v4.etag).status == 412, "upgrade fences an in-flight v4 publisher");
+    b.read();
+    require(b.view.get("wide").size == (uint64_t{1}<<32)+17 && b.head.etag == a.head.etag, "new client opens the complete migrated checkpoint");
+    const Snapshot edit_a{1,2,41,empty_hash()}, edit_b{1,2,42,empty_hash()};
+    {
+        FixtureFlag trace(fixture, "metadata-trace");
+        auto edited = concurrent([&]{ a.put("dir/a", edit_a); }, [&]{ b.put("dir/b", edit_b); });
+        auto created = concurrent([&]{ a.put("dir/c", file); }, [&]{ b.put("dir/d", file); });
+        require(edited.first == 200 && edited.second == 200 && created.first == 200 && created.second == 200,
+                "two clients independently edit and create siblings from the same checkpoint");
+        std::ifstream log(trace.path);
+        std::string method, key;
+        uint64_t size, bytes = 0;
+        unsigned appends = 0, confirmations = 0;
+        while (log >> method >> key >> size) {
+            if (method == "PUT" && key.rfind("edits/",0) == 0) { ++appends; bytes += size; }
+            else if (method == "HEAD" && key == "manifest.writ") ++confirmations;
+            else throw std::runtime_error("Independent edit touched shared catalog pages or root");
+        }
+        require(log.eof() && appends == 4 && confirmations == 4 && a.head.etag == b.head.etag,
+                "four independent writes upload four immutable revisions and zero shared roots");
+        std::cout << "clients=2 commits=4 revision_puts=" << appends << " root_puts=0 epoch_checks=" << confirmations
+                  << " metadata_upload_bytes=" << bytes << std::endl;
+    }
+    a.read(); b.read();
+    require(b.head.edits == 4 && b.view.get("dir/a").size == 41 && a.view.get("dir/b").size == 42 &&
+            b.view.get("dir/c").version == 1 && a.view.get("dir/d").version == 1,
+            "paginated discovery merges disjoint commits from both writers");
+    auto collision = concurrent([&]{ a.put("dir/a", {1,3,51,empty_hash()}); }, [&]{ b.put("dir/a", {1,3,52,empty_hash()}); });
+    require((collision.first == 200 && collision.second == 412) || (collision.first == 412 && collision.second == 200),
+            "one writer claims the next revision of a shared path");
+    a.read(); b.read();
+    auto aliases = concurrent([&]{ a.put("dir/Case", file); }, [&]{ b.put("dir/case", file); });
+    require((aliases.first == 200 && aliases.second == 412) || (aliases.first == 412 && aliases.second == 200),
+            "case-folded aliases contend for the same revision slot");
+
+    a.read(); b.read();
+    auto checkpoint = a.head.etag;
+    b.put("empty/first", file);
+    require(status_of([&]{ a.put("empty", removed); }) == ERROR_INVALID_DATA,
+            "a confirmed first child vetoes a directory removal based on an older view");
+    a.read(); b.read();
+    require(a.head.etag != checkpoint && a.view.get("empty").kind == 2 && a.view.get("empty/first").kind == 1,
+            "the checkpoint keeps the child and reopens after rejecting the removal");
+    a.put("twodirs", directory);
+    a.put("TWODIRS/nested", file);
+    {
+        FixtureFlag hold(fixture, "hold-append");
+        auto late = std::async(std::launch::async, [&]{ return status_of([&]{ a.put("old/late", file); }); });
+        auto deadline = GetTickCount64() + 20000;
+        while (!fs::exists(fixture / "hold-append.blocked") && GetTickCount64() < deadline) Sleep(10);
+        require(fs::exists(fixture / "hold-append.blocked"), "child append reaches the network barrier");
+        b.put("old", removed);
+        FixtureFlag release(fixture, "hold-append.release");
+        require(late.get() == 412, "an append crossing a successful directory removal cannot acknowledge an orphan");
+    }
+    require(b.view.get("TWODIRS/nested").version == 1, "the sealing client sees peers' edits in its new checkpoint");
+    b.put("TWODIRS/nested", {1,2,23,empty_hash()});
+    a.read(); b.read();
+    require(a.view.get("old").version == 2 && a.view.get("old/late").version == 0, "fresh view excludes the late old-generation child");
+    require(a.view.get("TWODIRS/nested").size == 23, "parents precede children across Windows case spellings in both formats");
+    a.put("dir/sequence", file);
+    a.put("dir/sequence", {1,2,31,empty_hash()});
+    auto predecessor = edit_slot("dir/sequence", 1);
+    {
+        FixtureFlag hidden(fixture, "hide-listed", predecessor);
+        require(status_of([&]{ b.read(); }) == ERROR_REVISION_MISMATCH && !b.view.get("dir/sequence").version,
+                "a stable listing with a missing predecessor fails without replacing the prior view");
     }
     {
-        FixtureFlag fail(fixture, "fail-write");
-        require(refused(503, [&] { reader.publish(copy, observed, inserted, created); }) &&
-                copy.get(inserted).version == 0, "failed head PUT rolls back a staged split");
+        FixtureFlag sparse(fixture, "skip-listed-once", predecessor);
+        FixtureFlag unordered(fixture, "reverse-page");
+        b.read();
+        require(b.view.get("dir/sequence").size == 31, "a changing listing is reread to recover a skipped predecessor");
     }
     {
-        FixtureFlag lost_ack(fixture, "omit-head-etag");
-        require(refused(ERROR_INVALID_DATA, [&] { reader.publish(copy, observed, inserted, created); }) &&
-                copy.get(inserted).version == 0, "missing acknowledgment preserves the last confirmed local view");
+        FixtureFlag lost(fixture, "omit-edit-etag");
+        require(status_of([&]{ a.put("dir/lost", file); }) == ERROR_INVALID_DATA && !a.view.get("dir/lost").version,
+                "lost revision acknowledgment preserves the prior local view");
     }
-    auto retried = reader.read(copy);
-    require(retried.root != observed.root && copy.get(inserted).kind == 2 && copy.get(changed).version == 2,
-            "reread recovers a committed insertion after its acknowledgment was lost");
-    reader.prune();
-    // Force cold reads through the independent endpoint, and check rollback
-    // against the original view after each incomplete import.
-    ProbeDirectory cold_state;
-    IndexFiles cold_files(cold_state.path);
-    Index cold_db(cold_files.file);
-    Catalog cold(cold_db, Listing::remote);
-    RemoteCatalog fresh(storage, cold_db, cold_files.file);
-    cold.put("prior", created);
+    JournalClient cold(connection, package);
+    cold.view.put("prior", file);
+    for (auto fault : {"missing-page", "corrupt-page", "missing-edit", "corrupt-edit"}) {
+        FixtureFlag broken(fixture, fault);
+        auto status = status_of([&]{ cold.read(); });
+        require((status == 404 || status == ERROR_CRC) && cold.view.get("prior").version == 1, "incomplete checkpoint or revision import rolls back");
+    }
+    cold.read();
+    require(cold.view.get("dir/lost").version == 1 && !cold.view.get("prior").version, "reread recovers the unacknowledged revision");
+    auto cached_root = fs::path(cold.files.file).replace_extension(L".pages") / cold.head.root;
+    writ::atomic_file(cached_root, "damaged", 7);
+    cold.read();
+    require(cold.view.get("dir/lost").version == 1, "a damaged local checkpoint page is refetched and verified");
     {
-        FixtureFlag missing(fixture, "missing-page");
-        require(refused(404, [&] { fresh.read(cold); }) && cold.get("prior").kind == 2, "missing immutable page preserves the prior listing");
+        FixtureFlag crash(fixture, "fail-reopen");
+        require(status_of([&]{ cold.storage.checkpoint(cold.head); }) == 503, "interrupted checkpoint leaves a recoverable sealed generation");
     }
-    {
-        FixtureFlag corrupt(fixture, "corrupt-page");
-        require(refused(ERROR_CRC, [&] { fresh.read(cold); }) && cold.get("prior").kind == 2, "corrupt immutable page preserves the prior listing");
-    }
-    auto final = fresh.read(cold);
-    Temporary expected(second_state.path), actual(cold_state.path);
-    auto size = encode(expected.handle, copy);
-    require(encode(actual.handle, cold) == size && writ::file_digest(expected.handle, 0, size) == writ::file_digest(actual.handle, 0, size) &&
-            final.root == retried.root && cold.dimensions().count == 32769 && cold.get(inserted).kind == 2 && cold.get(changed).version == 2,
-            "cold client recovers the complete winning directory after splits and a disjoint retry");
+    b.read();
+    require(b.head.edits == 0 && b.view.get("dir/lost").version == 1 && b.view.get("old").version == 2,
+            "another client reopens the checkpoint with committed edits and tombstones");
+    b.read();
+    a.read();
+    Temporary one(a.state.path), two(b.state.path);
+    auto length = encode(one.handle, a.view);
+    require(encode(two.handle, b.view) == length && writ::file_digest(one.handle,0,length) == writ::file_digest(two.handle,0,length),
+            "cold and returning clients agree byte for byte on the full directory");
 }
 // Exercise the signed production transport against the smoke suite's disposable
 // loopback fixture. Reuse its existing Credential Manager and TLS setup.
-static void check_catalog_s3(Index& index, const fs::path& database, const std::string& endpoint, const fs::path& fixture) {
+static void check_catalog_s3(Index& index, const fs::path& database, const std::string& endpoint, const fs::path& fixture, const fs::path& package) {
     if (endpoint.rfind("https://localhost:", 0) != 0) throw writ::Error("Loopback fixture required", ERROR_INVALID_PARAMETER);
-    S3 storage(Connection{endpoint, "writ-test", "writ", "auto"});
+    Connection connection{endpoint, "writ-test", "writ", "auto"};
+    S3 storage(connection);
     Temporary previous(fs::temp_directory_path());
     auto observed = storage.get_manifest(previous.handle);
     require(observed.status == 404 || (observed.status == 200 && !observed.etag.empty()), "read fixture manifest precondition");
-    if (observed.status == 404) {
-        Catalog fresh(index, Listing::local);
-        RemoteCatalog writer(storage, index, database);
-        auto head = writer.read(fresh);
-        require(head.etag.empty() && fresh.empty(), "absent head opens an empty catalog");
-        auto created = writer.publish(fresh, head, "first", {2, 1, 0, empty_hash()});
-        require(writer.read(fresh).root == created.root && fresh.get("first").kind == 2, "first publication creates a readable one-page directory");
-        observed.etag = created.etag;
+    if (observed.status == 404 && !fixture.empty()) {
+        JournalClient first(connection, package);
+        first.read();
+        first.put("first", {2,1,0,empty_hash()});
+        first.read();
+        require(first.view.get("first").kind == 2 && !first.head.epoch.empty(), "a new prefix opens its first journal generation");
+        observed.etag = first.head.etag;
     }
     Catalog entries(index, Listing::adopted); large_catalog(entries);
     Temporary first(fs::temp_directory_path());
@@ -375,7 +469,8 @@ static void check_catalog_s3(Index& index, const fs::path& database, const std::
             writ::file_digest(downloaded.handle, 0, received.bytes) == writ::file_digest(second.handle, 0, updated_length),
             "fresh download preserves every byte of the winning catalog");
     if (!fixture.empty()) {
-        check_paged_s3(storage, actual, database, updated.etag, fixture);
+        check_journal_s3(storage, index, database, connection, fixture, package, updated.etag);
+        check_parallel_checkpoint(connection, package, fixture);
         require(storage.put_legacy_manifest(second.handle, updated_length, updated.etag).status == 412,
                 "in-flight legacy multipart writer cannot overwrite the migrated head");
     }
@@ -390,8 +485,9 @@ int wmain(int argc, wchar_t** argv) {
             check_disk_index(index, files.file, argc == 3 ? fs::path(argv[2]) : fs::path{}); return 0;
         }
         if (argc == 3 && std::wstring(argv[1]) == L"--namespace") { check_namespace(index, argv[2]); return 0; }
-        if ((argc == 3 || argc == 4) && std::wstring(argv[1]) == L"--catalog-s3") {
-            check_catalog_s3(index, files.file, utf8(argv[2]), argc == 4 ? fs::path(argv[3]) : fs::path{}); return 0;
+        if (argc >= 3 && argc <= 5 && std::wstring(argv[1]) == L"--catalog-s3") {
+            check_catalog_s3(index, files.file, utf8(argv[2]), argc >= 4 ? fs::path(argv[3]) : fs::path{},
+                             argc == 5 ? fs::path(argv[4]) : fs::absolute(argv[0]).parent_path()); return 0;
         }
         if (argc != 2) throw writ::Error("Pass a new disposable directory or --formats", ERROR_INVALID_PARAMETER);
         check_index_recovery();

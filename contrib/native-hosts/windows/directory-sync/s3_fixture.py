@@ -47,6 +47,8 @@ def main():
     lock = threading.Lock()
     verified = 0
     uploads = {}
+    edits = {}
+    simultaneous = threading.Barrier(8, timeout=15)
 
     class Handler(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -80,7 +82,7 @@ def main():
             headers = self.headers.get_all("Content-Length", [])
             if self.headers.get("Transfer-Encoding") or len(headers) > 1:
                 raise ValueError("ambiguous request length")
-            if not headers and self.command in ("GET", "DELETE", "POST"):
+            if not headers and self.command in ("GET", "HEAD", "DELETE", "POST"):
                 return 0
             if not headers:
                 raise ValueError("missing request length")
@@ -128,7 +130,9 @@ def main():
 
         def download(self, target, is_content):
             is_page = self.resource.startswith(PREFIX + "catalog/")
-            if not target.exists() or is_page and (directory / "missing-page").exists():
+            is_edit = self.resource.startswith(PREFIX + "edits/")
+            if (not target.exists() or is_page and (directory / "missing-page").exists() or
+                    is_edit and (directory / "missing-edit").exists()):
                 return self.reply(404)
             with target.open("rb") as source:
                 etag = '"' + file_sha256(source) + '"'
@@ -137,7 +141,8 @@ def main():
                 source.seek(0)
                 size = os.fstat(source.fileno()).st_size
                 corrupt = ((is_content and (directory / "corrupt").exists()) or
-                           (is_page and (directory / "corrupt-page").exists()))
+                           (is_page and (directory / "corrupt-page").exists()) or
+                           (is_edit and (directory / "corrupt-edit").exists()))
                 if corrupt and not size:
                     return self.reply(200, b"x", etag)
                 self.send_response(200)
@@ -152,7 +157,7 @@ def main():
                     self.wfile.write(block)
 
         def precondition(self, target, is_manifest, names):
-            if is_manifest and (directory / "fail-write").exists():
+            if (is_manifest or self.resource.startswith(PREFIX + "edits/")) and (directory / "fail-write").exists():
                 return 503
             if ("if-none-match" in names) == ("if-match" in names):
                 return 428
@@ -170,10 +175,19 @@ def main():
         def publish(self, target, stage, is_manifest, names, payload):
             status = self.precondition(target, is_manifest, names)
             if status != 200:
+                if status == 412 and self.resource.startswith(PREFIX + "edits/"):
+                    (directory / "cas-rejected").write_text("412")
                 return self.reply(status)
-            if not is_manifest and self.resource.rsplit("/", 1)[1] != payload:
+            is_edit = self.resource.startswith(PREFIX + "edits/")
+            if not is_manifest and not is_edit and self.resource.rsplit("/", 1)[1] != payload:
                 return self.reply(400)
+            if is_manifest and (directory / "fail-reopen").exists() and stage.read_bytes().startswith(b"WRITDIR5O"):
+                return self.reply(503)
             stage.replace(target)
+            if is_edit:
+                edits[self.resource.removeprefix("/writ-test/")] = '"' + payload + '"'
+                if (directory / "omit-edit-etag").exists():
+                    return self.reply(200)
             if is_manifest and (directory / "omit-head-etag").exists():
                 return self.reply(200)
             return self.reply(200, etag='"' + payload + '"')
@@ -253,6 +267,36 @@ def main():
             (directory / "completed-parts").write_text(str(len(parts)))
             return self.reply(200, f'<CompleteMultipartUploadResult><ETag>"{whole.hexdigest()}"</ETag></CompleteMultipartUploadResult>'.encode())
 
+        def list_edits(self, fields):
+            if (directory / "deny-list").exists():
+                return self.reply(403)
+            if (fields.get("list-type") != "2" or fields.get("encoding-type") != "url" or
+                    not re.fullmatch(r"writ/edits/[A-Za-z0-9_-]{22}/", fields.get("prefix", "")) or
+                    set(fields) - {"list-type", "prefix", "encoding-type", "continuation-token"}):
+                return self.reply(400)
+            token = fields.get("continuation-token", "")
+            if token and not (token.startswith("cursor+/") and token.endswith("=")):
+                return self.reply(400)
+            keys = sorted(k for k in edits if k.startswith(fields["prefix"]) and k > token[8:-1])
+            for name in ("hide-listed", "skip-listed-once"):
+                flag = directory / name
+                if flag.exists():
+                    absent = fields["prefix"] + flag.read_text()
+                    keys = [key for key in keys if key != absent]
+                    if name == "skip-listed-once":
+                        flag.unlink()
+            # Small pages exercise signed continuation requests in ordinary smoke runs.
+            page = keys[:3]
+            root = ET.Element("ListBucketResult", xmlns="http://s3.amazonaws.com/doc/2006-03-01/")
+            ET.SubElement(root, "IsTruncated").text = str(len(page) < len(keys)).lower()
+            for key in reversed(page) if (directory / "reverse-page").exists() else page:
+                entry = ET.SubElement(root, "Contents")
+                ET.SubElement(entry, "Key").text = quote(key, safe="")
+                ET.SubElement(entry, "ETag").text = edits[key]
+            if len(page) < len(keys):
+                ET.SubElement(root, "NextContinuationToken").text = "cursor+/" + page[-1] + "="
+            return self.reply(200, ET.tostring(root))
+
         def request(self):
             # Each request gets a fresh connection. Do not parse an unread
             # rejected body as a request or let a broken reader hold the lock.
@@ -262,12 +306,14 @@ def main():
             pairs = parse_qsl(url.query, keep_blank_values=True)
             fields = dict(pairs)
             self.query = "&".join(f"{quote(k, safe='')}={quote(v, safe='')}" for k, v in sorted(pairs))
-            if len(fields) != len(pairs) or not self.resource.startswith(PREFIX):
+            is_list = self.resource == "/writ-test/" and self.command == "GET"
+            if len(fields) != len(pairs) or not (is_list or self.resource.startswith(PREFIX)):
                 return self.reply(400)
             is_manifest = self.resource == PREFIX + "manifest.writ"
             is_content = self.resource.startswith(PREFIX + "objects/")
             is_page = self.resource.startswith(PREFIX + "catalog/")
-            if not is_manifest and not re.fullmatch(PREFIX + r"(?:catalog|objects)/[0-9a-f]{64}", self.resource):
+            is_edit = bool(re.fullmatch(PREFIX + r"edits/[A-Za-z0-9_-]{22}/[A-Za-z0-9_-]{43}", self.resource))
+            if not (is_manifest or is_list or is_edit or re.fullmatch(PREFIX + r"(?:catalog|objects)/[0-9a-f]{64}", self.resource)):
                 return self.reply(400)
             try:
                 size = self.length(MAXIMUM_COMPLETION_XML if self.command == "POST" else MAXIMUM_PART)
@@ -277,10 +323,25 @@ def main():
                 return self.reply(413)
             payload = self.headers.get("x-amz-content-sha256", "")
             names = self.authenticated(payload)
-            if names is None or (self.command == "GET" and payload != EMPTY_HASH):
+            if names is None or (self.command in ("GET", "HEAD") and payload != EMPTY_HASH):
                 return self.reply(403)
             target = objects / hashlib.sha256(self.resource.encode()).hexdigest()
             self.connection.settimeout(25)
+            if is_list:
+                with lock:
+                    self.accepted()
+                    return self.list_edits(fields)
+            if self.command == "HEAD":
+                if not is_manifest or fields or "if-match" not in names:
+                    return self.reply(400)
+                with lock:
+                    self.accepted()
+                    self.trace_metadata(0)
+                    if not target.exists():
+                        return self.reply(404)
+                    with target.open("rb") as source:
+                        tag = '"' + file_sha256(source) + '"'
+                    return self.reply(200 if self.headers["If-Match"] == tag else 412, etag=tag)
             if self.command == "GET":
                 if fields:
                     return self.reply(400)
@@ -288,27 +349,37 @@ def main():
                     self.barrier("hold-get")
                 with lock:
                     self.accepted()
-                    if is_page or is_manifest:
+                    if is_page or is_manifest or is_edit:
                         self.trace_metadata(target.stat().st_size if target.exists() else 0)
                     return self.download(target, is_content)
             with tempfile.TemporaryDirectory(dir=directory) as temporary:
                 stage = Path(temporary) / "upload"
                 if self.stage(stage, size) != payload:
                     return self.reply(403)
-                if is_manifest and (not fields or self.command == "POST" and "uploadId" in fields):
+                if is_edit:
+                    self.barrier("hold-append")
+                    if (directory / "eight-writers").exists():
+                        try:
+                            simultaneous.wait()
+                        except threading.BrokenBarrierError:
+                            return self.reply(503)
+                if is_edit or is_manifest and (not fields or self.command == "POST" and "uploadId" in fields):
                     self.barrier("hold-put")
                 with lock:
                     self.accepted()
                     if is_page and fields:
                         return self.reply(400)
-                    if is_page or is_manifest:
+                    if is_page or is_manifest or is_edit:
                         self.trace_metadata(size)
+                    if is_edit and fields:
+                        return self.reply(400)
                     if fields:
                         return self.multipart(fields, target, stage, is_manifest, names, payload)
                     if self.command != "PUT":
                         return self.reply(405)
                     return self.publish(target, stage, is_manifest, names, payload)
 
+        do_HEAD = request
         do_GET = request
         do_PUT = request
         do_POST = request

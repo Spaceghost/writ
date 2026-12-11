@@ -12,19 +12,21 @@ CONNECT YOUR STORAGE
 In Settings choose Connect / manage storage. Enter an HTTPS S3 endpoint,
 bucket, dedicated prefix, region, access key ID and secret. Cloudflare R2 uses
 its account S3 API endpoint and region auto. Keys are saved in Windows
-Credential Manager. The connection needs to read and write objects and abort
-unfinished multipart uploads. OneDrive account sign-in is not included yet.
+Credential Manager. The connection needs to read and write objects, list
+the folder's edits/ prefix and abort unfinished multipart uploads.
+OneDrive account sign-in is not included yet.
 
 Open folder now opens %USERPROFILE%\Writ Cloud. Add files and nested folders.
 They stay fully available offline. Writ syncs with other Writ clients using
 the same bucket/prefix; it does not mirror arbitrary existing S3 objects.
-Writ streams large files through multipart upload. Editing one path updates
-its directory pages and a 72-byte root in S3. The folder index, scan queue and
-verified pages live on disk. Leave space for them, staging files and recovery
-copies on the sync folder's local NTFS volume.
+Writ streams large files through multipart upload. Clients can edit different
+files in the same folder at the same time. Each file publishes its own revision.
+Whole-folder checkpoints collect those revisions. The folder index, scan queue
+and verified cache live on disk. Leave space for them, staging files and
+recovery copies on the sync folder's local NTFS volume.
 
 Upgrade all clients sharing a bucket prefix before making your first edit.
-That edit converts an older manifest to pages. Older clients stop syncing
+That edit converts an older manifest to the journal format. Older clients stop syncing
 that prefix after conversion.
 
 Symlinks, junctions, hard links, short-name aliases and ambiguous Windows

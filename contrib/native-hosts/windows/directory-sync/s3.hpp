@@ -1,6 +1,6 @@
 #pragma once
 #include "../file_stream.hpp"
-#include "multipart.hpp"
+#include "journal_listing.hpp"
 #include <winhttp.h>
 #include <map>
 #include <charconv>
@@ -117,6 +117,7 @@ private:
     struct Request {
         std::string query, condition;
         bool create_only = false;
+        bool bucket_request = false;
         const Bytes* body = nullptr;
         std::optional<FilePart> upload;
         HANDLE download = INVALID_HANDLE_VALUE;
@@ -124,10 +125,10 @@ private:
     };
     HttpResult request(const char* method, const std::string& key, const Request& options) {
         auto object_key = config.object_key(key);
-        if (object_key.size() > s3_key_bytes || key.empty() || key.front() == '/' ||
+        if ((!options.bucket_request && (object_key.size() > s3_key_bytes || key.empty() || key.front() == '/')) ||
             (options.body && options.body->size() > MAXDWORD))
             throw writ::Error("S3 key or control body too long", ERROR_INVALID_PARAMETER);
-        auto resource = uri("/" + config.bucket + "/" + object_key);
+        auto resource = uri("/" + config.bucket + (options.bucket_request ? "/" : "/" + object_key));
         SYSTEMTIME now; GetSystemTime(&now); char timestamp[32];
         sprintf_s(timestamp, "%04u%02u%02uT%02u%02u%02uZ", now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond);
         const auto& upload = options.upload;
@@ -233,10 +234,33 @@ public:
     HttpResult create_page(const std::string& digest, const std::string& bytes) {
         return put_metadata("catalog/" + digest, bytes, {});
     }
-    HttpResult put_root(const std::string& digest, const std::string& etag) {
-        auto result = put_metadata("manifest.writ", "WRITDIR4" + digest, etag);
+    HttpResult put_checkpoint(const std::string& bytes, const std::string& etag) {
+        auto result = put_metadata("manifest.writ", bytes, etag);
         if (result.status == 200) require_etag(result.etag);
         return result;
+    }
+    void confirm_epoch(const std::string& etag) {
+        Request options;
+        options.condition = etag;
+        auto result = request("HEAD", "manifest.writ", options);
+        if (result.status != 200 || result.etag != etag) throw writ::Error("Directory checkpoint changed; reread the journal", result.status == 200 ? 412 : result.status);
+    }
+    HttpResult create_edit(const std::string& key, const std::string& bytes) {
+        auto result = put_metadata(key, bytes, {});
+        if (result.status == 200) require_etag(result.etag);
+        return result;
+    }
+    HttpResult get_edit(const std::string& key, HANDLE file, uint64_t bound) { return download(key, file, bound); }
+    std::string edit_prefix(const std::string& key) const { return config.object_key(key); }
+    void list_edits(const std::string& prefix, const std::string& token, HANDLE target) {
+        Request options;
+        options.bucket_request = true;
+        if (!token.empty()) options.query = "continuation-token=" + uri(token, false) + "&";
+        options.query += "encoding-type=url&list-type=2&prefix=" + uri(edit_prefix(prefix), false);
+        options.download = target;
+        options.expected = UINT64_MAX;
+        auto result = request("GET", "", options);
+        if (result.status != 200) throw writ::Error("Cannot list the S3 directory journal", result.status);
     }
     HttpResult get_object(const std::string& hash, HANDLE target, uint64_t size) {
         return download("objects/" + hash, target, size);

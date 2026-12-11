@@ -84,12 +84,14 @@ inline std::string namespace_key(const fs::path& path) {
     }
     return key;
 }
+enum class Publication { independent, checkpoint };
+
 class Namespace {
     Monitor monitor;
     NameIndex rows;
 public:
     Namespace(const fs::path& package, Index& index) : monitor(package, L"directory-namespace.mjs"), rows(index) {}
-    void record(const char* command, const std::string& path, const Snapshot& value) {
+    Publication record(const char* command, const std::string& path, const Snapshot& value) {
         auto key = namespace_key(relative_path(path));
         const auto slash = key.rfind('/');
         auto parent = slash == std::string::npos ? "-" : key.substr(0, slash);
@@ -99,21 +101,26 @@ public:
         auto facts = rows.lookup(key, parent);
         auto decision = monitor.require("FACTS", facts.kind, facts.revision,
             (uint64_t{facts.parent_kind} << 32) | facts.has_live_child, parent + ":" + leaf);
-        if (decision.detail == "NAMESPACE_CHECKED") return;
+        if (decision.detail == "NAMESPACE_CHECKED") return Publication::independent;
+        if (decision.detail == "CHECKPOINT_REQUIRED") return Publication::checkpoint;
         if (decision.detail != "STORE_LIVE" && decision.detail != "STORE_DELETED")
             throw std::runtime_error("Unexpected Bend namespace effect");
         rows.put(key, parent, value, decision.detail == "STORE_LIVE");
+        return Publication::independent;
     }
     uint64_t seal() { return monitor.require("END").value; }
+    uint64_t validate_rows(const Catalog& catalog) {
+        uint64_t count = 0;
+        catalog.each([&](const std::string& path, const Snapshot& value) {
+            record("ENTRY", path, value);
+            ++count;
+        }, PathOrder::parents_first);
+        if (seal() != count) throw std::runtime_error("Bend catalog count mismatch");
+        return count;
+    }
     uint64_t validate(const Catalog& catalog) {
         uint64_t count = 0;
-        catalog.index.transaction([&] {
-            catalog.each([&](const std::string& path, const Snapshot& value) {
-                record("ENTRY", path, value);
-                ++count;
-            });
-            if (seal() != count) throw std::runtime_error("Bend catalog count mismatch");
-        });
+        catalog.index.transaction([&] { count = validate_rows(catalog); });
         return count;
     }
 };

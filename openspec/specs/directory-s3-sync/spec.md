@@ -11,7 +11,7 @@ protected Writ host or implement OneDrive account sign-in.
 ### Requirement: DSS-001 Shared reconciliation decisions
 
 Bend SHALL compare retained base, local bytes and remote metadata for each
-path. Distinct concurrent edits SHALL produce conflict and preserve both sides.
+path. Divergent concurrent edits to the same path SHALL produce a conflict and preserve both sides.
 A same-version remote content mutation or rollback SHALL be rejected.
 
 #### Scenario: Both clients edit one file
@@ -32,8 +32,8 @@ not advance the baseline.
 
 - **WHEN** a file needs multipart upload
 - **THEN** the provider uses part sizes that cover the file within S3's part size and count limits
-- **AND** the manifest advances only after confirmed completion or verification of an identical existing object
-- **AND** an embedded completion error leaves the prior manifest available for retry.
+- **AND** the file revision advances only after confirmed completion or verification of an identical existing object
+- **AND** an embedded completion error leaves the prior revision available for retry.
 
 #### Scenario: Remote bytes disagree with manifest
 
@@ -53,21 +53,39 @@ including replacement saves and target recreation, and retain recovery bytes.
 - **THEN** the downloaded replacement does not overwrite that new target
 - **AND** the race is reported with both versions retained.
 
-#### Scenario: Two clients publish from one catalog root
+#### Scenario: Independent changes from one checkpoint
 
-- **WHEN** two clients change paths after reading the same remote root
-- **THEN** each stages immutable pages for its changed leaf and ancestor branches
-- **AND** splits SHALL add pages as needed and preserve unrelated subtrees
-- **AND** only the writer whose head PUT satisfies the observed ETag SHALL commit
-- **AND** the losing client SHALL retain its local edit and reread the winning root before retrying.
+- **WHEN** two clients edit distinct files or create distinct siblings from the same open checkpoint
+- **THEN** each SHALL be able to publish its own immutable path revision without writing a shared object
+- **AND** each SHALL confirm the checkpoint generation before acknowledging its edit
+- **AND** another client SHALL discover both revisions before the next checkpoint.
+
+#### Scenario: Two writers claim the same successor
+
+- **WHEN** two writers propose the same next revision of a Windows-folded path
+- **THEN** the service SHALL atomically admit at most one create at that revision slot
+- **AND** the unsuccessful writer SHALL retain its local edit for reconciliation against the winner.
+
+#### Scenario: The first child races with directory removal
+
+- **WHEN** a client deletes or replaces a live directory while another adds its first child
+- **THEN** the remover SHALL seal the generation and recheck the directory and its live children
+- **AND** a confirmed child SHALL veto the removal
+- **AND** a child that misses an accepted removal SHALL receive no acknowledgment against the old generation.
+
+#### Scenario: A checkpoint publisher stops
+
+- **WHEN** a client stops after sealing a generation
+- **THEN** another client SHALL be able to finish a whole-folder checkpoint containing all previously acknowledged changes
+- **AND** it SHALL publish against the exact sealed ETag and open a new generation.
 
 #### Scenario: Upgrade a legacy manifest
 
-- **WHEN** a client opens an existing WRITDIR1, WRITDIR2 or WRITDIR3 manifest
+- **WHEN** a client opens a flat WRITDIR1 through WRITDIR3 manifest or a paged WRITDIR4 root
 - **THEN** opening it SHALL leave the remote format intact
-- **AND** the first publication SHALL pack the existing records and the admitted change into pages
-- **AND** the format switch SHALL require the legacy manifest's exact ETag
-- **AND** the paged head SHALL be distinguishable from every legacy format.
+- **AND** the first publication SHALL preserve prior revisions, tombstones and file sizes in a whole-folder checkpoint
+- **AND** the format switch SHALL require permission to list journal revisions and the legacy manifest's exact ETag
+- **AND** stale writers SHALL be unable to replace the new checkpoint using their earlier precondition.
 
 ### Requirement: DSS-004 Native connection and directory capacity
 
@@ -87,9 +105,10 @@ retain data and produce visible errors.
 - **WHEN** a folder grows beyond 2,048 tracked paths or its catalog exceeds 4 MiB
 - **THEN** the provider SHALL stream local records and page the remote directory within filesystem and S3 capacity
 - **AND** namespace validation SHALL retain exact folded identities, live parent relationships and revision checks
-- **AND** a fresh client SHALL fetch the pages reachable from the current head and verify their digests and ordering before file effects
-- **AND** a returning client SHALL reuse verified cached pages and retrieve missing pages by digest
-- **AND** an unavailable or damaged page with no verified local copy SHALL halt the import and preserve the previous listing.
+- **AND** a fresh client SHALL verify the reachable checkpoint pages and replay just the current generation, following listing pagination
+- **AND** a returning client SHALL reuse verified pages and revisions from its private cache
+- **AND** an incomplete revision chain or an unavailable or damaged object with no verified copy SHALL preserve the previous listing
+- **AND** a checkpoint SHALL reuse unchanged subtrees.
 
 #### Scenario: The directory index exceeds available memory
 

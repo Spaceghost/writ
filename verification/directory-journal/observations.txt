@@ -1,0 +1,96 @@
+Signed Windows x64 probe under Wine 10, Debian 13
+PASS: read fixture manifest precondition
+PASS: a new prefix opens its first journal generation
+PASS: multipart catalog publication returns the completion ETag
+PASS: multipart catalog replacement uses the observed ETag
+PASS: stale multipart completion loses the race
+PASS: create-only multipart completion preserves an existing catalog
+PASS: fresh download preserves every byte of the winning catalog
+PASS: seed a flat manifest with a tombstone
+PASS: opening a flat manifest preserves its records and format
+PASS: direct migration preserves a flat manifest's tombstone, new file length and writer precondition
+PASS: seed a paged v4 checkpoint for upgrade
+PASS: even a cached page must match the existing remote object on a create collision
+PASS: v4 opens without a format change
+PASS: missing list permission leaves the legacy prefix writable by its previous client
+PASS: upgrade fences an in-flight v4 publisher
+PASS: new client opens the complete migrated checkpoint
+PASS: two clients independently edit and create siblings from the same checkpoint
+PASS: four independent writes upload four immutable revisions and zero shared roots
+clients=2 commits=4 revision_puts=4 root_puts=0 epoch_checks=4 metadata_upload_bytes=900
+PASS: paginated discovery merges disjoint commits from both writers
+PASS: one writer claims the next revision of a shared path
+PASS: case-folded aliases contend for the same revision slot
+PASS: a confirmed first child vetoes a directory removal based on an older view
+PASS: the checkpoint keeps the child and reopens after rejecting the removal
+PASS: child append reaches the network barrier
+PASS: an append crossing a successful directory removal cannot acknowledge an orphan
+PASS: the sealing client sees peers' edits in its new checkpoint
+PASS: fresh view excludes the late old-generation child
+PASS: parents precede children across Windows case spellings in both formats
+PASS: a stable listing with a missing predecessor fails without replacing the prior view
+PASS: a changing listing is reread to recover a skipped predecessor
+PASS: lost revision acknowledgment preserves the prior local view
+PASS: incomplete checkpoint or revision import rolls back
+PASS: incomplete checkpoint or revision import rolls back
+PASS: incomplete checkpoint or revision import rolls back
+PASS: incomplete checkpoint or revision import rolls back
+PASS: reread recovers the unacknowledged revision
+PASS: a damaged local checkpoint page is refetched and verified
+PASS: interrupted checkpoint leaves a recoverable sealed generation
+PASS: another client reopens the checkpoint with committed edits and tombstones
+PASS: cold and returning clients agree byte for byte on the full directory
+PASS: eight simultaneous publishers commit 64 siblings without replacing the shared root
+PASS: a competing maintenance checkpoint leaves successful publishes acknowledged
+PASS: automatic checkpoint covers all 64 revisions and opens an empty journal
+PASS: in-flight legacy multipart writer cannot overwrite the migrated head
+
+Signed multipart transport on the disposable endpoint
+PASS production S3 multipart, conditional completion and full download 8388625
+
+Windows format and index recovery probe
+PASS: two scans cannot claim the same private work files
+PASS: restart discards an interrupted index and journal
+PASS: running out of index space rolls back every row in the interrupted transaction
+PASS: old public metadata round-trips
+PASS: wide public metadata preserves both size words
+PASS: old directory framing round-trips
+PASS: wide catalog preserves both words
+PASS: 32768 entries round-trip across the former catalog and single-upload boundaries
+PASS: failed bulk adoption preserves the acknowledged baseline
+PASS: one checkpoint retains all adopted entries and the existing baseline
+PASS: a wide entry count requires actual records
+PASS: an impossible path length is rejected before allocation
+PASS: trailing bytes cannot extend a sealed catalog
+PASS: invalid catalog import rolls back to the complete prior listing
+PASS: failed replacement and insertion restore the last catalog
+PASS: long NTFS components and nested paths retain their full identity
+PASS: dedicated bucket root uses the exact S3 key
+PASS: prefix can fill the S3 key allowance
+PASS: the journal fits every prefix accepted for file objects
+PASS: immutable revisions are bound to their generation and slot
+PASS: prefix leaves room for every content-addressed key
+PASS: largest S3 object uses exactly 10000 legal parts
+PASS: first byte beyond S3 capacity is rejected
+PASS: multipart success accepts keep-alive whitespace and XML entities
+PASS: HTTP 200 cannot hide a multipart completion error
+
+Packaged Bend namespace probe
+PASS: private Bend monitor validates a large listing and a deeply nested tombstone
+PASS: a folded alias still requires the exact successor revision
+PASS: a live sibling still keeps its directory
+PASS: checking a tombstone leaves the live edge intact
+PASS: removing the final child releases the parent and closes it to new children
+
+Credential setup and full provider startup under Wine
+CONFIGURED Credentials saved in Windows Credential Manager
+ERROR placeholder visibility API required (50)
+provider_exit=2
+
+Bazzite 44, 32 MiB address-space limit
+records=262144 tree_pages=4161 split_page_puts=7 database_bytes=439353344
+peak_rss_kib=7672
+
+Debian 13, 32 MiB address-space limit
+records=262144 tree_pages=4161 split_page_puts=7 database_bytes=439353344
+peak_rss_kib=5504

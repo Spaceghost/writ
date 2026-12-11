@@ -100,15 +100,18 @@ def fields(op: String, +state: State, kind: U32, version: U32, size: Core.Bits64
 
 # FACTS echoes the exact parent and leaf used for the indexed reads. The
 # reserved root has no stored record. Only this transition may link a live child.
-def admitted(allowed: Bool, op: String, +state: State, kind: U32, missing: Bool) -> Step:
+def admitted(allowed: Bool, op: String, +state: State, kind: U32, old_kind: U32) -> Step:
   match allowed op:
     case False{} _: deny(state, "NAMESPACE")
     case True{} "CHECK":
       State{s, count, sealed, _} = state
-      Step{State{s, count, sealed, Idle{}}, Reply{"OK", 0n, "NAMESPACE_CHECKED"}}
+      # Removing a live directory must exclude a concurrent first child.
+      exclusive = U32.is_eq(old_kind, 2) && Bool.not(U32.is_eq(kind, 2))
+      detail = Bool.pick(String, exclusive, "CHECKPOINT_REQUIRED", "NAMESPACE_CHECKED")
+      Step{State{s, count, sealed, Idle{}}, Reply{"OK", 0n, detail}}
     case True{} _:
       State{s, +count, sealed, _} = state
-      +total = Bool.pick(Nat, missing, (count + 1n : Nat), count)
+      +total = Bool.pick(Nat, U32.is_eq(old_kind, 3), (count + 1n : Nat), count)
       effect = Bool.pick(String, U32.is_eq(kind, 0), "STORE_DELETED", "STORE_LIVE")
       Step{State{s, total, sealed, Idle{}}, Reply{"OK", total, effect}}
 
@@ -124,7 +127,7 @@ def decide(+state: State, +op: String, +kind: U32, version: U32, +row: Stored, +
   Stored{+old_kind, revision, has_child, parent_kind} = row
   allowed = address_ok && valid_facts(row, root) && revision_valid(op, sealed, old_kind, revision, version) &&
     (U32.is_eq(kind, 0) || root || U32.is_eq(parent_kind, 2)) && (U32.is_eq(kind, 2) || U32.is_eq(has_child, 0))
-  admitted(allowed, op, state, kind, U32.is_eq(old_kind, 3))
+  admitted(allowed, op, state, kind, old_kind)
 
 def addressed(pending: Pending, address: List<&2, String>, +state: State, row: Stored) -> Step:
   match pending address:

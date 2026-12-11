@@ -1,130 +1,171 @@
 #pragma once
-#include "directory.hpp"
-#include "s3.hpp"
-#include "catalog_tree.hpp"
+#include "checkpoint_pages.hpp"
+#include "directory_journal.hpp"
 
 namespace writ_sync {
-class RemotePages {
-    S3& s3;
-    Index& index;
-    fs::path directory;
-    writ::Handle guard;
-    Statement mark, unmark;
-
-    static fs::path cache_directory(fs::path database) {
-        database.replace_extension(L".pages");
-        writ::private_directory(database);
-        return database;
-    }
-    static std::string digest(const std::string& bytes) { return writ::digest(bytes.data(), bytes.size()); }
-    std::string fetch(const std::string& hash) {
-        Temporary stage(directory);
-        auto result = s3.get_page(hash, stage.handle, max_page_bytes);
-        if (result.status != 200) throw writ::Error("Cannot read S3 directory page", result.status);
-        CatalogReader input(stage.handle);
-        auto bytes = input.text(static_cast<size_t>(result.bytes));
-        if (digest(bytes) != hash) throw writ::Error("S3 directory page checksum mismatch", ERROR_CRC);
-        stage.close();
-        writ::check(MoveFileExW(stage.path.c_str(), (directory / hash).c_str(), MOVEFILE_REPLACE_EXISTING),
-                    "Cache verified S3 directory page");
-        return bytes;
-    }
-    void keep(const std::string& hash) { mark.text(1, hash); mark.execute(); }
-public:
-    RemotePages(S3& storage, Index& db, const fs::path& reserved_database) : s3(storage), index(db),
-        directory(cache_directory(reserved_database)), guard(frozen(directory)),
-        mark(db.handle(), "INSERT OR IGNORE INTO live_pages VALUES (?1)"),
-        unmark(db.handle(), "DELETE FROM live_pages WHERE digest=?1") {
-        if (guard.value == INVALID_HANDLE_VALUE) throw writ::Error("Directory page cache missing", ERROR_PATH_NOT_FOUND);
-    }
-    std::string load(const std::string& hash) {
-        std::string bytes;
-        {
-            auto file = frozen(directory / hash);
-            if (file.value != INVALID_HANDLE_VALUE) {
-                CatalogReader input(file);
-                if (input.remaining() <= max_page_bytes) bytes = input.text(static_cast<size_t>(input.remaining()));
-            }
-        }
-        if (bytes.empty() || digest(bytes) != hash) bytes = fetch(hash);
-        keep(hash);
-        return bytes;
-    }
-    std::string save(const std::string& bytes) {
-        auto hash = digest(bytes);
-        auto result = s3.create_page(hash, bytes);
-        if (result.status == 412) {
-            // Even a local cache hit cannot attest to a competing writer's bytes.
-            fetch(hash);
-        } else if (result.status == 200) {
-            writ::atomic_file(directory / hash, bytes.data(), static_cast<DWORD>(bytes.size()));
-        } else {
-            throw writ::Error("Cannot create S3 directory page", result.status);
-        }
-        keep(hash);
-        return hash;
-    }
-    void retire(const std::string& hash) {
-        unmark.text(1, hash);
-        unmark.execute();
-        if (!DeleteFileW((directory / hash).c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND)
-            writ::check(false, "Remove replaced directory page from cache");
-    }
-    // Only collect local pages. Another client may still be reading an older root.
-    void prune() const {
-        for (const auto& entry : fs::directory_iterator(directory)) {
-            auto hash = entry.path().filename().u8string();
-            if (!catalog_digest(hash)) continue;
-            Statement used(index.handle(), "SELECT 1 FROM live_pages WHERE digest=?1");
-            used.text(1, hash);
-            if (!used.next()) writ::check(DeleteFileW(entry.path().c_str()), "Remove unused cached directory page");
-        }
-    }
-};
-
-struct CatalogHead { std::string etag, root; };
-
 class RemoteCatalog {
     S3& s3;
-    fs::path state;
+    Index& index;
+    fs::path state, package;
     RemotePages pages;
     CatalogTree<RemotePages> tree;
-public:
-    RemoteCatalog(S3& storage, Index& index, const fs::path& reserved_database) : s3(storage),
-        state(reserved_database.parent_path()), pages(storage, index, reserved_database), tree(pages) {}
-    CatalogHead read(Catalog& catalog) {
-        Temporary manifest(state);
-        auto response = s3.get_manifest(manifest.handle);
-        if (response.status != 200 && response.status != 404) throw writ::Error("Cannot read S3 manifest", response.status);
-        CatalogHead head{response.etag, {}};
-        catalog.index.transaction([&] {
-            catalog.clear();
-            catalog.index.exec("DELETE FROM live_pages");
-            if (response.status == 404) { head = {}; return; }
-            CatalogReader input(manifest.handle);
-            if (input.text(8) == "WRITDIR4") {
-                head.root = input.text(64);
-                if (input.remaining() || !catalog_digest(head.root)) throw writ::Error("Invalid directory root", ERROR_INVALID_DATA);
-                tree.read(head.root, catalog);
-            } else {
-                read_records(manifest.handle, catalog);
-            }
-        });
+    DirectoryJournal journal;
+    Catalog changes;
+    std::optional<Namespace> names;
+
+    CatalogHead write(CatalogHead head, const std::string& etag) {
+        auto response = s3.put_checkpoint(head.wire(), etag);
+        if (response.status != 200) throw writ::Error("S3 directory checkpoint changed or could not be written", response.status);
+        head.etag = std::move(response.etag);
         return head;
     }
-    // The caller has obtained Bend's CHECK for this change. The head PUT is
-    // the sole publication point, including a legacy directory's first edit.
-    CatalogHead publish(Catalog& catalog, const CatalogHead& before, const std::string& name, const Snapshot& snapshot) {
-        CatalogHead after;
-        update_catalog(catalog, name, snapshot, [&](const Catalog& candidate) {
-            std::vector<std::string> replaced;
-            after.root = before.root.empty() ? tree.build(candidate) : tree.replace(before.root, name, snapshot, replaced);
-            auto result = s3.put_root(after.root, before.etag);
-            if (result.status != 200) throw writ::Error("Remote changed or S3 directory publication failed", result.status);
-            after.etag = std::move(result.etag);
-            for (const auto& hash : replaced) pages.retire(hash);
+    CatalogHead open_checkpoint(std::string root, uint64_t count, const std::string& etag) {
+        CatalogHead head;
+        head.epoch = compact_hex(writ::nonce());
+        head.root = std::move(root);
+        head.base_entries = count;
+        return write(std::move(head), etag);
+    }
+    void check_listing_access(const CatalogHead& head) {
+        Temporary probe(state);
+        s3.list_edits(head.prefix(), {}, probe.handle);
+        probe.close();
+        auto listing = read_edit_listing(probe.path, s3.edit_prefix(head.prefix()));
+        if (!listing.entries.empty()) throw writ::Error("Directory journal generation already exists", ERROR_ALREADY_EXISTS);
+    }
+    void materialize(CatalogHead& head, Catalog& view, HANDLE legacy = INVALID_HANDLE_VALUE) {
+        index.transaction([&] {
+            index.exec("DELETE FROM live_pages");
+            changes.clear();
+            view.clear();
+            if (legacy != INVALID_HANDLE_VALUE) read_records(legacy, view);
+            else if (!head.root.empty()) tree.read(head.root, view);
+            names.emplace(package, index);
+            head.base_entries = names->validate_rows(view);
+            if (!head.epoch.empty()) {
+                head.edits = journal.replay(head, view, changes, *names);
+                s3.confirm_epoch(head.etag);
+            }
         });
+    }
+    // Any client can finish a sealed checkpoint after an interrupted scan.
+    // Only the original requester supplies an optional directory removal.
+    CatalogHead finish(CatalogHead sealed, const DirectoryEdit* removal) {
+        Catalog view(index, Listing::checkpoint);
+        materialize(sealed, view);
+        std::exception_ptr rejected;
+        if (removal) try {
+            if (sha256(snapshot_wire(view.get(removal->name))) != removal->previous)
+                throw writ::Error("Directory changed before its removal", ERROR_REVISION_MISMATCH);
+            names->record("CHECK", removal->name, removal->value);
+            view.put(removal->name, removal->value);
+            changes.put(removal->name, removal->value);
+        } catch (const writ::Error&) {
+            // A newly visible child can veto the removal. Reopen with all
+            // acknowledged revisions before reporting the conflict.
+            rejected = std::current_exception();
+        }
+        std::string root;
+        index.transaction([&] { root = CheckpointPages(index, pages).pack(sealed.root, view, changes); });
+        auto next = open_checkpoint(std::move(root), view.dimensions().count, sealed.etag);
+        if (rejected) std::rethrow_exception(rejected);
+        return next;
+    }
+    CatalogHead checkpoint(CatalogHead head, const DirectoryEdit* removal) {
+        head.sealed = true;
+        auto seal = write(head, head.etag);
+        return finish(std::move(seal), removal);
+    }
+public:
+    RemoteCatalog(S3& storage, Index& db, const fs::path& reserved_database, const fs::path& binaries) :
+        s3(storage), index(db), state(reserved_database.parent_path()), package(binaries),
+        pages(storage, db, reserved_database), tree(pages), journal(storage, pages, state), changes(db, Listing::changes) {}
+
+private:
+    CatalogHead read_once(Catalog& view, std::string& observed) {
+        Temporary manifest(state);
+        auto response = s3.get_manifest(manifest.handle);
+        observed = response.etag;
+        CatalogHead head;
+        HANDLE legacy = INVALID_HANDLE_VALUE;
+        if (response.status == 200) {
+            head.etag = response.etag;
+            CatalogReader input(manifest.handle);
+            auto magic = input.text(8);
+            if (magic == "WRITDIR5") {
+                auto phase = input.text(1);
+                head.epoch = input.text(22);
+                if ((phase != "S" && phase != "O") || head.epoch.find_first_not_of(journal_alphabet()) != head.epoch.npos)
+                    throw writ::Error("Invalid directory journal generation", ERROR_INVALID_DATA);
+                head.sealed = phase == "S";
+            }
+            if (magic == "WRITDIR4" || (magic == "WRITDIR5" && input.remaining())) {
+                head.root = input.text(64);
+                if (input.remaining() || !catalog_digest(head.root)) throw writ::Error("Invalid directory checkpoint root", ERROR_INVALID_DATA);
+            } else if (magic != "WRITDIR5") legacy = manifest.handle;
+        } else if (response.status != 404) throw writ::Error("Cannot read S3 directory checkpoint", response.status);
+        if (head.sealed) head = finish(std::move(head), nullptr);
+        materialize(head, view, legacy);
+        return head;
+    }
+public:
+    CatalogHead read(Catalog& view) {
+        std::string previous, observed;
+        for (;;) {
+            try { return read_once(view, observed); }
+            catch (const IncompleteRevision& gap) {
+                auto revision = observed + gap.slot;
+                if (revision == previous) throw;
+                previous = std::move(revision);
+            } catch (const writ::Error& error) {
+                if ((error.code != 409 && error.code != 412) || observed.empty() || observed == previous) throw;
+                previous = observed;
+            }
+        }
+    }
+    void confirm(const std::string& name, const Snapshot& value) { names->record("SET", name, value); }
+
+    // Stage the file body only after Bend checks its namespace. A revision
+    // becomes visible through one create-only slot or a sealed checkpoint.
+    template<class Stage> CatalogHead publish(Catalog& view, const CatalogHead& before, const std::string& name,
+                                              const Snapshot& value, Stage stage) {
+        auto mode = names->record("CHECK", name, value);
+        stage();
+        if (before.epoch.empty()) {
+            // First edit migrates the observed legacy catalog atomically. Check
+            // the additional ListBucket permission before switching its format.
+            CatalogHead first;
+            first.epoch = compact_hex(writ::nonce());
+            check_listing_access(first);
+            update_catalog(view, name, value, [&](const Catalog& candidate) {
+                Catalog delta(index, Listing::changes);
+                delta.clear(); delta.put(name, value);
+                first.root = CheckpointPages(index, pages).pack(before.root, candidate, delta);
+                first.base_entries = candidate.dimensions().count;
+                first = write(first, before.etag);
+            });
+            return first;
+        }
+        DirectoryEdit edit{name, sha256(snapshot_wire(view.get(name))), value};
+        if (mode == Publication::checkpoint) {
+            auto after = checkpoint(before, &edit);
+            // The seal may have picked up peers' revisions since our last read.
+            view.overlay(changes);
+            return after;
+        }
+        auto after = before;
+        update_catalog(view, name, value, [&](const Catalog&) { journal.append(before, edit); });
+        ++after.edits;
         return after;
+    }
+    CatalogHead checkpoint(const CatalogHead& head) { return checkpoint(head, nullptr); }
+    void checkpoint_if_due(const CatalogHead& head) {
+        if (!head.needs_checkpoint()) return;
+        try { checkpoint(head); }
+        catch (const writ::Error& error) {
+            // A peer can win this maintenance write after our edits committed.
+            if (error.code != 409 && error.code != 412) throw;
+        }
     }
     void prune() const { pages.prune(); }
 };

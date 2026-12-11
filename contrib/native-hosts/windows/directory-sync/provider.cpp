@@ -34,7 +34,7 @@ static void scan(const fs::path& root, Catalog& found) {
 struct Scan {
     Catalog baseline, local, remote, adopted;
     CatalogHead head;
-    bool publication_pending = false;
+    bool publication_pending = false, refresh = false;
     explicit Scan(Index& index) : baseline(index, Listing::baseline), local(index, Listing::local),
         remote(index, Listing::remote), adopted(index, Listing::adopted) {}
 };
@@ -81,10 +81,23 @@ class Provider {
         monitor.snapshot("APPLIED", remote_value); persist(baseline, name, remote_value);
         std::cout << "COMMIT Downloaded " << name << std::endl;
     }
-    void reconcile(const std::string& name, Scan& scan, Namespace& names, Monitor& monitor, RemoteCatalog& storage) {
+    void upload_file(HANDLE source, const Snapshot& value) {
+        auto upload = s3.put_object(source, value.size, value.hash);
+        if (upload.status == 412) {
+            // A preexisting content-addressed object is reused only
+            // after its bytes pass the same Bend stream verifier.
+            Temporary existing(state);
+            auto body = s3.get_object(value.hash, existing.handle, value.size);
+            if (body.status != 200 || body.bytes != value.size) throw writ::Error("Existing S3 object does not match", ERROR_CRC);
+            Monitor check(package); check.snapshot("OPEN", Snapshot{});
+            check.snapshot("LOCAL_FILE", Snapshot{1, 0, body.bytes, writ::file_digest(existing.handle, 0, body.bytes)});
+            if (check.snapshot("REMOTE", value).detail != "ADOPT") throw writ::Error("Existing S3 object checksum mismatch", ERROR_CRC);
+        } else if (upload.status != 200) throw writ::Error("S3 object upload failed", upload.status);
+    }
+    void reconcile(const std::string& name, Scan& scan, Monitor& monitor, RemoteCatalog& storage) {
         auto target = root / relative_path(name);
-        // One validated remote snapshot per scan. Exact conditional publication
-        // serializes updates; a competing writer is reconsidered next scan.
+        // Every candidate uses its observed revision. A writer claiming the same
+        // successor is reconsidered against a fresh remote view.
         auto remote_value = scan.remote.get(name);
         auto base = scan.baseline.get(name);
         monitor.snapshot("OPEN", base);
@@ -118,28 +131,17 @@ class Provider {
         if (decision.detail == "UPLOAD") {
             if (decision.value > MAXDWORD) throw writ::Error("Invalid Bend file revision", ERROR_INVALID_DATA);
             local.version = static_cast<DWORD>(decision.value);
-            names.record("CHECK", name, local);
-            if (local.kind == 1) {
-                auto upload = s3.put_object(snapshot->handle, local.size, local.hash);
-                if (upload.status == 412) {
-                    // A preexisting content-addressed object is reused only
-                    // after its bytes pass the same Bend stream verifier.
-                    Temporary existing(state);
-                    auto body = s3.get_object(local.hash, existing.handle, local.size);
-                    if (body.status != 200 || body.bytes != local.size) throw writ::Error("Existing S3 object does not match", ERROR_CRC);
-                    Monitor check(package); check.snapshot("OPEN", Snapshot{});
-                    check.snapshot("LOCAL_FILE", Snapshot{1, 0, body.bytes, writ::file_digest(existing.handle, 0, body.bytes)});
-                    if (check.snapshot("REMOTE", local).detail != "ADOPT") throw writ::Error("Existing S3 object checksum mismatch", ERROR_CRC);
-                } else if (upload.status != 200) throw writ::Error("S3 object upload failed", upload.status);
-            }
-            scan.publication_pending = true;
-            auto published = storage.publish(scan.remote, scan.head, name, local);
+            auto published = storage.publish(scan.remote, scan.head, name, local, [&] {
+                if (local.kind == 1) upload_file(snapshot->handle, local);
+                scan.publication_pending = true;
+            });
             // S3 has committed. Any later failure must refetch before another
             // publication, even if the durable baseline could not be updated.
             if (scan.head.etag.empty()) remember_remote();
             monitor.snapshot("PUBLISHED", local);
-            names.record("SET", name, local);
+            storage.confirm(name, local);
             persist(scan.baseline, name, local);
+            scan.refresh = !scan.head.epoch.empty() && published.epoch != scan.head.epoch;
             scan.head = std::move(published);
             scan.publication_pending = false;
             std::cout << "COMMIT Uploaded " << name << std::endl;
@@ -191,9 +193,9 @@ public:
     }
     int run(bool once) {
         bool ready = false;
-        bool failed = false;
+        bool failed = false, refresh = false;
         do {
-            failed = false;
+            failed = false; refresh = false;
             try {
                 Parents root_guard(root), state_guard(state), recovery_guard(recovery);
                 IndexFiles scratch(state);
@@ -207,12 +209,10 @@ public:
                 }
                 index.transaction([&] { scan(root, listings.local); });
                 Namespace(package, index).validate(listings.local);
-                RemoteCatalog storage(s3, index, scratch.file);
+                RemoteCatalog storage(s3, index, scratch.file, package);
                 listings.head = storage.read(listings.remote);
                 if (listings.head.etag.empty() && (!listings.baseline.empty() || fs::exists(state / L"remote-established")))
                     throw writ::Error("Established remote manifest is missing; local files retained", ERROR_FILE_NOT_FOUND);
-                Namespace names(package, index);
-                names.validate(listings.remote);
                 if (!listings.head.etag.empty()) remember_remote();
                 plan_paths(index);
                 std::optional<Monitor> monitor;
@@ -221,7 +221,8 @@ public:
                     if (WaitForSingleObject(stopped, 0) == WAIT_OBJECT_0) { stopping = true; return false; }
                     try {
                         if (!monitor) monitor.emplace(package);
-                        reconcile(name, listings, names, *monitor, storage);
+                        reconcile(name, listings, *monitor, storage);
+                        if (listings.refresh) { refresh = true; return false; }
                     } catch (const writ::Error& error) {
                         monitor.reset();
                         failed = true; std::string message = "ERROR " + name + ": " + error.what() + " (" + std::to_string(error.code) + ")";
@@ -232,16 +233,17 @@ public:
                     return true;
                 });
                 persist_adoptions(state / L"baseline", listings.baseline, listings.adopted);
+                if (!failed && !refresh && !stopping) storage.checkpoint_if_due(listings.head);
                 storage.prune();
                 if (stopping) return 0;
-                if (!failed) { last_error.clear(); std::cout << "SYNCED Folder scan complete" << std::endl; }
+                if (!failed && !refresh) { last_error.clear(); std::cout << "SYNCED Folder scan complete" << std::endl; }
             } catch (const std::exception& error) {
                 if (!ready) throw;
                 failed = true; std::string message = "ERROR " + std::string(error.what());
                 if (message != last_error) std::cout << message << std::endl;
                 last_error = message;
             }
-        } while (!once && WaitForSingleObject(stopped, failed ? 15000 : 5000) == WAIT_TIMEOUT);
+        } while (refresh || (!once && WaitForSingleObject(stopped, failed ? 15000 : 5000) == WAIT_TIMEOUT));
         return once && failed ? 2 : 0;
     }
 };

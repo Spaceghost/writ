@@ -22,11 +22,10 @@ acceptance remain separate next steps.
 
 In current source, a binary file can cross 4 GiB through the local save and
 recovery path or through S3 multipart upload. Both size words and the SHA-256
-survive readback. Editing one path in a 32,768-path folder wrote three catalog
-pages and a 72-byte root. A warm client fetched just the changed pages.
-Existing buckets convert on their first publication. The folder index, work
-queue and verified page cache live on local disk.
-[Large-file tests](../verification/file-sizes/README.md) · [Disk-index tests](../verification/directory-index/README.md) · [Paged catalog tests and compatibility](../verification/directory-pages/README.md)
+survive readback. Different files can commit independently, including siblings.
+Eight clients published 64 new files from one checkpoint. A subsequent checkpoint
+included all 64. Existing prefixes convert on their first edit. The folder index,
+work queue and verified cache live on disk. [Large-file tests](../verification/file-sizes/README.md) · [Disk-index tests](../verification/directory-index/README.md) · [Parallel publication and checkpoint tests](../verification/directory-journal/README.md)
 
 ## A summary without downloading the records
 

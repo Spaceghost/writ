@@ -3,11 +3,11 @@
 Open Writ, choose **Settings → Connect / manage storage**, and enter an HTTPS
 S3 endpoint, bucket, prefix, region and access credentials. For Cloudflare R2,
 use the account's S3 API endpoint and region `auto`. Leave the prefix empty
-to use a dedicated bucket, or choose a dedicated prefix within a shared bucket. Writ reads and writes objects there and aborts unfinished multipart
-uploads. On Amazon S3 this uses `s3:GetObject`, `s3:PutObject` and
-`s3:AbortMultipartUpload`. For an empty prefix, Writ needs S3 to return 404
-for the missing manifest. Amazon S3 returns that status when the principal
-has `s3:ListBucket` on the bucket. [Multipart permissions](https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpuoverview.html#mpuAndPermissions) · [GetObject permissions](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html)
+to use a dedicated bucket, or choose a dedicated prefix within a shared bucket.
+On Amazon S3, grant `s3:GetObject`, `s3:PutObject` and `s3:AbortMultipartUpload`
+for the folder's objects. Writ also needs `s3:ListBucket` to discover keys under
+`<prefix>/edits/`. A new folder requires the service to return 404 for its
+absent manifest. [ListObjectsV2 permissions](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectsV2.html) · [GetObject permissions](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html) · [Multipart permissions](https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpuoverview.html#mpuAndPermissions)
 
 The desktop app stores keys in Windows Credential Manager.
 Do not put keys in command arguments, source files, screenshots or issue reports.
@@ -30,24 +30,31 @@ Writ streams file bodies in 64 KiB buffers. Files through 8 MiB use a single
 PUT. Larger files use multipart upload. Part sizes grow with the file so it
 can use the full S3 allowance of 10,000 parts of up to 5 GiB each. Writ signs
 each part, requires ordered ETags and checks the completion document before
-publishing the manifest. The endpoint, local NTFS storage and available
+publishing the file revision. The endpoint, local NTFS storage and available
 staging space determine what fits. [Amazon S3 multipart limits](https://docs.aws.amazon.com/AmazonS3/latest/userguide/qfacts.html)
 
-Changing one file updates the catalog page containing its path and the branches
-leading to it. Writ publishes a 72-byte root at `manifest.writ` after those
-pages reach S3. A new client fetches the current tree. A returning client
-checks the root and reuses verified pages from its private disk cache.
-The folder index and scan queue also live on disk. Allow local space for the
-index, cache, staged transfers and recovery copies. A confirmed file effect
-still checkpoints the complete local baseline. Scans run serially with five
-seconds between successful scans and fifteen seconds after an error.
+Two people can edit or create different files in the same directory at once.
+Each edit creates one immutable revision object. A read-only check confirms
+that its generation is still open. If two writers claim the same next revision
+of one name, only one succeeds. Windows case variants share a revision slot.
+
+A new client reads the latest whole-folder checkpoint and lists the revisions
+published since it. Returning clients reuse verified pages and revisions from
+their private disk cache. A checkpoint folds outstanding edits into the paged
+tree and starts a new generation. Deleting a live directory or replacing it
+with a file also requires a checkpoint so a concurrent child can keep its parent.
+
+Allow local space for the index, scan queue, cache, staged transfers and
+recovery copies. One provider visits files serially and checkpoints its
+complete local baseline after a confirmed file effect. It polls five seconds
+after a successful scan and fifteen seconds after an error.
 
 Upgrade every client sharing a prefix before editing an existing folder with
-this version. Reading a legacy manifest leaves it intact. The first publication
-converts it to pages using its observed ETag. Older Writ clients stop when
-they see the new format.
+this version. Reading a legacy manifest leaves it intact. The first edit checks
+listing access, preserves existing revisions and tombstones, and installs the
+new checkpoint using the observed ETag. Older clients stop on the new format.
 
-Concurrent different edits produce **Needs attention** and preserve the local
+Conflicting edits to the same file produce **Needs attention** and preserve the local
 file and the previously published remote version. There is no automatic
 last-writer overwrite. Resolve a conflict by retaining a copy of the local edit,
 then placing the desired current remote content at the original name; matching
@@ -79,11 +86,13 @@ and syncs the files already present in Writ Cloud with that new connection.
 | --- | --- |
 | `lib/Sha256Stream.bend` | Incremental SHA-256 with both words of the message length and independent padding vectors |
 | `writfs/DirectorySync.bend` | Per-path three-way reconciliation, revision checks, stream verification, exact publication/application acknowledgements |
-| `writfs/DirectoryNamespace.bend` | Unique native namespace identities, verified parent relationships, live directory ancestry, incremental revision/mutation checks |
+| `writfs/DirectoryNamespace.bend` | Folded identities, parent and child relationships, successor revisions and the decision to seal before removing a live directory |
 | `connection.hpp`, `connection_dialog.hpp` | Windows settings, Credential Manager ownership, UTF conversion and native storage form |
 | `index.hpp` | Windows SDK SQLite (WinSQLite3), private paged catalogs, exact folded-name lookups and ordered scan cursors |
 | `catalog_record.hpp`, `catalog.hpp` | Snapshot framing and streamed legacy manifests and local checkpoints |
-| `catalog_tree.hpp`, `remote_catalog.hpp` | Ordered directory pages, SHA-256 verification, disk caching and conditional root publication |
+| `catalog_tree.hpp`, `checkpoint_pages.hpp`, `page_store.hpp` | Ordered checkpoint pages, changed-branch staging on disk, verified caching and immutable uploads |
+| `directory_journal.hpp`, `journal_listing.hpp` | Immutable revision records, paginated discovery, predecessor checks and replay through the Bend monitor |
+| `remote_catalog.hpp` | Conditional migration, independent publication, sealing and recovery of whole-folder checkpoints |
 | `directory.hpp` | Windows filename facts, retained handles and private Bend pipe invocation |
 | `s3.hpp` | WinHTTP HTTPS, SigV4 signing, conditional requests and streaming file bodies. `multipart.hpp` handles part sizing and parses S3 completion XML |
 | `../file_stream.hpp` | BCrypt SHA-256 over exact retained ranges and native short-read/write handling |
@@ -101,15 +110,15 @@ authorizes each stored edge. Only admitted rows enter the namespace index.
 The monitor holds one pending name. Each private exchange fits in a
 131,200-byte frame and has a deadline. File contents travel through retained
 handles. A scan rebuilds its work tables from the durable baseline, local
-observations and the current remote tree. An exclusive reservation identifies
+observations, the checkpoint and its active journal. An exclusive reservation identifies
 its disposable database and journal and its persistent page cache across scans. SQLite uses a 2 MiB
 page-cache target and can spill dirty pages during a transaction. The flushed
-baseline and conditionally published S3 manifest hold the durable history.
+baseline, S3 checkpoints and immutable revisions hold the durable history.
 [SQLite page-cache settings](https://sqlite.org/pragma.html#pragma_cache_size)
 
 The ordinary user's process, NTFS, OS credential store,
-TLS certificate trust, S3 service conditional-write semantics and remote account
-permissions remain in the trusted base. S3 ETags are opaque compare-and-swap
+TLS certificate trust, strongly consistent S3 reads and listings, conditional
+writes and remote account permissions remain in the trusted base. ETags are opaque compare-and-swap
 tokens. Bend compares the observed SHA-256 and full file length for each decision.
 
 Immutable file bodies live at `<prefix>/objects/<sha256>`. The whole key,
@@ -118,20 +127,33 @@ multipart completion require an absent key. For `<prefix>/manifest.writ`,
 the first publication requires absence and a replacement requires the exact
 observed ETag at commit. [S3 object keys](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-keys.html) · [S3 conditional writes](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html)
 
-`WRITDIR4` contains the eight-byte magic and the root page's 64 lowercase
-SHA-256 hex digits. Pages live at `<prefix>/catalog/<sha256>`. A leaf holds
-up to 64 ordered paths with their kind, revision, 64-bit size and content hash.
-A branch holds each child's first path and digest. Full pages split and the
-tree can gain levels. An insertion or replacement writes only the affected
-route. The root PUT requires the ETag of the observed manifest, or an absent
-manifest for a new folder. Readers verify page digests, ordering and parent
-links before Bend checks the namespace. Previous and unpublished pages stay
-in S3 so readers of an earlier root can finish. The provider reclaims
-superseded pages from its local cache.
+`manifest.writ` contains `WRITDIR5`, an open or sealed flag, a random
+128-bit generation and the optional SHA-256 of the checkpoint root. A revision
+lives at `edits/<generation>/<slot>` inside the same prefix. Its slot hashes
+the folded Windows path and its next Writ revision. The record contains the
+original path, the previous snapshot's digest, the new metadata and a checksum
+bound to its generation and slot.
+The writer creates the slot with `If-None-Match: *`, then issues a signed
+`HEAD manifest.writ` with the open checkpoint's `If-Match` before acknowledging.
+If the response is lost, the next scan reconciles the observed revision.
 
-Local checkpoints and legacy manifests use `WRITDIR1`, `WRITDIR2` or
-`WRITDIR3`. The latter formats widen the file length and entry count when
-needed. Migration preserves tombstones and revisions.
+Readers fetch just the active generation using paginated `ListObjectsV2`.
+They stage records on disk, verify each predecessor, replay parents before
+children and confirm the same checkpoint ETag before applying file effects.
+A scan schedules a checkpoint after at least 64 revisions, or one revision per
+64 checkpoint entries for larger folders. Writers can pass that threshold.
+To checkpoint, one client conditionally seals the old generation, collects
+its revisions and publishes the new open root with the sealed ETag. Any client
+can finish an interrupted seal. A previously acknowledged edit is already
+listable when the seal takes effect. [Amazon S3 consistency](https://docs.aws.amazon.com/AmazonS3/latest/userguide/Welcome.html#ConsistencyModel) · [Cloudflare R2 consistency](https://developers.cloudflare.com/r2/reference/consistency/)
+
+Checkpoint pages live at `catalog/<sha256>`. A leaf holds up to 64 ordered
+paths with kind, revision, 64-bit size and content hash. Branches identify
+each child by its first path and digest. Pages split as the directory grows.
+A checkpoint uploads changed branches and leaves and reuses the rest. Older
+pages and generations remain in S3. The provider prunes its verified local
+cache. Local baselines and legacy flat manifests use `WRITDIR1` through
+`WRITDIR3`. A legacy `WRITDIR4` checkpoint already has reusable pages.
 
 Failed/uncertain writes retain the old baseline, so a following scan must observe
 the remote state again. Recovery plus exclusive retained handles prevents an
@@ -157,7 +179,7 @@ separate gates.
 The large-file tests cover a short final part, an aborted HTTP 200 response
 containing an S3 error, and a competing conditional completion. The current
 native and fixture results are recorded in [large-file verification](../../../../verification/file-sizes/README.md) and [catalog verification](../../../../verification/directory-capacity/README.md). The [disk-index tests](../../../../verification/directory-index/README.md) exercise memory pressure and interrupted scans.
-The [paged catalog tests](../../../../verification/directory-pages/README.md) measure requests per edit and exercise migration, splits and competing writers.
+The [WRITDIR4 tests](../../../../verification/directory-pages/README.md) cover the earlier paged format. The [journal tests](../../../../verification/directory-journal/README.md) measure independent writes, checkpoint contention, migration and interrupted publication.
 
 The required S3 conditional semantics are documented by
 [Amazon S3](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html)

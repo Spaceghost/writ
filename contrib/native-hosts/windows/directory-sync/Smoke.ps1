@@ -145,7 +145,7 @@ try {
     New-Item -ItemType File (Join-Path $fixture 'hold-put.release') | Out-Null
     Assert ($competing.WaitForExit(60000)) 'Competing publisher exits'
     Assert ($competing.ExitCode -ne 0) 'Losing conditional publisher reports conflict'
-    Assert (Test-Path (Join-Path $fixture 'cas-rejected')) 'Independent S3 oracle rejected stale If-Match'
+    Assert (Test-Path (Join-Path $fixture 'cas-rejected')) 'Independent S3 oracle rejected the second claim on one file revision'
     Assert ([IO.File]::ReadAllText((Join-Path $a 'notes\hello.txt')) -eq 'A concurrent publish') 'Losing publisher keeps its local version'
     $outside = Join-Path $base 'outside'; New-Item -ItemType Directory $outside | Out-Null
     New-Item -ItemType Junction -Path (Join-Path $b 'linked') -Target $outside | Out-Null
@@ -171,7 +171,7 @@ try {
     Assert ($LASTEXITCODE -eq 0) 'A manifest larger than process memory round-trips through the disk index'
     & $catalogProbe --namespace $PackageDir
     Assert ($LASTEXITCODE -eq 0) 'Packaged namespace monitor validates a large listing'
-    & $catalogProbe --catalog-s3 $endpoint $fixture
+    & $catalogProbe --catalog-s3 $endpoint $fixture $PackageDir
     Assert ($LASTEXITCODE -eq 0) 'Legacy catalogs migrate and signed incremental edits preserve concurrent changes'
     Write-Host 'PASS: native directory and S3 protocol acceptance complete; actual Cloudflare R2 account test is separate.'
 } finally {

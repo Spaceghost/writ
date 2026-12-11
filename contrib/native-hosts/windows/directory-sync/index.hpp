@@ -38,6 +38,14 @@ public:
     void text(int slot, const std::string& value) {
         sql_check(db, sqlite3_bind_text64(stmt, slot, value.data(), value.size(), SQLITE_TRANSIENT, SQLITE_UTF8));
     }
+    void blob(int slot, const std::string& bytes) {
+        sql_check(db, sqlite3_bind_blob64(stmt, slot, bytes.data(), bytes.size(), SQLITE_TRANSIENT));
+    }
+    std::string bytes(int column) const {
+        auto data = static_cast<const char*>(sqlite3_column_blob(stmt, column));
+        if (!data) throw std::runtime_error("Missing directory index bytes");
+        return {data, static_cast<size_t>(sqlite3_column_bytes(stmt, column))};
+    }
     bool next() {
         int result = sqlite3_step(stmt);
         if (result == SQLITE_ROW) return true;
@@ -88,7 +96,7 @@ public:
              "CREATE TABLE names (key TEXT PRIMARY KEY, kind INTEGER, revision INTEGER, live_parent TEXT) WITHOUT ROWID;"
              "CREATE INDEX children ON names(live_parent) WHERE live_parent IS NOT NULL;"
              "CREATE TABLE live_pages (digest TEXT PRIMARY KEY) WITHOUT ROWID;"
-             "CREATE TABLE work (name TEXT PRIMARY KEY, deferred INTEGER) WITHOUT ROWID;");
+             "CREATE TABLE work (name TEXT, deferred INTEGER, depth INTEGER, PRIMARY KEY(deferred,depth,name)) WITHOUT ROWID;");
     }
     sqlite3* handle() const { return database.get(); }
     void exec(const char* sql) { sql_check(handle(), sqlite3_exec(handle(), sql, nullptr, nullptr, nullptr)); }
@@ -104,7 +112,8 @@ public:
     }
 };
 
-enum class Listing { baseline, local, remote, adopted };
+enum class Listing { baseline, local, remote, adopted, checkpoint, changes };
+enum class PathOrder { name, parents_first };
 
 struct CatalogDimensions { uint64_t count; bool wide_size; };
 
@@ -138,8 +147,11 @@ public:
         Statement row(index.handle(), "SELECT 1 FROM entries WHERE scope=?1 LIMIT 1");
         row.integer(1, scope); return !row.next();
     }
-    template<class Visit> void each(Visit visit) const {
-        Statement row(index.handle(), "SELECT name,kind,revision,low,high,digest FROM entries WHERE scope=?1 ORDER BY name");
+    template<class Visit> void each(Visit visit, PathOrder order = PathOrder::name) const {
+        // Ancestors can have different spellings on a case-insensitive volume.
+        auto sql = std::string("SELECT name,kind,revision,low,high,digest FROM entries WHERE scope=?1 ORDER BY ") +
+            (order == PathOrder::parents_first ? "length(name)-length(replace(name,'/','')),name" : "name");
+        Statement row(index.handle(), sql.c_str());
         row.integer(1, scope);
         while (row.next()) visit(row.string(0), snapshot(row, 1));
     }
@@ -157,7 +169,12 @@ public:
 // the scan without invalidating its cursor or scheduling a name twice.
 inline void plan_paths(Index& index) {
     index.transaction([&] {
-        index.exec("INSERT OR IGNORE INTO work SELECT name,0 FROM entries");
+        index.exec("DELETE FROM work");
+        Statement collect(index.handle(), "INSERT OR IGNORE INTO work"
+            " SELECT name,0,length(name)-length(replace(name,'/','')) FROM entries WHERE scope=?1");
+        for (auto scope : {Listing::baseline, Listing::local, Listing::remote}) {
+            collect.integer(1, static_cast<int>(scope)); collect.execute();
+        }
         Statement order(index.handle(),
             "UPDATE work SET deferred=1 WHERE EXISTS (SELECT 1 FROM entries WHERE scope=?1 AND name=work.name AND kind=2)"
             " AND (NOT EXISTS (SELECT 1 FROM entries WHERE scope=?2 AND name=work.name AND kind=2)"
@@ -168,8 +185,8 @@ inline void plan_paths(Index& index) {
 }
 
 template<class Visit> void visit_paths(Index& index, Visit visit) {
-    for (const char* sql : {"SELECT name FROM work WHERE deferred=0 ORDER BY name",
-                            "SELECT name FROM work WHERE deferred=1 ORDER BY name DESC"}) {
+    for (const char* sql : {"SELECT name FROM work WHERE deferred=0 ORDER BY depth,name",
+                            "SELECT name FROM work WHERE deferred=1 ORDER BY depth DESC,name DESC"}) {
         Statement row(index.handle(), sql);
         while (row.next()) if (!visit(row.string(0))) return;
     }
