@@ -3,6 +3,8 @@
 #include "multipart.hpp"
 #include <winhttp.h>
 #include <map>
+#include <charconv>
+#include <string_view>
 
 namespace writ_sync {
 struct HttpHandle {
@@ -65,6 +67,11 @@ void write_body(const unsigned char* block, DWORD size, const char* error, Write
         size -= written;
     }
 }
+inline void require_etag(const std::string& tag) {
+    if (tag.size() < 2 || tag.front() != '"' || tag.back() != '"' ||
+        !std::all_of(tag.begin() + 1, tag.end() - 1, [](unsigned char c) { return c >= 33 && c <= 126 && c != '"'; }))
+        throw writ::Error("S3 requires one exact strong ETag", ERROR_INVALID_DATA);
+}
 struct HttpResult { DWORD status = 0; std::string etag; Bytes body; uint64_t bytes = 0; };
 class S3 {
     Connection config;
@@ -116,11 +123,11 @@ private:
         uint64_t expected = 0;
     };
     HttpResult request(const char* method, const std::string& key, const Request& options) {
-        constexpr DWORD control_limit = 4 * 1024 * 1024;
-        if (config.prefix.size() + 1 + key.size() > 1024 || key.empty() || key.front() == '/' ||
+        auto object_key = config.object_key(key);
+        if (object_key.size() > s3_key_bytes || key.empty() || key.front() == '/' ||
             (options.body && options.body->size() > MAXDWORD))
             throw writ::Error("S3 key or control body too long", ERROR_INVALID_PARAMETER);
-        auto resource = uri("/" + config.bucket + "/" + config.prefix + "/" + key);
+        auto resource = uri("/" + config.bucket + "/" + object_key);
         SYSTEMTIME now; GetSystemTime(&now); char timestamp[32];
         sprintf_s(timestamp, "%04u%02u%02uT%02u%02u%02uZ", now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond);
         const auto& upload = options.upload;
@@ -131,12 +138,9 @@ private:
         std::map<std::string, std::string> headers{{"host", authority}, {"x-amz-content-sha256", payload}, {"x-amz-date", timestamp}};
         if (!credentials.token.empty()) headers["x-amz-security-token"] = credentials.token;
         if (options.create_only) headers["if-none-match"] = "*";
-        const auto& condition = options.condition;
-        if (!condition.empty()) {
-            if (condition.size() < 3 || condition.front() != '"' || condition.back() != '"' ||
-                !std::all_of(condition.begin() + 1, condition.end() - 1, [](unsigned char c) { return c >= 33 && c <= 126 && c != '"'; }))
-                throw writ::Error("S3 requires one exact strong ETag", ERROR_INVALID_DATA);
-            headers[std::string(method) == "GET" ? "if-none-match" : "if-match"] = condition;
+        if (!options.condition.empty()) {
+            require_etag(options.condition);
+            headers["if-match"] = options.condition;
         }
         std::string signed_header = authorization(credentials, config.region, method, resource, options.query, timestamp, payload, headers);
         HttpHandle connection(WinHttpConnect(session.value, host.c_str(), port, 0));
@@ -172,49 +176,83 @@ private:
         writ::check(WinHttpQueryHeaders(request.value, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
             WINHTTP_HEADER_NAME_BY_INDEX, &result.status, &status_size, WINHTTP_NO_HEADER_INDEX), "S3 status");
         result.etag = header(request.value, L"ETag");
+        if (result.status >= 300) return result;
         bool to_file = options.download != INVALID_HANDLE_VALUE && result.status == 200;
-        uint64_t bound = to_file ? options.expected : (result.status >= 300 ? 65536 : control_limit);
+        std::optional<uint64_t> declared;
+        if (to_file) {
+            auto field = header(request.value, L"Content-Length");
+            if (!field.empty()) {
+                uint64_t length;
+                auto parsed = std::from_chars(field.data(), field.data() + field.size(), length);
+                if (parsed.ec != std::errc{} || parsed.ptr != field.data() + field.size() || length > options.expected)
+                    throw writ::Error("Invalid S3 download length", ERROR_INVALID_DATA);
+                declared = length;
+            }
+        }
+        // Only successful S3 control XML is buffered. Completion may send
+        // arbitrary leading keep-alive whitespace while the object is assembled.
+        constexpr size_t xml_budget = 4 * 1024 * 1024;
         std::array<unsigned char, 65536> block;
         for (;;) {
             DWORD got = 0;
             writ::check(WinHttpReadData(request.value, block.data(), static_cast<DWORD>(block.size()), &got), "Read S3 response");
             if (!got) break;
-            if (got > bound - result.bytes) throw writ::Error("S3 response exceeds expected size", ERROR_FILE_TOO_LARGE);
             if (to_file) {
-                write_body(block.data(), got, "Write download snapshot", [&](const void* data, DWORD length, DWORD* written) {
-                    return WriteFile(options.download, data, length, written, nullptr);
+                if (got > declared.value_or(options.expected) - result.bytes)
+                    throw writ::Error("S3 response exceeds expected size", ERROR_FILE_TOO_LARGE);
+                writ::write_exact(options.download, block.data(), got);
+            } else if (std::string_view(method) == "POST") {
+                auto first = block.begin(), last = first + got;
+                if (result.body.empty()) first = std::find_if_not(first, last, [](unsigned char c) {
+                    return c == ' ' || c == '\r' || c == '\n' || c == '\t';
                 });
-            } else if (result.status < 300) result.body.insert(result.body.end(), block.begin(), block.begin() + got);
+                if (static_cast<size_t>(last - first) > xml_budget - result.body.size())
+                    throw writ::Error("S3 control XML exceeds the parser budget", ERROR_INVALID_DATA);
+                result.body.insert(result.body.end(), first, last);
+            }
             result.bytes += got;
         }
+        if (declared && result.bytes != *declared) throw writ::Error("Truncated S3 download", ERROR_HANDLE_EOF);
         return result;
     }
 public:
-    HttpResult get_manifest() { return request("GET", "manifest.writ", {}); }
-    HttpResult put_manifest(const Bytes& bytes, const std::string& etag) {
-        Request options;
-        options.body = &bytes;
-        options.condition = etag;
-        options.create_only = etag.empty();
-        return request("PUT", "manifest.writ", options);
+    HttpResult get_manifest(HANDLE target) {
+        auto result = download("manifest.writ", target, max_s3_object);
+        if (result.status == 200) require_etag(result.etag);
+        return result;
+    }
+    HttpResult put_manifest(HANDLE file, uint64_t size, const std::string& etag) {
+        auto result = upload("manifest.writ", file, size, etag, {});
+        if (result.status == 200) require_etag(result.etag);
+        return result;
     }
     HttpResult get_object(const std::string& hash, HANDLE target, uint64_t size) {
-        Request options;
-        options.download = target;
-        options.expected = size;
-        return request("GET", "objects/" + hash, options);
+        return download("objects/" + hash, target, size);
     }
     HttpResult put_object(HANDLE file, uint64_t size, const std::string& hash) {
-        std::string key = "objects/" + hash;
+        return upload("objects/" + hash, file, size, {}, hash);
+    }
+private:
+    HttpResult download(const std::string& key, HANDLE file, uint64_t bound) {
         Request options;
+        options.download = file;
+        options.expected = bound;
+        return request("GET", key, options);
+    }
+    HttpResult upload(const std::string& key, HANDLE file, uint64_t size,
+                      const std::string& etag, const std::string& known_hash) {
+        // The condition belongs on the operation that makes the new bytes visible.
+        Request publish;
+        publish.create_only = etag.empty();
+        publish.condition = etag;
         if (size <= preferred_part_size) {
-            options.upload = FilePart{file, 0, size, hash};
-            options.create_only = true;
-            return request("PUT", key, options);
+            publish.upload = FilePart{file, 0, size, known_hash.empty() ? writ::file_digest(file, 0, size) : known_hash};
+            return request("PUT", key, publish);
         }
         const uint64_t part_size = multipart_part_size(size);
-        options.query = "uploads=";
-        auto created = request("POST", key, options);
+        Request initiate;
+        initiate.query = "uploads=";
+        auto created = request("POST", key, initiate);
         if (created.status != 200) return created;
         auto id = xml_field(created.body, L"InitiateMultipartUploadResult", L"UploadId");
         const std::string session_query = "uploadId=" + uri(id, false);
@@ -234,25 +272,22 @@ public:
             }
             parts += "</CompleteMultipartUpload>";
             Bytes body(parts.begin(), parts.end());
-            Request complete;
-            complete.query = session_query;
-            complete.body = &body;
-            complete.create_only = true;
-            auto result = request("POST", key, complete);
+            publish.query = session_query;
+            publish.body = &body;
+            auto result = request("POST", key, publish);
             if (result.status == 200) {
                 // S3 can report an embedded error after sending the HTTP 200.
-                xml_field(result.body, L"CompleteMultipartUploadResult", L"ETag");
+                result.etag = xml_field(result.body, L"CompleteMultipartUploadResult", L"ETag");
                 return result;
             }
             if (result.status != 412) throw writ::Error("S3 multipart completion failed", result.status);
             abort_upload(key, session_query);
-            return result; // Reconciliation verifies an independently published object before reuse.
+            return result;
         } catch (...) {
             abort_upload(key, session_query);
             throw;
         }
     }
-private:
     void abort_upload(const std::string& key, const std::string& query) {
         try {
             Request abort;

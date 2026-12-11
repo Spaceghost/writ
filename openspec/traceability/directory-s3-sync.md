@@ -1,7 +1,7 @@
 # Directory/S3 preview traceability
 
 Contract: [directory/S3 sync](../specs/directory-s3-sync/spec.md).
-Source-bound execution: [verification record](../../verification/directory-s3-preview/README.md).
+The [release record](../../verification/directory-s3-preview/README.md) and [catalog verification](../../verification/directory-capacity/README.md) identify the source and execution platform.
 This ordinary Windows file-sync profile does not qualify a protected Writ host.
 
 | Requirement | Implementation and executable evidence | Remaining scope |
@@ -9,7 +9,7 @@ This ordinary Windows file-sync profile does not qualify a protected Writ host.
 | DSS-001 | `writfs/DirectorySync.bend`; `DirectorySyncTests.bend` checks distinct edits, rollback, same-version mutation and exact base; native `Smoke.ps1` exercises offline edits, competing clients and stale ETags | No dedicated conflict-resolution UI; user files and remote versions are retained |
 | DSS-002 | Retained-handle SHA-256, exact 64-bit comparisons and independent stream padding vectors. `DirectorySyncTests.bend` rejects truncated local rechecks, incomplete downloads and replay. | The [large-file record](../../verification/file-sizes/README.md) distinguishes model, transport and Windows coverage. |
 | DSS-003 | `directory.hpp` retained handles, recovery rename and no-replace installation; `native_probe.cpp` competing writer/rename and recreated target; `Smoke.ps1` conditional publishers, corrupt download, write failure and writer-after-hash barrier | No power-loss qualification or remote garbage collection |
-| DSS-004 | `DirectoryNamespace.bend` and 24 named namespace checks; native name/reparse/alias guards; `connection.hpp`, `connection_dialog.hpp`, `s3.hpp`; native form and HTTPS/SigV4 smoke checks | 2,048 tracked paths including tombstones; actual R2 execution unrun; OneDrive deferred |
+| DSS-004 | 29 Bend namespace checks cover large listings, deep paths, siblings, tombstones and exact counts across the 32-bit boundary. The native catalog probe tests framing and conditional multipart replacement with a signed HTTPS fixture. | Each changed path republishes one manifest. Index memory and staging space grow with the listing. Actual R2 and native Windows execution of this revision are pending. |
 
 The HTTPS fixture stages each signed part, enforces ordered completion and
 can return an error inside HTTP 200. The Windows smoke exercises retry, aborted

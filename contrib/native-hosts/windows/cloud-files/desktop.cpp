@@ -53,10 +53,8 @@ static fs::path executable() {
     writ::check(n && n < 32768, "application path");
     return fs::path(path);
 }
-static fs::path user_path(int folder, const wchar_t* suffix) {
-    wchar_t path[MAX_PATH];
-    writ::hr(SHGetFolderPathW(nullptr, folder, nullptr, SHGFP_TYPE_CURRENT, path), "user folder");
-    return fs::path(path) / suffix;
+static fs::path user_path(REFKNOWNFOLDERID folder, const wchar_t* suffix) {
+    return writ::known_folder(folder) / suffix;
 }
 static std::wstring startup_command() { return L"\"" + executable().wstring() + L"\" --background"; }
 static bool starts_with_windows() {
@@ -303,15 +301,15 @@ class App {
     void start() {
         if (provider.valid()) return;
         auto connection = writ_sync::Connection::load(); remote_mode = connection.has_value();
-        root = user_path(CSIDL_PROFILE, remote_mode ? L"Writ Cloud" : L"Writ");
-        if (connection) recovery_path = user_path(CSIDL_LOCAL_APPDATA, L"WritSync") / writ_sync::profile_id(*connection, root) / L"Recovery";
+        root = user_path(FOLDERID_Profile, remote_mode ? L"Writ Cloud" : L"Writ");
+        if (connection) recovery_path = user_path(FOLDERID_LocalAppData, L"WritSync") / writ_sync::profile_id(*connection, root) / L"Recovery";
         else {
             auto key = writ::folded(writ::canonical(root));
             recovery_path = data / L"store" / L"roots" / writ::digest(key.data(), key.size() * sizeof(wchar_t)) / L"recovery";
         }
         SetWindowTextW(GetDlgItem(main, 202), remote_mode ? L"CLOUD FOLDER SYNC  /  PUBLIC PREVIEW" : L"FILES ON DEMAND  /  PUBLIC PREVIEW");
         SetWindowTextW(GetDlgItem(main, 203), remote_mode ?
-            L"S3-compatible folder sync supports 2048 tracked paths. Files stay available offline.\nConcurrent edits require attention. Recovery copies are retained; protected-data use is not qualified." :
+            L"Files and folders sync with S3-compatible storage and stay available offline.\nConcurrent edits require attention. Recovery copies are retained; protected-data use is not qualified." :
             L"Local preview: only hello.txt syncs to a local backing store.\nConnect S3-compatible storage in Settings for multiple-file and folder syncing.");
         pending.clear(); discard_line = false; ready = stopping = attention = paused = false;
         status = L"Starting Writ"; detail = remote_mode ? L"Connecting to your S3-compatible storage." : L"Connecting to your local Writ folder."; update();
@@ -547,8 +545,8 @@ class App {
         }
     }
 public:
-    explicit App(HINSTANCE value) : instance(value), root(user_path(CSIDL_PROFILE, L"Writ")),
-        data(user_path(CSIDL_LOCAL_APPDATA, L"WritDemo")) {
+    explicit App(HINSTANCE value) : instance(value), root(user_path(FOLDERID_Profile, L"Writ")),
+        data(user_path(FOLDERID_LocalAppData, L"WritDemo")) {
         auto logs = data / L"desktop";
         writ::local_user_path(logs); writ::private_directory(data); writ::private_directory(logs);
         log_path = logs / L"activity.log";
@@ -629,7 +627,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         LocalFree(args);
         if (!valid) throw writ::Error("Use Writ.exe [--background | --quit | --open-folder | --unregister-startup]", ERROR_INVALID_PARAMETER);
         if (option == L"--open-folder") {
-            auto folder = user_path(CSIDL_PROFILE, writ_sync::Connection::load() ? L"Writ Cloud" : L"Writ");
+            auto folder = user_path(FOLDERID_Profile, writ_sync::Connection::load() ? L"Writ Cloud" : L"Writ");
             if (!fs::exists(folder)) throw writ::Error("Start Writ once to create your sync folder", ERROR_PATH_NOT_FOUND);
             auto opened = reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL));
             writ::check(opened > 32, "Open Writ folder"); result = 0;

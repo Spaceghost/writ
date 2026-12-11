@@ -14,7 +14,7 @@ type Snapshot is Data:
   Snapshot{kind: U32, version: U32, size: Core.Bits64, digest: String}
 
 type State is Data:
-  State{sequence: U32, phase: U32, base: Snapshot, local: Snapshot,
+  State{sequence: Nat, phase: U32, base: Snapshot, local: Snapshot,
     remote: Snapshot, candidate: Snapshot, stream: Stream.State}
 
 type Step is Data:
@@ -27,7 +27,7 @@ def empty() -> Snapshot:
   Snapshot{0, 0, Core.Bits64.zero(), empty_hash()}
 
 def initial() -> State:
-  State{0, 0, empty(), empty(), empty(), empty(), Stream.initial()}
+  State{0n, 0, empty(), empty(), empty(), empty(), Stream.initial()}
 
 def next(step: Step) -> State:
   Step{state, _} = step
@@ -35,7 +35,7 @@ def next(step: Step) -> State:
 
 def reply(step: Step) -> String:
   Step{State{sequence, _, _, _, _, _, _}, Mount.Reply{status, value, detail}} = step
-  String.join(["WRITFS1", U32.show(sequence), status, U32.show(value), detail], "\t") ++ "\n"
+  String.join(["WRITFS1", Nat.show(sequence), status, U32.show(value), detail], "\t") ++ "\n"
 
 def answer(state: State, value: U32, detail: String) -> Step:
   Step{state, Mount.Reply{"OK", value, detail}}
@@ -225,9 +225,9 @@ def applied(allowed: Bool, +state: State) -> Step:
 def command(request: Mount.Request, +state: State) -> Step:
   match request:
     case Mount.Request{"OPEN", kind, version, low, high, digest}:
-      State{_, phase, _, _, _, _, _} = state
+      State{_, +phase, _, _, _, _, _} = state
       +base = {Snapshot{kind, version, Core.Bits64{low, high}, digest} : Snapshot}
-      opened(U32.is_eq(phase, 0) && metadata(base), state, base)
+      opened((U32.is_eq(phase, 0) || U32.is_eq(phase, 8)) && metadata(base), state, base)
     # Frozen handles supply the length and SHA-256 of exactly the bytes read.
     # All reconciliation, publication and apply decisions remain in this state.
     case Mount.Request{"LOCAL_FILE", kind, 0, low, high, digest}:
@@ -292,8 +292,13 @@ def dispatch_checked(available: Bool, state: State, line: String) -> Step:
     case False{}: deny(state, "EXHAUSTED")
     case True{}:
       State{sequence, phase, base, local, remote, candidate, stream} = state
-      parsed(Mount.parse(line), State{(sequence + 1 : U32), phase, base, local, remote, candidate, stream})
+      parsed(Mount.parse(line), State{(sequence + 1n : Nat), phase, base, local, remote, candidate, stream})
+
+# Native Bend represents Nat in 48 bits. This covers every record in a
+# maximum-size S3 manifest while keeping sequence numbers exact on both backends.
+def sequence_available(sequence: Nat) -> Bool:
+  Nat.is_lt(sequence, ((65536n * 4294967295n : Nat) + 65535n : Nat))
 
 def dispatch(+state: State, line: String) -> Step:
   State{sequence, _, _, _, _, _, _} = state
-  dispatch_checked(U32.is_lt(sequence, 4294967295), state, line)
+  dispatch_checked(sequence_available(sequence), state, line)

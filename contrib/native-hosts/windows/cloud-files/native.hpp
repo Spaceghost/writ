@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <iostream>
 #include <mutex>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -126,9 +127,9 @@ inline Bytes read_record(HANDLE h, DWORD maximum) {
 inline fs::path canonical(const fs::path& input) {
     auto p = fs::absolute(input).lexically_normal();
     auto s = p.native();
-    if (s.size() < 4 || s.size() > 220 || s[1] != L':' || s[2] != L'\\' ||
+    if (s.size() < 4 || s[1] != L':' || s[2] != L'\\' ||
         s.find(L'"') != std::wstring::npos || s.find(L':', 2) != std::wstring::npos)
-        throw Error("use a local absolute path shorter than 221 characters", ERROR_BAD_PATHNAME);
+        throw Error("use a local absolute drive path", ERROR_BAD_PATHNAME);
     while (s.size() > 3 && s.back() == L'\\') s.pop_back();
     return fs::path(s);
 }
@@ -160,14 +161,20 @@ public:
     PlaceholderVisibility(const PlaceholderVisibility&) = delete;
     PlaceholderVisibility& operator=(const PlaceholderVisibility&) = delete;
 };
+inline fs::path known_folder(REFKNOWNFOLDERID folder) {
+    PWSTR raw = nullptr;
+    hr(SHGetKnownFolderPath(folder, 0, nullptr, &raw), "Known user folder");
+    std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> path(raw, CoTaskMemFree);
+    return fs::path(path.get());
+}
 inline void local_user_path(const fs::path& p, bool owned_sync_root = false) {
     PlaceholderVisibility visible;
-    wchar_t profile[MAX_PATH], volume[MAX_PATH], filesystem[MAX_PATH];
-    hr(SHGetFolderPathW(nullptr, CSIDL_PROFILE, nullptr, SHGFP_TYPE_CURRENT, profile), "profile");
-    if (!inside(p, canonical(profile))) throw Error("demo paths must be beneath this user's profile", ERROR_ACCESS_DENIED);
-    check(GetVolumePathNameW(p.c_str(), volume, MAX_PATH), "volume path");
-    check(GetVolumeInformationW(volume, nullptr, 0, nullptr, nullptr, nullptr, filesystem, MAX_PATH), "volume");
-    if (_wcsicmp(filesystem, L"NTFS") || GetDriveTypeW(volume) != DRIVE_FIXED)
+    wchar_t filesystem[MAX_PATH];
+    std::wstring volume(std::max<size_t>(MAX_PATH, p.native().size() + 2), 0);
+    if (!inside(p, writ::canonical(known_folder(FOLDERID_Profile)))) throw Error("demo paths must be beneath this user's profile", ERROR_ACCESS_DENIED);
+    check(GetVolumePathNameW(p.c_str(), volume.data(), static_cast<DWORD>(volume.size())), "volume path");
+    check(GetVolumeInformationW(volume.c_str(), nullptr, 0, nullptr, nullptr, nullptr, filesystem, MAX_PATH), "volume");
+    if (_wcsicmp(filesystem, L"NTFS") || GetDriveTypeW(volume.c_str()) != DRIVE_FIXED)
         throw Error("local NTFS required", ERROR_NOT_SUPPORTED);
     for (auto part = p; part.has_relative_path(); part = part.parent_path()) {
         DWORD attr = GetFileAttributesW(part.c_str());

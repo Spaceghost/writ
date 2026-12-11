@@ -94,4 +94,7 @@ def main() -> IO(Unit):
     Test.check(denied(Sync.command(message("READ_FILE", 1, 0, 3, edit()), wide_download()), "REMOTE_BYTES"), "truncated wide download cannot pass the digest and size check")
     Test.check(denied(Sync.command(Mount.Request{"RECHECK_FILE", 1, 0, 3, 1, abc()}, wide_verified()), "LOCAL_CHANGED"), "apply rechecks the full local length")
     Test.check(result(Sync.command(message("RECHECK_FILE", 1, 0, 3, abc()), wide_verified()), "OK", 0, "APPLY_REMOTE"), "verified wide download can replace the exact original")
+    Test.check(result(Sync.command(message("OPEN", 0, 0, 0, Sync.empty_hash()), run(uploading(), message("PUBLISHED", 1, 2, 4, edit()))), "OK", 0, "OPENED"), "a confirmed publication can open the next path")
+    Test.check(denied(Sync.command(message("OPEN", 0, 0, 0, Sync.empty_hash()), uploading()), "METADATA"), "a new path cannot abandon a pending publication")
+    Test.check(denied(Sync.command(message("OPEN", 0, 0, 0, Sync.empty_hash()), applying()), "METADATA"), "a new path cannot abandon a pending local apply")
     IO.print("ALL DIRECTORY SYNC TESTS PASSED")

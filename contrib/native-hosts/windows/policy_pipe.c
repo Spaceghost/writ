@@ -2,6 +2,7 @@
 #include "isolation.h"
 #include <strsafe.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static void close_handle(HANDLE *handle)
@@ -18,8 +19,8 @@ static BOOL absolute_argument(const wchar_t *argument)
          (argument[0] == L'\\' && argument[1] == L'\\'));
 }
 
-BOOL writ_policy_start(WRIT_POLICY_PIPE *pipe, const wchar_t *node,
-    const wchar_t *bridge, const wchar_t *module)
+static BOOL start(WRIT_POLICY_PIPE *pipe, const wchar_t *node,
+    const wchar_t *bridge, const wchar_t *module, BOOL directory)
 {
     SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, TRUE };
     SECURITY_ATTRIBUTES process_sa = {0};
@@ -36,10 +37,12 @@ BOOL writ_policy_start(WRIT_POLICY_PIPE *pipe, const wchar_t *node,
     ZeroMemory(pipe, sizeof(*pipe));
     InitializeCriticalSection(&pipe->lock);
     pipe->lock_ready = TRUE;
+    pipe->directory = directory;
     if (!absolute_argument(node) || !absolute_argument(bridge) || !absolute_argument(module))
         goto done;
     if (FAILED(StringCchPrintfW(command, ARRAYSIZE(command),
-        L"\"%s\" --no-addons --max-old-space-size=128 \"%s\" \"%s\"", node, bridge, module)))
+        L"\"%s\" --no-addons %s\"%s\" \"%s\"%s", node,
+        directory ? L"" : L"--max-old-space-size=128 ", bridge, module, directory ? L" --directory" : L"")))
         goto done;
 
     /* NODE_OPTIONS, preload hooks, PATH and a caller-selected working directory
@@ -60,11 +63,16 @@ BOOL writ_policy_start(WRIT_POLICY_PIPE *pipe, const wchar_t *node,
 
     pipe->job = CreateJobObjectW(NULL, NULL);
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE |
-        JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION | JOB_OBJECT_LIMIT_ACTIVE_PROCESS |
-        JOB_OBJECT_LIMIT_PROCESS_MEMORY | JOB_OBJECT_LIMIT_JOB_MEMORY | JOB_OBJECT_LIMIT_PROCESS_TIME;
+        JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION | JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
     limits.BasicLimitInformation.ActiveProcessLimit = 1;
-    limits.BasicLimitInformation.PerProcessUserTimeLimit.QuadPart = 30LL * 10000000LL;
-    limits.ProcessMemoryLimit = limits.JobMemoryLimit = 256 * 1024 * 1024;
+    /* Directory state grows with the observed tree. Every exchange still has
+       a deadline and the private child dies with its owning job. */
+    if (!directory) {
+        limits.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_PROCESS_MEMORY |
+            JOB_OBJECT_LIMIT_JOB_MEMORY | JOB_OBJECT_LIMIT_PROCESS_TIME;
+        limits.BasicLimitInformation.PerProcessUserTimeLimit.QuadPart = 30LL * 10000000LL;
+        limits.ProcessMemoryLimit = limits.JobMemoryLimit = 256 * 1024 * 1024;
+    }
     if (!pipe->job || !SetInformationJobObject(pipe->job, JobObjectExtendedLimitInformation,
         &limits, sizeof(limits))) goto failed;
 
@@ -112,6 +120,18 @@ done:
 /* Writes use a watchdog because anonymous pipes do not support overlapped I/O.
    A timed-out or malformed exchange poisons the whole monitor instance: it is
    never resynchronized or retried after an uncertain state transition. */
+BOOL writ_policy_start(WRIT_POLICY_PIPE *pipe, const wchar_t *node,
+    const wchar_t *bridge, const wchar_t *module)
+{
+    return start(pipe, node, bridge, module, FALSE);
+}
+
+BOOL writ_directory_policy_start(WRIT_POLICY_PIPE *pipe, const wchar_t *node,
+    const wchar_t *bridge, const wchar_t *module)
+{
+    return start(pipe, node, bridge, module, TRUE);
+}
+
 typedef struct { HANDLE pipe; const char *bytes; DWORD length; BOOL ok; } WRITE_TASK;
 static DWORD WINAPI write_request(void *parameter)
 {
@@ -126,27 +146,26 @@ static DWORD WINAPI write_request(void *parameter)
     return 0;
 }
 
-static BOOL decimal(const char *text, DWORD *value)
+static BOOL decimal(const char *text, ULONGLONG maximum)
 {
-    DWORD number = 0;
+    ULONGLONG number = 0;
     if (!*text || (*text == '0' && text[1])) return FALSE;
     for (; *text; ++text) {
         if (*text < '0' || *text > '9') return FALSE;
         DWORD digit = (DWORD)(*text - '0');
-        if (number > (MAXDWORD - digit) / 10) return FALSE;
+        if (number > (maximum - digit) / 10) return FALSE;
         number = number * 10 + digit;
     }
-    *value = number;
     return TRUE;
 }
 
 /* This is wire validation only. The host applies the generated Bend result;
    neither status nor a reason code is reconstructed by the binding. */
-static BOOL canonical_reply(const char *response, size_t length, DWORD prior, DWORD *next)
+static BOOL canonical_reply(const char *response, size_t length, ULONGLONG next, ULONGLONG maximum)
 {
     char copy[WRIT_POLICY_REPLY_MAX], *fields[5];
-    DWORD ignored_value = 0;
-    if (!length || length >= sizeof(copy) || prior == MAXDWORD) return FALSE;
+    char expected[32];
+    if (!length || length >= sizeof(copy) || _ui64toa_s(next, expected, sizeof(expected), 10)) return FALSE;
     memcpy(copy, response, length + 1);
     fields[0] = copy;
     for (unsigned int i = 1; i < ARRAYSIZE(fields); ++i) {
@@ -156,9 +175,9 @@ static BOOL canonical_reply(const char *response, size_t length, DWORD prior, DW
         fields[i] = tab + 1;
     }
     if (strchr(fields[4], '\t') || strcmp(fields[0], "WRITFS1") ||
-        !decimal(fields[1], next) || *next != prior + 1 ||
+        strcmp(fields[1], expected) ||
         (strcmp(fields[2], "OK") && strcmp(fields[2], "DENY") && strcmp(fields[2], "ERROR")) ||
-        !decimal(fields[3], &ignored_value) || !*fields[4]) return FALSE;
+        !decimal(fields[3], maximum) || !*fields[4]) return FALSE;
     BOOL reason = TRUE, digest = strlen(fields[4]) == 64;
     for (const unsigned char *p = (const unsigned char *)fields[4]; *p; ++p) {
         if (!((*p >= 'A' && *p <= 'Z') || *p == '_')) reason = FALSE;
@@ -215,12 +234,12 @@ BOOL writ_policy_exchange(WRIT_POLICY_PIPE *pipe, const char *request,
         }
         if (!ReadFile(pipe->output, &byte, 1, &got, NULL) || got != 1) goto done;
         if (byte == '\n') {
-            DWORD sequence = 0;
+            ULONGLONG limit = pipe->directory ? 0xffffffffffffULL : MAXDWORD;
             response[used] = '\0';
             /* One request has exactly one response. Never carry queued output
                into another exchange or acknowledge a reply followed by junk. */
-            if (!canonical_reply(response, used, pipe->sequence, &sequence) || !output_quiet(pipe)) goto done;
-            pipe->sequence = sequence;
+            if (pipe->sequence >= limit || !canonical_reply(response, used, pipe->sequence + 1, limit) || !output_quiet(pipe)) goto done;
+            ++pipe->sequence;
             ok = TRUE;
             break;
         }

@@ -105,7 +105,7 @@ try {
     Assert (-not (Test-Path (Join-Path $b 'delete.txt'))) 'Remote deletion removes only unchanged local file'
     Assert (Test-Path (Join-Path $b 'notes\renamed.txt')) 'Rename creates destination'
     Assert (-not (Test-Path (Join-Path $b 'notes\café.txt'))) 'Rename tombstones source'
-    Assert (@(Get-ChildItem (Join-Path $base 'B-state\Recovery') -File).Count -ge 3) 'Replaced and deleted files have recovery copies'
+    Assert (@(Get-ChildItem (Join-Path $base 'B-state\Recovery') -Recurse -File).Count -ge 3) 'Replaced and deleted files have recovery copies'
     [IO.File]::WriteAllText((Join-Path $a 'notes\hello.txt'), 'remote competing edit')
     [IO.File]::WriteAllText((Join-Path $b 'notes\hello.txt'), 'local competing edit')
     Client A; Client B $false
@@ -166,6 +166,11 @@ try {
     New-Item -ItemType Directory (Join-Path $base 'C') | Out-Null
     Client C $false
     Assert ([IO.File]::ReadAllText((Join-Path $base 'C-retained\desktop-created.txt')) -eq 'Saved through cloud desktop') 'Replacement root identity cannot reuse previous baseline'
+    $catalogProbe = Join-Path (Split-Path -Parent $ProbeExe) 'writ-directory-probe.exe'
+    & $catalogProbe --namespace $PackageDir
+    Assert ($LASTEXITCODE -eq 0) 'Packaged namespace monitor validates a large listing'
+    & $catalogProbe --catalog-s3 $endpoint
+    Assert ($LASTEXITCODE -eq 0) 'Large signed catalogs publish, reject a stale writer and survive a fresh download'
     Write-Host 'PASS: native directory and S3 protocol acceptance complete; actual Cloudflare R2 account test is separate.'
 } finally {
     if ($server -and -not $server.HasExited) { $server.Kill($true); $server.WaitForExit() }

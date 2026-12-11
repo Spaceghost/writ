@@ -18,9 +18,10 @@ unfinished multipart uploads. OneDrive account sign-in is not included yet.
 Open folder now opens %USERPROFILE%\Writ Cloud. Add files and nested folders.
 They stay fully available offline. Writ syncs with other Writ clients using
 the same bucket/prefix; it does not mirror arbitrary existing S3 objects.
-The catalog tracks up to 2048 paths including deletion records. Files stream
-using the endpoint’s single or multipart upload API. State, staging and recovery must be on the same local NTFS
-volume as the sync folder. Symlinks, junctions, hard links, short-name aliases
+Writ streams files and the directory catalog through the endpoint’s single
+or multipart upload API. Catalog capacity depends on the endpoint, free
+staging space and memory for the directory index. State, staging and recovery
+must be on the same local NTFS volume as the sync folder. Symlinks, junctions, hard links, short-name aliases
 and ambiguous Windows filenames are refused. Large-folder throughput is not
 qualified; scans are serial and polling-based.
 

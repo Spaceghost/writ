@@ -24,7 +24,7 @@ ACCESS = "writ-native-fixture"
 SECRET = "public-disposable-fixture-secret"
 PREFIX = "/writ-test/writ/"
 CHUNK = 64 * 1024
-MAXIMUM_MANIFEST = 4 * 1024 * 1024
+MAXIMUM_COMPLETION_XML = 4 * 1024 * 1024
 MAXIMUM_PART = 5 << 30
 MAXIMUM_PARTS = 10000
 EMPTY_HASH = hashlib.sha256(b"").hexdigest()
@@ -149,22 +149,26 @@ def main():
                         corrupt = False
                     self.wfile.write(block)
 
-        def publish(self, target, stage, is_manifest, names, payload):
+        def precondition(self, target, is_manifest, names):
             if is_manifest and (directory / "fail-write").exists():
-                return self.reply(503)
-            if "if-none-match" not in names and "if-match" not in names:
-                return self.reply(428)
-            if self.headers.get("If-None-Match") == "*" and target.exists():
-                return self.reply(412)
-            expected = self.headers.get("If-Match")
-            if expected:
-                etag = None
-                if target.exists():
-                    with target.open("rb") as observed:
-                        etag = '"' + file_sha256(observed) + '"'
-                if expected != etag:
-                    (directory / "cas-rejected").write_text("412")
-                    return self.reply(412)
+                return 503
+            if ("if-none-match" in names) == ("if-match" in names):
+                return 428
+            if "if-none-match" in names and self.headers.get("If-None-Match") == "*":
+                return 412 if target.exists() else 200
+            if is_manifest and "if-match" in names and target.exists():
+                with target.open("rb") as observed:
+                    if self.headers["If-Match"] == '"' + file_sha256(observed) + '"':
+                        return 200
+            if is_manifest and "if-match" in names:
+                (directory / "cas-rejected").write_text("412")
+                return 412
+            return 428
+
+        def publish(self, target, stage, is_manifest, names, payload):
+            status = self.precondition(target, is_manifest, names)
+            if status != 200:
+                return self.reply(status)
             if not is_manifest and self.resource != PREFIX + "objects/" + payload:
                 return self.reply(400)
             stage.replace(target)
@@ -175,7 +179,7 @@ def main():
             verified += 1
             (directory / "verified.txt").write_text(str(verified))
 
-        def multipart(self, fields, target, stage, names, payload):
+        def multipart(self, fields, target, stage, is_manifest, names, payload):
             if self.command == "POST" and fields == {"uploads": ""}:
                 if stage.stat().st_size:
                     return self.reply(400)
@@ -201,10 +205,11 @@ def main():
                 del uploads[token]
                 (directory / "aborted").touch()
                 return self.reply(204)
-            if self.command != "POST" or "if-none-match" not in names or self.headers.get("If-None-Match") != "*":
-                return self.reply(428)
-            if target.exists():
-                return self.reply(412)
+            if self.command != "POST":
+                return self.reply(405)
+            status = self.precondition(target, is_manifest, names)
+            if status != 200:
+                return self.reply(status)
             if (directory / "fail-complete").exists():
                 return self.reply(200, b" \n<?xml version=\"1.0\"?><Error><Code>InternalError</Code></Error>")
             whole = hashlib.sha256()
@@ -228,7 +233,7 @@ def main():
                                 output.write(block)
                         if part.findtext("ETag") != f'"{digest.hexdigest()}"':
                             raise ValueError("part ETag mismatch")
-                if self.resource != PREFIX + "objects/" + whole.hexdigest():
+                if not is_manifest and self.resource != PREFIX + "objects/" + whole.hexdigest():
                     raise ValueError("assembled digest mismatch")
             except (ET.ParseError, ValueError, FileNotFoundError):
                 return self.reply(400)
@@ -250,10 +255,10 @@ def main():
             if len(fields) != len(pairs) or not self.resource.startswith(PREFIX):
                 return self.reply(400)
             is_manifest = self.resource == PREFIX + "manifest.writ"
-            if (is_manifest and fields) or (not is_manifest and not re.fullmatch(PREFIX + r"objects/[0-9a-f]{64}", self.resource)):
+            if not is_manifest and not re.fullmatch(PREFIX + r"objects/[0-9a-f]{64}", self.resource):
                 return self.reply(400)
             try:
-                size = self.length(MAXIMUM_MANIFEST if is_manifest or self.command == "POST" else MAXIMUM_PART)
+                size = self.length(MAXIMUM_COMPLETION_XML if self.command == "POST" else MAXIMUM_PART)
             except ValueError:
                 return self.reply(400)
             except OverflowError:
@@ -265,6 +270,8 @@ def main():
             target = objects / hashlib.sha256(self.resource.encode()).hexdigest()
             self.connection.settimeout(25)
             if self.command == "GET":
+                if fields:
+                    return self.reply(400)
                 if not is_manifest:
                     self.barrier("hold-get")
                 with lock:
@@ -274,12 +281,12 @@ def main():
                 stage = Path(temporary) / "upload"
                 if self.stage(stage, size) != payload:
                     return self.reply(403)
-                if is_manifest:
+                if is_manifest and (not fields or self.command == "POST" and "uploadId" in fields):
                     self.barrier("hold-put")
                 with lock:
                     self.accepted()
                     if fields:
-                        return self.multipart(fields, target, stage, names, payload)
+                        return self.multipart(fields, target, stage, is_manifest, names, payload)
                     if self.command != "PUT":
                         return self.reply(405)
                     return self.publish(target, stage, is_manifest, names, payload)

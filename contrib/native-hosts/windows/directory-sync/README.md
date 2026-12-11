@@ -2,8 +2,8 @@
 
 Open Writ, choose **Settings → Connect / manage storage**, and enter an HTTPS
 S3 endpoint, bucket, prefix, region and access credentials. For Cloudflare R2,
-use the account's S3 API endpoint and region `auto`. Use a dedicated bucket or
-prefix. Writ reads and writes objects there and aborts unfinished multipart
+use the account's S3 API endpoint and region `auto`. Leave the prefix empty
+to use a dedicated bucket, or choose a dedicated prefix within a shared bucket. Writ reads and writes objects there and aborts unfinished multipart
 uploads. On Amazon S3 this uses `s3:GetObject`, `s3:PutObject` and
 `s3:AbortMultipartUpload`. For an empty prefix, Writ needs S3 to return 404
 for the missing manifest. Amazon S3 returns that status when the principal
@@ -33,9 +33,13 @@ each part, requires ordered ETags and checks the completion document before
 publishing the manifest. The endpoint, local NTFS storage and available
 staging space determine what fits. [Amazon S3 multipart limits](https://docs.aws.amazon.com/AmazonS3/latest/userguide/qfacts.html)
 
-The folder catalog is a single metadata document. It holds up to 2,048 tracked
-paths including deletion records and occupies up to 4 MiB. Scans are serial,
-with five seconds between successful scans and fifteen seconds after an error.
+Each sync root stores one manifest containing its paths, revisions and deletion
+records. Writ streams that manifest through a staging file and uses the same
+multipart uploader as file data. The endpoint's object capacity, free staging
+space and memory for the directory index determine what fits. Each changed
+path published to S3 rewrites the complete manifest. When both sides already
+agree, the scan checkpoints their revisions together. Scans run serially with five seconds
+between successful scans and fifteen seconds after an error.
 
 Concurrent different edits produce **Needs attention** and preserve the local
 file and the previously published remote version. There is no automatic
@@ -50,8 +54,11 @@ local object to **Settings → Open recovery copies**. Recovery is local to this
 Windows profile and is retained on uninstall. Recovery copies consume local disk space until you move or remove them. Content-addressed remote objects
 and tombstones are retained; automatic remote garbage collection is not provided.
 Renames reconcile as creation and deletion, not a cross-path atomic transaction.
-Case-only renames, junctions, symbolic links, hard-linked files, short-name aliases,
-reserved Windows names and paths outside the supported bounds are refused.
+Case-only renames, junctions, symbolic links, hard-linked files, short-name aliases
+and reserved Windows names are refused. NTFS permits 255 UTF-16 units in a
+component. The providers opt into Win32 long paths on systems with long paths
+enabled. Recovery gives each displaced object its own directory and retains
+its original filename. [NTFS limits](https://learn.microsoft.com/en-us/windows/win32/fileio/filesystem-functionality-comparison#limits) · [Windows long paths](https://learn.microsoft.com/en-us/windows/win32/fileio/maximum-file-path-limitation)
 
 The private history is bound to the connection, canonical folder path and NTFS
 directory identity. A missing manifest or replaced local root with existing
@@ -68,7 +75,7 @@ and syncs the files already present in Writ Cloud with that new connection.
 | `writfs/DirectorySync.bend` | Per-path three-way reconciliation, revision checks, stream verification, exact publication/application acknowledgements |
 | `writfs/DirectoryNamespace.bend` | Unique native namespace identities, verified parent relationships, live directory ancestry, incremental revision/mutation checks |
 | `connection.hpp`, `connection_dialog.hpp` | Windows settings, Credential Manager ownership, UTF conversion and native storage form |
-| `directory.hpp` | Bounded catalog codec, Windows filename/namespace facts, retained native handles and private Bend pipe invocation |
+| `catalog.hpp`, `directory.hpp` | Buffered catalog framing, Windows filename facts, retained handles and private Bend pipe invocation |
 | `s3.hpp` | WinHTTP HTTPS, SigV4 signing, conditional requests and streaming file bodies. `multipart.hpp` handles part sizing and parses S3 completion XML |
 | `../file_stream.hpp` | BCrypt SHA-256 over exact retained ranges and native short-read/write handling |
 | `provider.cpp` | Directory observations, frozen staging files, admitted S3/local effects, exact-handle recovery, durable local history |
@@ -76,16 +83,29 @@ and syncs the files already present in Writ Cloud with that new connection.
 
 Native code is trusted to capture Windows names, object identities and bytes,
 retain the exact handles across rechecks/effects, report HTTP completion honestly,
-and bind one private Bend monitor to one path transaction. Folded UTF-16 component
-keys are Windows comparison facts, not capabilities. The native layer never
+and keep each path transaction on a private Bend monitor. A completed
+transaction can open the next path. A failed transaction retires its monitor.
+Bend indexes folded UTF-16 names within their parent directories. Each
+namespace message carries one folded path and its metadata within the private
+131,200-byte control frame. File contents travel through retained handles.
+The scan owns one child per monitor in a kill-on-close job. Each exchange has
+a deadline, and the directory index grows with validated records. The native layer never
 chooses conflict winners. The ordinary user's process, NTFS, OS credential store,
 TLS certificate trust, S3 service conditional-write semantics and remote account
 permissions remain in the trusted base. S3 ETags are opaque compare-and-swap
 tokens; Bend compares the observed SHA-256 and full file length for each decision.
 
-Immutable file bodies are stored at `<prefix>/objects/<sha256>`; a bounded
-`<prefix>/manifest.writ` uses the original `WRITDIR1` format for sizes below 4 GiB and `WRITDIR2` with a second length word when needed. Single PUT and multipart completion use
-`If-None-Match: *`. Manifest updates use the observed exact `If-Match` ETag.
+Immutable file bodies live at `<prefix>/objects/<sha256>`. The whole key,
+including the prefix, must fit in S3's 1,024 UTF-8 bytes. Both single PUT and
+multipart completion require an absent key. For `<prefix>/manifest.writ`,
+the first publication requires absence and a replacement requires the exact
+observed ETag at commit. [S3 object keys](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-keys.html) · [S3 conditional writes](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html)
+
+`WRITDIR1` is the original layout. `WRITDIR2` adds a second file-length word
+when a file crosses 32 bits. `WRITDIR3` also widens the entry count when the
+manifest exceeds 4,294,967,295 entries. Smaller manifests keep their original
+byte representation.
+
 Failed/uncertain writes retain the old baseline, so a following scan must observe
 the remote state again. Recovery plus exclusive retained handles prevents an
 already-open local writer or newly created destination from being overwritten.
@@ -109,7 +129,7 @@ separate gates.
 
 The large-file tests cover a short final part, an aborted HTTP 200 response
 containing an S3 error, and a competing conditional completion. The current
-native and fixture results are recorded in [large-file verification](../../../../verification/file-sizes/README.md).
+native and fixture results are recorded in [large-file verification](../../../../verification/file-sizes/README.md) and [catalog verification](../../../../verification/directory-capacity/README.md).
 
 The required S3 conditional semantics are documented by
 [Amazon S3](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html)

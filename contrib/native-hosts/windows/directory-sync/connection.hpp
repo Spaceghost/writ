@@ -28,19 +28,31 @@ inline bool printable(const std::string& text, size_t minimum, size_t maximum) {
     return text.size() >= minimum && text.size() <= maximum &&
         std::all_of(text.begin(), text.end(), [](unsigned char c) { return c >= 33 && c <= 126; });
 }
+constexpr size_t s3_key_bytes = 1024;
+constexpr size_t longest_writ_suffix = sizeof("/objects/") - 1 + 64;
+
 struct Connection {
     std::string endpoint, bucket, prefix, region;
     void validate() const {
         if (!printable(endpoint, 9, 2048) || endpoint.rfind("https://", 0) != 0 ||
-            !printable(bucket, 3, 63) || !printable(prefix, 1, 256) || !printable(region, 1, 32))
+            !printable(bucket, 3, 63) || !printable(region, 1, 32))
             throw writ::Error("Enter an HTTPS endpoint, bucket, prefix and region", ERROR_INVALID_PARAMETER);
         for (char c : bucket) if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.'))
             throw writ::Error("Bucket must use lowercase S3 bucket characters", ERROR_INVALID_PARAMETER);
         for (char c : region) if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-'))
             throw writ::Error("Invalid S3 region", ERROR_INVALID_PARAMETER);
-        if (prefix.front() == '/' || prefix.back() == '/' || prefix.find("..") != std::string::npos || prefix.find('\\') != std::string::npos)
-            throw writ::Error("Use a relative S3 prefix without parent segments", ERROR_INVALID_PARAMETER);
+        if (prefix.size() > s3_key_bytes - longest_writ_suffix)
+            throw writ::Error("Prefix leaves too few bytes for an S3 object key", ERROR_FILENAME_EXCED_RANGE);
+        if (!prefix.empty()) {
+            utf16(prefix); // Validate UTF-8 before signing the exact key bytes.
+            const auto segments = "/" + prefix + "/";
+            if (prefix.front() == '/' || prefix.back() == '/' || segments.find("/../") != std::string::npos ||
+                segments.find("/./") != std::string::npos || prefix.find('\\') != std::string::npos ||
+                std::any_of(prefix.begin(), prefix.end(), [](unsigned char c) { return c < 32 || c == 127; }))
+                throw writ::Error("Use a relative S3 prefix without dot segments or control characters", ERROR_INVALID_PARAMETER);
+        }
     }
+    std::string object_key(const std::string& name) const { return prefix.empty() ? name : prefix + "/" + name; }
     std::string encoded() const { return endpoint + "\n" + bucket + "\n" + prefix + "\n" + region + "\n"; }
     std::wstring credential_target() const {
         auto bytes = encoded(); return L"Writ/S3/" + utf16(writ::digest(bytes.data(), bytes.size()));

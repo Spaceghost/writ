@@ -434,10 +434,8 @@ static void remove(const fs::path& root, const Store& store) {
     event("REMOVED registration; hydrated files, backing store and recovery copies retained");
 }
 // Packaging conveniences only: the same Provider and Bend monitor handle I/O.
-static fs::path default_path(int folder, const wchar_t* suffix) {
-    wchar_t path[MAX_PATH];
-    hr(SHGetFolderPathW(nullptr, folder, nullptr, SHGFP_TYPE_CURRENT, path), "user folder");
-    return writ::canonical(fs::path(path) / suffix);
+static fs::path default_path(REFKNOWNFOLDERID folder, const wchar_t* suffix) {
+    return writ::canonical(known_folder(folder) / suffix);
 }
 static void stop(const fs::path& root) {
     Handle signal(OpenEventW(EVENT_MODIFY_STATE, FALSE, stop_name(root).c_str()));
@@ -445,8 +443,8 @@ static void stop(const fs::path& root) {
     check(signal.value != nullptr, "open stop event"); check(SetEvent(signal), "stop");
 }
 static void stop_default_and_wait() {
-    auto root = default_path(CSIDL_PROFILE, L"Writ");
-    auto path = default_path(CSIDL_LOCAL_APPDATA, L"WritDemo\\store");
+    auto root = default_path(FOLDERID_Profile, L"Writ");
+    auto path = default_path(FOLDERID_LocalAppData, L"WritDemo\\store");
     Store store(path);
     local_user_path(path); validate_root(root, store);
     auto lock_path = state_path(store, root) / L"provider.lock";
@@ -465,8 +463,8 @@ static void stop_default_and_wait() {
     }
 }
 static void cleanup_default() {
-    auto root = default_path(CSIDL_PROFILE, L"Writ");
-    auto path = default_path(CSIDL_LOCAL_APPDATA, L"WritDemo\\store");
+    auto root = default_path(FOLDERID_Profile, L"Writ");
+    auto path = default_path(FOLDERID_LocalAppData, L"WritDemo\\store");
     Store store(path);
     local_user_path(path); validate_root(root, store);
     if (!fs::exists(state_path(store, root) / L"provider.lock") || !fs::exists(root)) return;
@@ -485,8 +483,8 @@ static void start_default() {
     auto node = package / L"node.exe", bridge = package / L"node-policy.mjs", module = package / L"public-sync.mjs";
     for (const auto& dependency : {node, bridge, module})
         if (!fs::is_regular_file(dependency)) throw Error("extract the entire portable ZIP or install Writ Setup", ERROR_FILE_NOT_FOUND);
-    auto root = default_path(CSIDL_PROFILE, L"Writ");
-    auto path = default_path(CSIDL_LOCAL_APPDATA, L"WritDemo\\store");
+    auto root = default_path(FOLDERID_Profile, L"Writ");
+    auto path = default_path(FOLDERID_LocalAppData, L"WritDemo\\store");
     local_user_path(path); validate_root(root, Store(path));
     private_directory(path.parent_path()); seed(Store(path));
     if (!fs::exists(root)) private_directory(root);
@@ -505,7 +503,7 @@ int wmain(int argc, wchar_t** argv) {
         }
         if (argc == 2 && !wcscmp(argv[1], L"cleanup")) { cleanup_default(); return 0; }
         if (argc == 2 && !wcscmp(argv[1], L"stop-wait")) { stop_default_and_wait(); return 0; }
-        if (argc == 2 && !wcscmp(argv[1], L"stop")) { stop(default_path(CSIDL_PROFILE, L"Writ")); return 0; }
+        if (argc == 2 && !wcscmp(argv[1], L"stop")) { stop(default_path(FOLDERID_Profile, L"Writ")); return 0; }
         if (argc == 3 && !wcscmp(argv[1], L"seed")) {
             auto path = canonical(argv[2]); local_user_path(path); seed(Store(path)); return 0;
         }

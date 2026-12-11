@@ -1,44 +1,39 @@
 #include "directory.hpp"
 #include "s3.hpp"
-#include <chrono>
+#include <deque>
 
 namespace writ_sync {
 inline fs::path home_directory() {
-    wchar_t path[MAX_PATH]; writ::hr(SHGetFolderPathW(nullptr, CSIDL_PROFILE, nullptr, SHGFP_TYPE_CURRENT, path), "User profile");
-    return writ::canonical(path);
+    return writ::canonical(writ::known_folder(FOLDERID_Profile));
 }
 inline fs::path app_directory() {
-    wchar_t path[MAX_PATH]; writ::hr(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, SHGFP_TYPE_CURRENT, path), "Local app data");
-    auto result = writ::canonical(path) / L"WritSync"; writ::private_directory(result); return result;
+    auto result = writ::canonical(writ::known_folder(FOLDERID_LocalAppData)) / L"WritSync"; writ::private_directory(result); return result;
 }
 inline std::wstring object_name(const fs::path& root, const wchar_t* suffix) {
     auto path = writ::folded(root); auto key = writ::digest(path.data(), path.size() * sizeof(wchar_t));
     return L"Local\\WritDirectory-" + utf16(key) + suffix;
 }
-struct Temporary {
-    fs::path path;
-    writ::Handle handle;
-    explicit Temporary(const fs::path& directory) : path(directory / ("stage-" + writ::nonce())),
-        handle(writ::open(path, GENERIC_READ | GENERIC_WRITE | DELETE, 0, CREATE_NEW, FILE_FLAG_WRITE_THROUGH)) {}
-    ~Temporary() {
-        // Only this object's generated file is removed. Once renamed for an
-        // admitted apply, its original pathname no longer exists.
-        if (handle.value != INVALID_HANDLE_VALUE) { CloseHandle(handle.value); handle.value = INVALID_HANDLE_VALUE; }
-        DeleteFileW(path.c_str());
-    }
-    void close() { if (handle.value != INVALID_HANDLE_VALUE) { CloseHandle(handle.value); handle.value = INVALID_HANDLE_VALUE; } }
-};
-static void scan(const fs::path& root, const fs::path& directory, Catalog& found) {
-    Parents parents(directory);
-    for (const auto& entry : fs::directory_iterator(directory)) {
-        auto name = utf8(entry.path().lexically_relative(root).generic_wstring()); relative_path(name);
-        auto handle = frozen(entry.path());
+static Catalog scan(const fs::path& root) {
+    // Keep each enumerated ancestor frozen until its iterator is exhausted.
+    struct Directory { writ::Handle guard; fs::directory_iterator next; };
+    std::vector<Directory> pending;
+    pending.push_back({frozen(root), fs::directory_iterator(root)});
+    Catalog found;
+    while (!pending.empty()) {
+        auto& next = pending.back().next;
+        if (next == fs::directory_iterator{}) { pending.pop_back(); continue; }
+        auto path = next->path();
+        ++next;
+        auto name = utf8(path.lexically_relative(root).generic_wstring());
+        relative_path(name);
+        auto handle = frozen(path);
         if (handle.value == INVALID_HANDLE_VALUE) continue;
-        auto value = inspect(handle); value.version = 1;
-        if (found.size() == maximum_entries) throw writ::Error("2048-path sync limit reached", ERROR_FILE_TOO_LARGE);
-        found.emplace(name, value);
-        if (value.kind == 2) scan(root, entry.path(), found);
+        auto value = inspect(handle);
+        value.version = 1;
+        found.emplace(std::move(name), value);
+        if (value.kind == 2) pending.push_back({std::move(handle), fs::directory_iterator(path)});
     }
+    return found;
 }
 class Provider {
     fs::path package, root, state, recovery;
@@ -48,23 +43,17 @@ class Provider {
     std::string last_error;
 
     void persist(const std::string& name, const Snapshot& snapshot) {
-        const auto previous = get(baseline, name);
-        if (!snapshot.version || (previous.version == snapshot.version && previous.kind == snapshot.kind &&
-            previous.size == snapshot.size && previous.hash == snapshot.hash)) return;
-        auto updated = baseline;
-        updated[name] = snapshot;
-        auto bytes = encode(updated);
-        writ::atomic_file(state / L"baseline", bytes.data(), static_cast<DWORD>(bytes.size()));
-        baseline = std::move(updated);
+        update_catalog(baseline, name, snapshot, [&](const Catalog& updated) { write_catalog(state / L"baseline", updated); });
     }
     std::pair<Catalog, std::string> remote() {
-        auto response = s3.get_manifest();
+        Temporary manifest(state);
+        auto response = s3.get_manifest(manifest.handle);
         if (response.status == 404) {
             if (!baseline.empty() || fs::exists(state / L"remote-established")) throw writ::Error("Established remote manifest is missing; local files retained", ERROR_FILE_NOT_FOUND);
             return {{}, ""};
         }
-        if (response.status != 200 || response.etag.empty()) throw writ::Error("Cannot read the S3 manifest", response.status);
-        auto catalog = decode(response.body);
+        if (response.status != 200) throw writ::Error("Cannot read the S3 manifest", response.status);
+        auto catalog = decode(manifest.handle);
         return {std::move(catalog), std::move(response.etag)};
     }
     void apply(Monitor& monitor, const std::string& name, const Snapshot& remote_value, Temporary& download) {
@@ -77,11 +66,14 @@ class Provider {
         if (observed.kind == 2 && !fs::is_empty(target))
             throw writ::Error("Folder still contains local files; remote replacement deferred", ERROR_DIR_NOT_EMPTY);
         if (current.value != INVALID_HANDLE_VALUE) {
-            auto saved = recovery / (writ::nonce() + "-" + utf8(target.filename().native()));
+            auto group = recovery / writ::nonce();
+            writ::check(CreateDirectoryW(group.c_str(), nullptr), "Create recovery directory");
+            Parents retained(group);
+            auto saved = group / target.filename();
             // Exact frozen handle, never a second pathname lookup. A new local
             // creator after this rename wins the destination; no replace flag.
             move_retained(current, saved);
-            std::cout << "RECOVERY " << utf8(saved.filename().native()) << std::endl;
+            std::cout << "RECOVERY " << utf8(saved.lexically_relative(recovery).native()) << std::endl;
         }
         if (remote_value.kind == 1) {
             download.close();
@@ -94,12 +86,12 @@ class Provider {
         monitor.snapshot("APPLIED", remote_value); persist(name, remote_value);
         std::cout << "COMMIT Downloaded " << name << std::endl;
     }
-    void reconcile(const std::string& name, Catalog& catalog, std::string& etag, Monitor& names) {
+    void reconcile(const std::string& name, Catalog& catalog, std::string& etag, Monitor& names, Monitor& monitor, Catalog& adopted) {
         auto target = root / relative_path(name);
         // One validated remote snapshot per scan. Exact conditional publication
         // serializes updates; a competing writer is reconsidered next scan.
         auto remote_value = get(catalog, name);
-        Monitor monitor(package); monitor.snapshot("OPEN", get(baseline, name));
+        monitor.snapshot("OPEN", get(baseline, name));
         std::optional<Temporary> snapshot;
         Snapshot local;
         Reply decision;
@@ -122,9 +114,14 @@ class Provider {
                 writ::check(FlushFileBuffers(snapshot->handle), "Flush upload snapshot");
             }
         }
-        if (decision.detail == "ADOPT") { persist(name, remote_value); return; }
+        if (decision.detail == "ADOPT") {
+            // Bend rejects a changed snapshot at the same revision.
+            if (remote_value.version != get(baseline, name).version) adopted.emplace(name, remote_value);
+            return;
+        }
         if (decision.detail == "UPLOAD") {
-            local.version = decision.value;
+            if (decision.value > MAXDWORD) throw writ::Error("Invalid Bend file revision", ERROR_INVALID_DATA);
+            local.version = static_cast<DWORD>(decision.value);
             namespace_record(names, "CHECK", name, local);
             if (local.kind == 1) {
                 auto upload = s3.put_object(snapshot->handle, local.size, local.hash);
@@ -139,14 +136,16 @@ class Provider {
                     if (check.snapshot("REMOTE", local).detail != "ADOPT") throw writ::Error("Existing S3 object checksum mismatch", ERROR_CRC);
                 } else if (upload.status != 200) throw writ::Error("S3 object upload failed", upload.status);
             }
-            auto candidate = catalog; candidate[name] = local;
-            auto bytes = encode(candidate);
-            auto written = s3.put_manifest(bytes, etag);
-            if (written.status != 200) throw writ::Error("Remote changed or S3 manifest publication failed; local files retained", written.status);
-            if (written.etag.empty()) throw writ::Error("S3 did not return the committed manifest ETag", ERROR_INVALID_DATA);
-            monitor.snapshot("PUBLISHED", local); persist(name, local);
-            namespace_record(names, "SET", name, local);
-            catalog = std::move(candidate); etag = written.etag;
+            update_catalog(catalog, name, local, [&](const Catalog& candidate) {
+                Temporary manifest(state);
+                auto size = encode(manifest.handle, candidate);
+                auto written = s3.put_manifest(manifest.handle, size, etag);
+                if (written.status != 200) throw writ::Error("Remote changed or S3 manifest publication failed; local files retained", written.status);
+                monitor.snapshot("PUBLISHED", local);
+                persist(name, local);
+                namespace_record(names, "SET", name, local);
+                etag.swap(written.etag);
+            });
             std::cout << "COMMIT Uploaded " << name << std::endl;
         } else if (decision.detail == "DOWNLOAD") {
             Temporary download(state);
@@ -192,17 +191,17 @@ public:
         }
         stopped.value = CreateEventW(nullptr, TRUE, FALSE, object_name(root, L"-stop").c_str());
         writ::check(stopped.value != nullptr, "Directory stop event"); ResetEvent(stopped);
-        baseline = decode(read_catalog(state / L"baseline"));
+        baseline = read_catalog(state / L"baseline");
         validate_catalog(package, baseline);
     }
     int run(bool once) {
         std::cout << "READY S3 folder sync" << std::endl;
-        int errors = 0;
+        bool failed = false;
         do {
-            errors = 0;
+            failed = false;
             try {
                 Parents root_guard(root), state_guard(state), recovery_guard(recovery);
-                Catalog local; scan(root, root, local); validate_catalog(package, local);
+                auto local = scan(root); validate_catalog(package, local);
                 auto remote_state = remote();
                 auto& catalog = remote_state.first;
                 auto& etag = remote_state.second;
@@ -211,35 +210,44 @@ public:
                     writ::durable_file(state / L"remote-established", "1", 1);
                 std::set<std::string> paths;
                 for (const auto* list : {&local, &catalog, &baseline}) for (const auto& [name, value] : *list) { (void)value; paths.insert(name); }
-                if (paths.size() > maximum_entries) throw writ::Error("2048-path sync limit reached", ERROR_FILE_TOO_LARGE);
-                // Create existing directories parent-first; deletions follow
-                // children. Bend namespace validation admits every full update.
-                std::vector<std::string> ordered(paths.begin(), paths.end());
-                std::stable_sort(ordered.begin(), ordered.end(), [&](const auto& a, const auto& b) {
-                    bool ad = get(local, a).kind == 0 || get(catalog, a).kind == 0;
-                    bool bd = get(local, b).kind == 0 || get(catalog, b).kind == 0;
-                    bool a_remove = (get(baseline, a).kind == 2 && ad), b_remove = (get(baseline, b).kind == 2 && bd);
-                    if (a_remove != b_remove) return !a_remove;
-                    if (a_remove) return a.size() != b.size() ? a.size() > b.size() : a < b;
-                    return a < b;
-                });
+                // A path sorts before its descendants. Visit live directories
+                // parent-first and remove or replace old directories child-first.
+                std::deque<std::string> ordered;
+                while (!paths.empty()) {
+                    auto item = paths.extract(std::prev(paths.end()));
+                    auto& name = item.value();
+                    if (get(baseline, name).kind == 2 && (get(local, name).kind != 2 || get(catalog, name).kind != 2))
+                        ordered.push_back(std::move(name));
+                    else
+                        ordered.push_front(std::move(name));
+                }
+                Catalog adopted;
+                std::optional<Monitor> monitor;
                 for (const auto& name : ordered) {
-                    if (WaitForSingleObject(stopped, 0) == WAIT_OBJECT_0) return 0;
-                    try { reconcile(name, catalog, etag, names); }
-                    catch (const writ::Error& error) {
-                        ++errors; std::string message = "ERROR " + name + ": " + error.what() + " (" + std::to_string(error.code) + ")";
+                    if (WaitForSingleObject(stopped, 0) == WAIT_OBJECT_0) {
+                        persist_adoptions(state / L"baseline", baseline, std::move(adopted));
+                        return 0;
+                    }
+                    try {
+                        if (!monitor) monitor.emplace(package);
+                        reconcile(name, catalog, etag, names, *monitor, adopted);
+                    } catch (const writ::Error& error) {
+                        monitor.reset();
+                        failed = true; std::string message = "ERROR " + name + ": " + error.what() + " (" + std::to_string(error.code) + ")";
                         if (message != last_error) std::cout << message << std::endl;
                         last_error = message;
+                        if (error.code == 409 || error.code == 412) break; // Refetch the manifest before any more writes.
                     }
                 }
-                if (!errors) { last_error.clear(); std::cout << "SYNCED Folder scan complete" << std::endl; }
+                persist_adoptions(state / L"baseline", baseline, std::move(adopted));
+                if (!failed) { last_error.clear(); std::cout << "SYNCED Folder scan complete" << std::endl; }
             } catch (const std::exception& error) {
-                ++errors; std::string message = "ERROR " + std::string(error.what());
+                failed = true; std::string message = "ERROR " + std::string(error.what());
                 if (message != last_error) std::cout << message << std::endl;
                 last_error = message;
             }
-        } while (!once && WaitForSingleObject(stopped, errors ? 15000 : 5000) == WAIT_TIMEOUT);
-        return once && errors ? 2 : 0;
+        } while (!once && WaitForSingleObject(stopped, failed ? 15000 : 5000) == WAIT_TIMEOUT);
+        return once && failed ? 2 : 0;
     }
 };
 } // namespace writ_sync
@@ -253,7 +261,7 @@ int wmain(int argc, wchar_t** argv) {
             for (auto& field : fields) {
                 // Bounded character reads; secret values never enter argv/logs.
                 for (;;) { int c = std::cin.get(); if (c == '\n') break;
-                    if (c == EOF || field.size() >= 2048 || c < 32 || c > 126) throw writ::Error("Invalid connection input", ERROR_INVALID_DATA);
+                    if (c == EOF || field.size() >= 2048 || c < 32 || c == 127) throw writ::Error("Invalid connection input", ERROR_INVALID_DATA);
                     field += static_cast<char>(c);
                 }
             }

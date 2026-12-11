@@ -1,7 +1,7 @@
 # Directory and S3-compatible sync
 
 ## Purpose
-Sync bounded Windows file and folder trees through S3-compatible storage using
+Sync Windows file and folder trees through S3-compatible storage using
 shared Bend reconciliation, exact byte verification, conditional publication and
 recovery-preserving native effects. This public preview does not qualify a
 protected Writ host or implement OneDrive account sign-in.
@@ -53,7 +53,7 @@ including replacement saves and target recreation, and retain recovery bytes.
 - **THEN** the downloaded replacement does not overwrite that new target
 - **AND** the race is reported with both versions retained.
 
-### Requirement: DSS-004 Native connection and directory bounds
+### Requirement: DSS-004 Native connection and directory capacity
 
 The app SHALL provide S3 endpoint/bucket/prefix/region settings and store secret
 credentials through the OS. Network transfers SHALL use HTTPS and reject
@@ -65,3 +65,11 @@ retain data and produce visible errors.
 - **WHEN** the configured endpoint rejects credentials or becomes unavailable
 - **THEN** local edits remain on disk and the app reports the failed connection
 - **AND** secrets are absent from logs, files and process arguments.
+
+#### Scenario: A manifest grows with the folder
+
+- **WHEN** a folder grows beyond 2,048 tracked paths or its catalog exceeds 4 MiB
+- **THEN** local and remote catalog I/O SHALL stream the records within filesystem and S3 capacity
+- **AND** namespace validation SHALL retain exact folded identities, live parent relationships and revision checks
+- **AND** a multipart manifest replacement SHALL require the observed ETag at completion
+- **AND** a lost comparison SHALL preserve the winning manifest.

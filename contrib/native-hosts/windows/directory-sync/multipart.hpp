@@ -6,9 +6,10 @@
 
 namespace writ_sync {
 constexpr uint64_t preferred_part_size = 8ull << 20;
+constexpr uint64_t max_parts = 10000, max_part_size = 5ull << 30;
+constexpr uint64_t max_s3_object = max_parts * max_part_size;
 inline uint64_t multipart_part_size(uint64_t size) {
     // Round up so the last byte always fits in S3's 10,000th part.
-    constexpr uint64_t max_parts = 10000, max_part_size = 5ull << 30;
     uint64_t part = std::max(preferred_part_size, size / max_parts + (size % max_parts != 0));
     if (part > max_part_size) throw writ::Error("File exceeds S3 multipart limits", ERROR_FILE_TOO_LARGE);
     return part;

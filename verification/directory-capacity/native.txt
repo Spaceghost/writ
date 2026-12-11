@@ -1,0 +1,52 @@
+Windows x64 binaries under Wine 10.0, pinned Windows Node 22.23.4
+PASS: old public metadata round-trips
+PASS: wide public metadata preserves both size words
+PASS: old directory framing round-trips
+PASS: wide catalog preserves both words
+PASS: 32768 entries round-trip across the former catalog and single-upload boundaries
+PASS: failed bulk adoption preserves the acknowledged baseline
+PASS: one checkpoint retains all adopted entries and the existing baseline
+PASS: a wide entry count requires actual records
+PASS: an impossible path length is rejected before allocation
+PASS: trailing bytes cannot extend a sealed catalog
+PASS: failed replacement and insertion restore the last catalog
+PASS: long NTFS components and nested paths retain their full identity
+PASS: dedicated bucket root uses the exact S3 key
+PASS: prefix can fill the S3 key allowance
+PASS: prefix leaves room for every content-addressed key
+PASS: largest S3 object uses exactly 10000 legal parts
+PASS: first byte beyond S3 capacity is rejected
+PASS: multipart success accepts keep-alive whitespace and XML entities
+PASS: HTTP 200 cannot hide a multipart completion error
+PASS: read fixture manifest precondition
+PASS: multipart catalog publication returns the completion ETag
+PASS: multipart catalog replacement uses the observed ETag
+PASS: stale multipart completion loses the race
+PASS: create-only multipart completion preserves an existing catalog
+PASS: fresh download preserves every byte of the winning catalog
+PASS: private Bend monitor validates a large listing and a deeply nested tombstone
+PASS: an alias in the last indexed entry still requires its exact successor revision
+
+Independent HTTPS fixture after stale and create-only multipart completion attempts
+Manifest records: 32768
+Manifest bytes: 9163942
+Ordered upload parts: 2
+Stale completion: HTTP 412
+Downloaded SHA-256: f5156c307132d3433e47f176a2fbbe7aee6091f33b79d94af1e14dbfe95bb6e0
+
+Full provider startup under Wine
+ERROR placeholder visibility API required (50)
+
+Bazzite 44 / Btrfs / real FUSE mount / 81 checks
+PASS: mounted write and read span offset 2^32
+PASS: wide replacement persisted and reread
+PASS: wide listing retains length without hydration
+PASS: fresh mount returns every byte of the wide revision
+PASS: recovery copy has the full 64-bit length and independent digest
+
+Debian 13.8 / ZFS / real FUSE mount / 81 checks
+PASS: mounted write and read span offset 2^32
+PASS: wide replacement persisted and reread
+PASS: wide listing retains length without hydration
+PASS: fresh mount returns every byte of the wide revision
+PASS: recovery copy has the full 64-bit length and independent digest
