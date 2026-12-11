@@ -10,5 +10,19 @@
       "traces": { "enabled": true, "head_sampling_rate": 0.1 }
     }
   },
-  "routes": ["spacegho.st/writ", "spacegho.st/writ/*"]
+  "routes": ["spacegho.st/writ", "spacegho.st/writ/*"],
+  "homepage_query_redirect": {
+    "phase": "http_request_dynamic_redirect",
+    "ref": "writ_canonical_home_query",
+    "description": "Keep query parameters on links to the Writ homepage",
+    "expression": "(http.host eq \"spacegho.st\" and http.request.uri.path eq \"/writ\" and http.request.uri.query ne \"\" and http.request.method in {\"GET\" \"HEAD\"})",
+    "action": "redirect",
+    "action_parameters": {
+      "from_value": {
+        "target_url": { "value": "https://spacegho.st/writ/" },
+        "status_code": 308,
+        "preserve_query_string": true
+      }
+    }
+  }
 }

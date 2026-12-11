@@ -1,0 +1,191 @@
+{
+  "assets": [
+    {
+      "path": "/writ/",
+      "status": 200,
+      "head": 200,
+      "conditional_get": 304,
+      "published_etag": null,
+      "sha256": "dcdc5c19832979b7ac96ce1c1acd3002f25c79b5409ab6f42aff41d1d071c89b",
+      "excluded_edge_insertions": [
+        "Cloudflare JavaScript detection",
+        "Cloudflare Web Analytics"
+      ]
+    },
+    {
+      "path": "/writ/desktop/",
+      "status": 200,
+      "head": 200,
+      "conditional_get": 304,
+      "published_etag": null,
+      "sha256": "5f6afb83eab0834c249fb11ac1ba58ab8367769b5b6706813b1329042fc34590",
+      "excluded_edge_insertions": [
+        "Cloudflare JavaScript detection",
+        "Cloudflare Web Analytics"
+      ]
+    },
+    {
+      "path": "/writ/folder-sync/",
+      "status": 200,
+      "head": 200,
+      "conditional_get": 304,
+      "published_etag": null,
+      "sha256": "16bda781f85d8c77b65739e91260a602b4e595dc33bd624cc84d9e8fc4ca67c4",
+      "excluded_edge_insertions": [
+        "Cloudflare JavaScript detection",
+        "Cloudflare Web Analytics"
+      ]
+    },
+    {
+      "path": "/writ/policy/",
+      "status": 200,
+      "head": 200,
+      "conditional_get": 304,
+      "published_etag": null,
+      "sha256": "6d01215d400403fb351ba9ce6aac7db3563b5b96f976aee00d0ac8c77c05ebba",
+      "excluded_edge_insertions": [
+        "Cloudflare JavaScript detection",
+        "Cloudflare Web Analytics"
+      ]
+    },
+    {
+      "path": "/writ/evidence/",
+      "status": 200,
+      "head": 200,
+      "conditional_get": 304,
+      "published_etag": null,
+      "sha256": "37fbb15f9b6bf6f8a1681815a50f57ec79df932daead3cc966697cbf1a42d52f",
+      "excluded_edge_insertions": [
+        "Cloudflare JavaScript detection",
+        "Cloudflare Web Analytics"
+      ]
+    },
+    {
+      "path": "/writ/style.css",
+      "status": 200,
+      "head": 200,
+      "conditional_get": 304,
+      "published_etag": "\"6aa00cee5a7160cbfda5bc64366ca3cda1c67d5bbd9213c7f5b8b2b7c8e66710\"",
+      "sha256": "6aa00cee5a7160cbfda5bc64366ca3cda1c67d5bbd9213c7f5b8b2b7c8e66710",
+      "excluded_edge_insertions": []
+    },
+    {
+      "path": "/writ/site.js",
+      "status": 200,
+      "head": 200,
+      "conditional_get": 304,
+      "published_etag": "\"4341d0f3dcb5e08813334d3d6de57fb871ea6b05a6838422d958a5bc3ee09181\"",
+      "sha256": "4341d0f3dcb5e08813334d3d6de57fb871ea6b05a6838422d958a5bc3ee09181",
+      "excluded_edge_insertions": []
+    },
+    {
+      "path": "/writ/mark.svg",
+      "status": 200,
+      "head": 200,
+      "conditional_get": 304,
+      "published_etag": "\"a3beea32d805bad5edfc135e36f5ec5f7097784ac1368a3b6c431830733d2794\"",
+      "sha256": "a3beea32d805bad5edfc135e36f5ec5f7097784ac1368a3b6c431830733d2794",
+      "excluded_edge_insertions": []
+    },
+    {
+      "path": "/writ/media/origins.webp",
+      "status": 200,
+      "head": 200,
+      "conditional_get": 304,
+      "published_etag": "\"4728b1a21d0fd2b74dea5e157d08923b350a141cdf7edca669c3cc86247d8498\"",
+      "sha256": "4728b1a21d0fd2b74dea5e157d08923b350a141cdf7edca669c3cc86247d8498",
+      "excluded_edge_insertions": []
+    },
+    {
+      "path": "/writ/fonts/instrument-serif-normal.woff2",
+      "status": 200,
+      "head": 200,
+      "conditional_get": 304,
+      "published_etag": "\"5eb09b5ac0e28b67c2f041c8ba6d244604ca0c0980d65912ab2d47fed84ddc31\"",
+      "sha256": "5eb09b5ac0e28b67c2f041c8ba6d244604ca0c0980d65912ab2d47fed84ddc31",
+      "excluded_edge_insertions": []
+    },
+    {
+      "path": "/writ/fonts/instrument-serif-italic.woff2",
+      "status": 200,
+      "head": 200,
+      "conditional_get": 304,
+      "published_etag": "\"5a51946dfffa82972bc98745359c46761515641fda557c25116459a9f83da4a7\"",
+      "sha256": "5a51946dfffa82972bc98745359c46761515641fda557c25116459a9f83da4a7",
+      "excluded_edge_insertions": []
+    },
+    {
+      "path": "/writ/fonts/OFL.txt",
+      "status": 200,
+      "head": 200,
+      "conditional_get": 304,
+      "published_etag": "\"b6b2292aa580937fb63796878d65a027a27f8c3db2d97601d0c34d9031f4ca17\"",
+      "sha256": "b6b2292aa580937fb63796878d65a027a27f8c3db2d97601d0c34d9031f4ca17",
+      "excluded_edge_insertions": []
+    }
+  ],
+  "redirects": [
+    {
+      "path": "/writ?view=guide",
+      "status": 308,
+      "target": "/writ/?view=guide"
+    },
+    {
+      "path": "/writ/index.html?view=guide",
+      "status": 308,
+      "target": "/writ/?view=guide"
+    },
+    {
+      "path": "/writ/desktop?view=guide",
+      "status": 308,
+      "target": "/writ/desktop/?view=guide"
+    },
+    {
+      "path": "/writ/desktop/index.html?view=guide",
+      "status": 308,
+      "target": "/writ/desktop/?view=guide"
+    },
+    {
+      "path": "/writ/folder-sync?view=guide",
+      "status": 308,
+      "target": "/writ/folder-sync/?view=guide"
+    },
+    {
+      "path": "/writ/folder-sync/index.html?view=guide",
+      "status": 308,
+      "target": "/writ/folder-sync/?view=guide"
+    },
+    {
+      "path": "/writ/policy?view=guide",
+      "status": 308,
+      "target": "/writ/policy/?view=guide"
+    },
+    {
+      "path": "/writ/policy/index.html?view=guide",
+      "status": 308,
+      "target": "/writ/policy/?view=guide"
+    },
+    {
+      "path": "/writ/evidence?view=guide",
+      "status": 308,
+      "target": "/writ/evidence/?view=guide"
+    },
+    {
+      "path": "/writ/evidence/index.html?view=guide",
+      "status": 308,
+      "target": "/writ/evidence/?view=guide"
+    }
+  ],
+  "controls": [
+    {
+      "method": "GET",
+      "path": "/writ/not-a-page/",
+      "status": 404
+    },
+    {
+      "method": "POST",
+      "path": "/writ/",
+      "status": 405
+    }
+  ]
+}

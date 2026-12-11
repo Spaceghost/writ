@@ -1,0 +1,39 @@
+{
+  "url": "https://spacegho.st/writ/",
+  "source_commit": "7899a364e48a6c599ae27ec50786c5b040222499",
+  "worker": "writ-site",
+  "worker_tag": "d5a4308c9eb94dc7ab9b29b02af2de11",
+  "deployed_at_utc": "2026-12-11T07:36:49.965304Z",
+  "deployment_id": "b39b3329-1bb5-411c-99db-2f269083eda3",
+  "version_id": "1fc70efe-fa24-46be-aebf-53d9cbe2a424",
+  "traffic_percent": 100,
+  "previous_version_id": "353d2cfa-4db9-448b-9f56-02349bbee846",
+  "routes": [
+    {
+      "id": "965ebce9883a4793839177a3c8af62c3",
+      "pattern": "spacegho.st/writ"
+    },
+    {
+      "id": "159d10c63e9441038432532effa04916",
+      "pattern": "spacegho.st/writ/*"
+    }
+  ],
+  "bundle_sha256": "3a7ddf5f7878567ff1294c3595efb1db142370eb61aa0ad7f33904b8147ca889",
+  "bundle_bytes": 182016,
+  "homepage_query_redirect": {
+    "ruleset_id": "6cde4fd839964492b08c47d5efa7302f",
+    "rule_id": "d73d835a9c934d64a2ecf8227f2b779d",
+    "ref": "writ_canonical_home_query",
+    "enabled": true,
+    "expression": "(http.host eq \"spacegho.st\" and http.request.uri.path eq \"/writ\" and http.request.uri.query ne \"\" and http.request.method in {\"GET\" \"HEAD\"})",
+    "action_parameters": {
+      "from_value": {
+        "preserve_query_string": true,
+        "status_code": 308,
+        "target_url": {
+          "value": "https://spacegho.st/writ/"
+        }
+      }
+    }
+  }
+}

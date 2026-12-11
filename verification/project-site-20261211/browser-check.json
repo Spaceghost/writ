@@ -1,0 +1,32 @@
+{
+  "engine": "Chromium",
+  "version": "159.0.8154.6",
+  "targets": [
+    "local bundle",
+    "https://spacegho.st/writ/"
+  ],
+  "routes": [
+    "/writ/",
+    "/writ/desktop/",
+    "/writ/evidence/",
+    "/writ/folder-sync/",
+    "/writ/policy/"
+  ],
+  "viewport_widths_px": [
+    320,
+    390,
+    768,
+    1440
+  ],
+  "checks_per_target": 20,
+  "checks": [
+    "One main heading and one current navigation link per page",
+    "No horizontal overflow",
+    "Self-hosted display font loaded",
+    "Reduced motion respected",
+    "Keyboard skip link and policy controls",
+    "Clipboard copy and denied-permission fallback",
+    "Script-free navigation, four downloads and three policy outcomes"
+  ],
+  "uncaught_page_errors": []
+}

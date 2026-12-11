@@ -1,0 +1,62 @@
+{
+  "index.html": {
+    "sha256": "dcdc5c19832979b7ac96ce1c1acd3002f25c79b5409ab6f42aff41d1d071c89b",
+    "bytes": 8422,
+    "type": "text/html; charset=utf-8"
+  },
+  "desktop/index.html": {
+    "sha256": "5f6afb83eab0834c249fb11ac1ba58ab8367769b5b6706813b1329042fc34590",
+    "bytes": 9208,
+    "type": "text/html; charset=utf-8"
+  },
+  "folder-sync/index.html": {
+    "sha256": "16bda781f85d8c77b65739e91260a602b4e595dc33bd624cc84d9e8fc4ca67c4",
+    "bytes": 8641,
+    "type": "text/html; charset=utf-8"
+  },
+  "policy/index.html": {
+    "sha256": "6d01215d400403fb351ba9ce6aac7db3563b5b96f976aee00d0ac8c77c05ebba",
+    "bytes": 8416,
+    "type": "text/html; charset=utf-8"
+  },
+  "evidence/index.html": {
+    "sha256": "37fbb15f9b6bf6f8a1681815a50f57ec79df932daead3cc966697cbf1a42d52f",
+    "bytes": 9633,
+    "type": "text/html; charset=utf-8"
+  },
+  "style.css": {
+    "sha256": "6aa00cee5a7160cbfda5bc64366ca3cda1c67d5bbd9213c7f5b8b2b7c8e66710",
+    "bytes": 18429,
+    "type": "text/css; charset=utf-8"
+  },
+  "site.js": {
+    "sha256": "4341d0f3dcb5e08813334d3d6de57fb871ea6b05a6838422d958a5bc3ee09181",
+    "bytes": 1190,
+    "type": "text/javascript; charset=utf-8"
+  },
+  "mark.svg": {
+    "sha256": "a3beea32d805bad5edfc135e36f5ec5f7097784ac1368a3b6c431830733d2794",
+    "bytes": 264,
+    "type": "image/svg+xml"
+  },
+  "media/origins.webp": {
+    "sha256": "4728b1a21d0fd2b74dea5e157d08923b350a141cdf7edca669c3cc86247d8498",
+    "bytes": 36196,
+    "type": "image/webp"
+  },
+  "fonts/instrument-serif-normal.woff2": {
+    "sha256": "5eb09b5ac0e28b67c2f041c8ba6d244604ca0c0980d65912ab2d47fed84ddc31",
+    "bytes": 21032,
+    "type": "font/woff2"
+  },
+  "fonts/instrument-serif-italic.woff2": {
+    "sha256": "5a51946dfffa82972bc98745359c46761515641fda557c25116459a9f83da4a7",
+    "bytes": 22128,
+    "type": "font/woff2"
+  },
+  "fonts/OFL.txt": {
+    "sha256": "b6b2292aa580937fb63796878d65a027a27f8c3db2d97601d0c34d9031f4ca17",
+    "bytes": 4404,
+    "type": "text/plain; charset=utf-8"
+  }
+}

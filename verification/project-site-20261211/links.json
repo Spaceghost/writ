@@ -1,0 +1,57 @@
+{
+  "release_tag": "desktop-v0.1.0-preview.4",
+  "checksum_file_sha256": "6620cc6f6dec3355b54073b4f7bd9673a8db6d96606836d943b492fcef11e003",
+  "verified_downloads": [
+    {
+      "name": "Writ-0.1.0-preview.4-linux-x64-portable.tar.gz",
+      "bytes": 49454768,
+      "sha256": "462e75565b394adb30d6cc529cbbd1ba5234172d4e9ef0160c16181108551bf6"
+    },
+    {
+      "name": "Writ-0.1.0-preview.4-linux-x64-setup.run",
+      "bytes": 49455310,
+      "sha256": "72ef3990ee1bc2d082ba21f3fe462d9d759c98c1c4bc6147c46abfcf7740952b"
+    },
+    {
+      "name": "Writ-0.1.0-preview.4-windows-x64-portable.zip",
+      "bytes": 35385446,
+      "sha256": "1e9fa92d9026d8a1b143be2ef25082457877c8047740e18de64e589814c809ec"
+    },
+    {
+      "name": "Writ-0.1.0-preview.4-windows-x64-setup.exe",
+      "bytes": 23992548,
+      "sha256": "6b7814a399de0da6284926ee3db7adeeb0122e7ea1734e5398da4fa8a48e7d88"
+    }
+  ],
+  "external_links_checked": 28,
+  "http_200": [
+    "https://github.com/Spaceghost/writ",
+    "https://github.com/Spaceghost/writ/blob/3fdd3021309845178e6154c7b7005470fffb741d/contrib/native-hosts/windows/directory-sync/README.md",
+    "https://github.com/Spaceghost/writ/blob/3fdd3021309845178e6154c7b7005470fffb741d/openspec/traceability/durable-publication.md",
+    "https://github.com/Spaceghost/writ/blob/3fdd3021309845178e6154c7b7005470fffb741d/verification/directory-journal/README.md",
+    "https://github.com/Spaceghost/writ/blob/3fdd3021309845178e6154c7b7005470fffb741d/verification/file-sizes/README.md",
+    "https://github.com/Spaceghost/writ/blob/desktop-v0.1.0-preview.4/contrib/native-hosts/drive/README.md",
+    "https://github.com/Spaceghost/writ/blob/desktop/s3-overlay/contrib/native-hosts/drive/README.md",
+    "https://github.com/Spaceghost/writ/blob/master/CONTRIBUTING.md",
+    "https://github.com/Spaceghost/writ/blob/master/LIBRARY.md",
+    "https://github.com/Spaceghost/writ/blob/master/VERIFICATION.md",
+    "https://github.com/Spaceghost/writ/blob/master/contrib/native-hosts/genode/VERIFICATION.md",
+    "https://github.com/Spaceghost/writ/blob/master/contrib/native-hosts/linux/verification/README.md",
+    "https://github.com/Spaceghost/writ/blob/master/contrib/native-hosts/windows/VERIFICATION.md",
+    "https://github.com/Spaceghost/writ/blob/master/docs/FEATURES.md",
+    "https://github.com/Spaceghost/writ/blob/master/docs/GETTING-STARTED.md",
+    "https://github.com/Spaceghost/writ/blob/master/docs/INSTALL.md",
+    "https://github.com/Spaceghost/writ/blob/master/examples/Commit.bend",
+    "https://github.com/Spaceghost/writ/blob/master/examples/Flow.bend",
+    "https://github.com/Spaceghost/writ/blob/master/examples/README.md",
+    "https://github.com/Spaceghost/writ/blob/master/openspec/FEATURE-ACCEPTANCE.md",
+    "https://github.com/Spaceghost/writ/blob/master/openspec/README.md",
+    "https://github.com/Spaceghost/writ/blob/master/writfs/README.md",
+    "https://github.com/Spaceghost/writ/releases/download/desktop-v0.1.0-preview.4/SHA256SUMS",
+    "https://github.com/Spaceghost/writ/releases/download/desktop-v0.1.0-preview.4/Writ-0.1.0-preview.4-linux-x64-portable.tar.gz",
+    "https://github.com/Spaceghost/writ/releases/download/desktop-v0.1.0-preview.4/Writ-0.1.0-preview.4-linux-x64-setup.run",
+    "https://github.com/Spaceghost/writ/releases/download/desktop-v0.1.0-preview.4/Writ-0.1.0-preview.4-windows-x64-portable.zip",
+    "https://github.com/Spaceghost/writ/releases/download/desktop-v0.1.0-preview.4/Writ-0.1.0-preview.4-windows-x64-setup.exe",
+    "https://github.com/Spaceghost/writ/releases/tag/desktop-v0.1.0-preview.4"
+  ]
+}
