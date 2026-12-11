@@ -2,7 +2,7 @@
 const BASE = "/writ/";
 const HEADERS = {
   "content-security-policy":
-    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
   "x-content-type-options": "nosniff",
   "referrer-policy": "strict-origin-when-cross-origin",
   "permissions-policy": "camera=(), microphone=(), geolocation=()",
@@ -25,11 +25,15 @@ export function createWorker(assets) {
       if (request.method !== "GET" && !isHead) {
         return respond("Method not allowed\n", 405, { allow: "GET, HEAD" });
       }
-      if (url.pathname === "/writ" || url.pathname === "/writ/index.html") {
-        return respond(null, 308, { location: BASE + url.search });
-      }
+      const redirect = (path) => respond(null, 308, { location: path + url.search });
+      if (url.pathname === "/writ") return redirect(BASE);
       if (!url.pathname.startsWith(BASE)) return respond("Not found\n", 404);
-      const name = url.pathname.slice(BASE.length) || "index.html";
+      let name = url.pathname.slice(BASE.length);
+      if (Object.hasOwn(assets, name) && (name === "index.html" || name.endsWith("/index.html"))) {
+        return redirect(url.pathname.slice(0, url.pathname.lastIndexOf("/") + 1));
+      }
+      if (name && Object.hasOwn(assets, name + "/index.html")) return redirect(url.pathname + "/");
+      if (!name || name.endsWith("/")) name += "index.html";
       if (!Object.hasOwn(assets, name)) return respond("Not found\n", 404);
       const asset = assets[name];
       const headers = {
@@ -37,9 +41,12 @@ export function createWorker(assets) {
         "cache-control": "public, max-age=0, must-revalidate",
         etag: asset.etag,
       };
-      if (request.headers.get("if-none-match") === asset.etag)
-        return respond(null, 304, headers);
-      return respond(asset.body, 200, headers);
+      if (request.headers.get("if-none-match") === asset.etag) return respond(null, 304, headers);
+      if (isHead) return respond(null, 200, headers);
+      const body = asset.base64
+        ? Uint8Array.from(atob(asset.body), (c) => c.charCodeAt(0))
+        : asset.body;
+      return respond(body, 200, headers);
     },
   };
 }

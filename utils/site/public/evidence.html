@@ -1,0 +1,162 @@
+<div class="wrap">
+  <header class="page-intro">
+    <p class="eyebrow">Verification records</p>
+    <h1>What has <br /><em>been tested.</em></h1>
+    <p>
+      Each result belongs to a particular build, operation and environment. Start with the record
+      for the feature you intend to use.
+    </p>
+  </header>
+  <section class="record-section" aria-labelledby="desktop-records">
+    <div class="record-heading"><h2 id="desktop-records">Desktop &amp; storage</h2></div>
+    <article class="record">
+      <div class="record-meta">Tagged release</div>
+      <div>
+        <h3>Writ Drive {{preview}}</h3>
+        <p>
+          Native Windows and Linux release jobs exercised approved and refused S3 copies,
+          provenance, edits, restore and restart recovery against SeaweedFS. The release includes
+          per-platform logs, build identities and package checksums. Live R2 account acceptance
+          remains open.
+        </p>
+      </div>
+      <a class="text-link" href="{{release}}"
+        >Release evidence <span aria-hidden="true">↗</span></a
+      >
+    </article>
+    <article class="record">
+      <div class="record-meta">Windows source</div>
+      <div>
+        <h3>Parallel directory publication</h3>
+        <p>
+          The Windows x64 catalog probe passed 44 signed checks under Wine on Debian. It covered
+          competing revisions, both orders of child creation versus directory removal, checkpoint
+          recovery and legacy migration. Native Windows acceptance of this change remains open.
+        </p>
+      </div>
+      <a
+        class="text-link"
+        href="https://github.com/Spaceghost/writ/blob/3fdd3021309845178e6154c7b7005470fffb741d/verification/directory-journal/README.md"
+        >Journal tests <span aria-hidden="true">↗</span></a
+      >
+    </article>
+    <article class="record">
+      <div class="record-meta">Cross-platform</div>
+      <div>
+        <h3>File sizes and index memory</h3>
+        <p>
+          A 4 GiB + 17-byte file crossed the 32-bit boundary through Linux FUSE and the Windows S3
+          binding under Wine. A separate disk-index test walked 262,144 paths under a 32 MiB process
+          limit on Debian and Bazzite.
+        </p>
+      </div>
+      <div class="record-links">
+        <a
+          class="text-link"
+          href="https://github.com/Spaceghost/writ/blob/3fdd3021309845178e6154c7b7005470fffb741d/verification/file-sizes/README.md"
+          >File sizes <span aria-hidden="true">↗</span></a
+        ><a
+          class="text-link"
+          href="https://github.com/Spaceghost/writ/blob/3fdd3021309845178e6154c7b7005470fffb741d/verification/directory-journal/README.md"
+          >Index memory <span aria-hidden="true">↗</span></a
+        >
+      </div>
+    </article>
+  </section>
+  <section class="record-section" aria-labelledby="host-records">
+    <div class="record-heading"><h2 id="host-records">Policy &amp; native hosts</h2></div>
+    <article class="record">
+      <div class="record-meta">Bend library</div>
+      <div>
+        <h3>Examples, assertions and selected formal laws</h3>
+        <p>
+          Reproduce an individual decision, then inspect the record for the CPU, GPU or proof
+          backend you care about. Each backend has its own evidence and scope.
+        </p>
+      </div>
+      <a class="text-link" href="https://github.com/Spaceghost/writ/blob/master/VERIFICATION.md"
+        >Core verification <span aria-hidden="true">↗</span></a
+      >
+    </article>
+    <article class="record">
+      <div class="record-meta">Windows</div>
+      <div>
+        <h3>Mounted reads and revocation</h3>
+        <p>
+          The public-canary mount recorded caller denials and revocation. The strict byte-worker
+          confinement gate remains open for network, clipboard and COM observations.
+        </p>
+      </div>
+      <a
+        class="text-link"
+        href="https://github.com/Spaceghost/writ/blob/master/contrib/native-hosts/windows/VERIFICATION.md"
+        >Windows record <span aria-hidden="true">↗</span></a
+      >
+    </article>
+    <article class="record">
+      <div class="record-meta">Linux</div>
+      <div>
+        <h3>FUSE reads and witnessed publication</h3>
+        <p>
+          The FUSE canary covers caller identity and revocation. Separate supervisor tests cover the
+          handoff of a sealed write, a signed publication witness and recovery of the last
+          acknowledged state.
+        </p>
+      </div>
+      <div class="record-links">
+        <a
+          class="text-link"
+          href="https://github.com/Spaceghost/writ/blob/master/contrib/native-hosts/linux/verification/README.md"
+          >Linux mount <span aria-hidden="true">↗</span></a
+        ><a
+          class="text-link"
+          href="https://github.com/Spaceghost/writ/blob/3fdd3021309845178e6154c7b7005470fffb741d/openspec/traceability/durable-publication.md"
+          >Publication record <span aria-hidden="true">↗</span></a
+        >
+      </div>
+    </article>
+    <article class="record">
+      <div class="record-meta">Genode</div>
+      <div>
+        <h3>Capability-mediated file access</h3>
+        <p>
+          The reference capability platform records a native public-canary filesystem and VFS checks
+          on base-hw under QEMU. Complete protected-host qualification remains open.
+        </p>
+      </div>
+      <a
+        class="text-link"
+        href="https://github.com/Spaceghost/writ/blob/master/contrib/native-hosts/genode/VERIFICATION.md"
+        >Genode record <span aria-hidden="true">↗</span></a
+      >
+    </article>
+  </section>
+  <section class="two-part chapter" aria-labelledby="design-title">
+    <div class="section-lead">
+      <p class="eyebrow">Further reading</p>
+      <h2 id="design-title">Storage and <br /><em>proposed work.</em></h2>
+    </div>
+    <div class="resource-list">
+      <a href="https://github.com/Spaceghost/writ/blob/master/writfs/README.md"
+        ><span
+          ><strong>WritFS private staging</strong
+          ><small
+            >Read-only Btrfs snapshots, ZFS filesystem clones and zvol block-volume clones</small
+          ></span
+        ><span aria-hidden="true">↗</span></a
+      ><a href="https://github.com/Spaceghost/writ/blob/master/docs/FEATURES.md"
+        ><span
+          ><strong>Proposed data workflows</strong
+          ><small
+            >Locality-aware execution, controlled disclosure and scoped comparison</small
+          ></span
+        ><span aria-hidden="true">↗</span></a
+      ><a href="https://github.com/Spaceghost/writ/blob/master/openspec/FEATURE-ACCEPTANCE.md"
+        ><span
+          ><strong>Acceptance by feature</strong
+          ><small>Contracts, required demonstrations and remaining work</small></span
+        ><span aria-hidden="true">↗</span></a
+      >
+    </div>
+  </section>
+</div>

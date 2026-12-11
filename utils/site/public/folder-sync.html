@@ -1,0 +1,148 @@
+<div class="wrap">
+  <header class="page-intro">
+    <p class="eyebrow">Windows folder sync · Current source</p>
+    <h1>Independent files. <br /><em>Shared checkpoints.</em></h1>
+    <p>
+      Two clients can edit siblings in the same S3-backed folder at the same time. Each file gets an
+      immutable revision. A whole-folder checkpoint gathers them into the next snapshot.
+    </p>
+    <a
+      class="text-link"
+      href="https://github.com/Spaceghost/writ/blob/3fdd3021309845178e6154c7b7005470fffb741d/contrib/native-hosts/windows/directory-sync/README.md"
+      >Source and format guide <span aria-hidden="true">↗</span></a
+    >
+  </header>
+  <figure class="path-figure">
+    <figcaption>
+      <strong>Two edits from one checkpoint</strong
+      ><span>Example paths and successor revisions</span>
+    </figcaption>
+    <div class="paths">
+      <div class="path-lanes">
+        <div><small>Writer A</small><code>notes.txt</code><span>rev 2</span></div>
+        <div><small>Writer B</small><code>map.txt</code><span>rev 4</span></div>
+      </div>
+      <div class="join" aria-hidden="true"><i></i></div>
+      <div class="path-result">
+        <small>Later</small><strong>Folder checkpoint</strong><span>Includes both revisions</span>
+      </div>
+    </div>
+  </figure>
+  <section class="two-part chapter" aria-labelledby="write-title">
+    <div class="section-lead">
+      <p class="eyebrow">The write path</p>
+      <h2 id="write-title">Where writers <br /><em>coordinate.</em></h2>
+      <p>
+        Ordinary edits write distinct S3 keys and share a read-only generation check. The shared
+        root changes when a generation seals or a new one opens.
+      </p>
+    </div>
+    <dl class="rows">
+      <div>
+        <dt>Write one path</dt>
+        <dd>
+          After its file bytes are confirmed, the writer claims the next revision with a create-only
+          PUT and confirms the generation with a conditional HEAD. Two writers claiming the same
+          successor, including Windows case variants, get one winner.
+        </dd>
+      </div>
+      <div>
+        <dt>Read from the last checkpoint</dt>
+        <dd>
+          A client reads the paged tree, lists the active generation and verifies each revision
+          against its predecessor. SQLite stores the index and work queue on disk. Returning clients
+          can reuse verified cached pages and records.
+        </dd>
+      </div>
+      <div>
+        <dt>Remove a directory</dt>
+        <dd>
+          Removing a live directory seals the generation first. A confirmed first child keeps its
+          parent. A late child cannot acknowledge a write against the retired generation. Another
+          client can finish an interrupted checkpoint.
+        </dd>
+      </div>
+    </dl>
+  </section>
+</div>
+<section class="forest chapter">
+  <div class="wrap">
+    <div class="band-heading">
+      <p class="eyebrow">Recorded tests</p>
+      <h2>Large files and <em>parallel writers.</em></h2>
+    </div>
+    <dl class="stat-grid">
+      <div>
+        <dt>4 GiB <small>+ 17 B</small></dt>
+        <dd>
+          One file uploaded in 513 parts, downloaded and checked end to end against the signed HTTPS
+          fixture.
+        </dd>
+      </div>
+      <div>
+        <dt>262,144</dt>
+        <dd>
+          Paths in the portable disk-index test under a 32 MiB address-space limit on Debian and
+          Bazzite.
+        </dd>
+      </div>
+      <div>
+        <dt>8 <small>clients</small></dt>
+        <dd>
+          64 siblings created with zero shared-root writes. A later checkpoint included every file.
+        </dd>
+      </div>
+    </dl>
+    <div class="link-line">
+      <a
+        href="https://github.com/Spaceghost/writ/blob/3fdd3021309845178e6154c7b7005470fffb741d/verification/file-sizes/README.md"
+        >Large-file record <span aria-hidden="true">↗</span></a
+      ><a
+        href="https://github.com/Spaceghost/writ/blob/3fdd3021309845178e6154c7b7005470fffb741d/verification/directory-journal/README.md"
+        >Parallel publication record <span aria-hidden="true">↗</span></a
+      >
+    </div>
+  </div>
+</section>
+<div class="wrap">
+  <section class="two-part chapter" aria-labelledby="upgrade-title">
+    <div class="section-lead">
+      <p class="eyebrow">Operating the source build</p>
+      <h2 id="upgrade-title">Upgrade a <br /><em>shared prefix.</em></h2>
+      <p>
+        The downloadable tray app uses the earlier format. Coordinate the upgrade across clients
+        sharing a prefix.
+      </p>
+      <a class="text-link" href="/writ/desktop/#scope-title"
+        >Compare the released apps <span aria-hidden="true">→</span></a
+      >
+    </div>
+    <dl class="rows">
+      <div>
+        <dt>Permissions and migration</dt>
+        <dd>
+          Grant read, write and multipart abort permissions for the folder’s objects. Allow bucket
+          listing under <code>&lt;prefix&gt;/edits/</code> so clients can discover revisions.
+          Opening an old manifest leaves it intact. The first
+          edit migrates WRITDIR1–4 to WRITDIR5 using its observed ETag and preserves previous
+          revisions and tombstones.
+        </dd>
+      </div>
+      <div>
+        <dt>Local and remote storage</dt>
+        <dd>
+          File bodies stream in bounded buffers. Reserve local disk for the index, cache, staging
+          and recovery. One desktop provider still visits files serially and writes its complete
+          local baseline after a confirmed file effect. The bucket retains old generations.
+        </dd>
+      </div>
+      <div>
+        <dt>Execution scope</dt>
+        <dd>
+          The Windows catalog and transport probes ran under Wine on Debian. Native Windows
+          acceptance of this revision and live AWS S3 or R2 account coverage remain open.
+        </dd>
+      </div>
+    </dl>
+  </section>
+</div>
