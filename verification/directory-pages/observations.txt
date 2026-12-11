@@ -1,0 +1,38 @@
+Signed HTTPS directory probe
+PASS: read fixture manifest precondition
+PASS: absent head opens an empty catalog
+PASS: first publication creates a readable one-page directory
+PASS: multipart catalog publication returns the completion ETag
+PASS: multipart catalog replacement uses the observed ETag
+PASS: stale multipart completion loses the race
+PASS: create-only multipart completion preserves an existing catalog
+PASS: fresh download preserves every byte of the winning catalog
+PASS: opening the legacy catalog preserves its format and ETag
+PASS: migration invalidates the legacy writer and the empty-bucket precondition
+PASS: legacy reader rejects the 72-byte paged head
+PASS: a fresh client opens the migrated tree and preserves a 64-bit file size
+PASS: one replacement writes one leaf, two branches and a 72-byte head
+records=32768 page_puts=3 head_bytes=72 metadata_bytes=37552
+PASS: stale split and insertion leave the losing client and winning head intact
+PASS: warm client downloads just the changed three pages and sees the tombstone
+PASS: idle warm scan issues one head GET and no metadata writes
+PASS: a damaged local cache entry refetches just that page
+PASS: damaged preexisting page stops a retry before publication
+PASS: failed head PUT rolls back a staged split
+PASS: missing acknowledgment preserves the last confirmed local view
+PASS: reread recovers a committed insertion after its acknowledgment was lost
+PASS: missing immutable page preserves the prior listing
+PASS: corrupt immutable page preserves the prior listing
+PASS: cold client recovers the complete winning directory after splits and a disjoint retry
+PASS: in-flight legacy multipart writer cannot overwrite the migrated head
+
+Debian 13, 32 MiB address space
+records=262144 tree_pages=4161 split_page_puts=7 database_bytes=439091200
+peak_rss_kib=5524
+
+Bazzite 44, 32 MiB address space
+records=262144 tree_pages=4161 split_page_puts=7 database_bytes=439091200
+peak_rss_kib=7960
+
+Full directory provider startup under Wine 10
+ERROR placeholder visibility API required (50)

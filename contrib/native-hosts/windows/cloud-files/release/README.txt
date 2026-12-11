@@ -18,10 +18,15 @@ unfinished multipart uploads. OneDrive account sign-in is not included yet.
 Open folder now opens %USERPROFILE%\Writ Cloud. Add files and nested folders.
 They stay fully available offline. Writ syncs with other Writ clients using
 the same bucket/prefix; it does not mirror arbitrary existing S3 objects.
-Writ streams files and the directory catalog through the endpoint’s single
-or multipart upload API. Writ keeps the folder index and scan queue on disk,
-so the folder can grow beyond available RAM. Leave space for the index,
-staging files and recovery copies on the sync folder's local NTFS volume.
+Writ streams large files through multipart upload. Editing one path updates
+its directory pages and a 72-byte root in S3. The folder index, scan queue and
+verified pages live on disk. Leave space for them, staging files and recovery
+copies on the sync folder's local NTFS volume.
+
+Upgrade all clients sharing a bucket prefix before making your first edit.
+That edit converts an older manifest to pages. Older clients stop syncing
+that prefix after conversion.
+
 Symlinks, junctions, hard links, short-name aliases and ambiguous Windows
 filenames are refused. Large-folder throughput is not
 qualified; scans are serial and polling-based.

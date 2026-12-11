@@ -87,6 +87,7 @@ public:
              " low INTEGER, high INTEGER, digest TEXT, PRIMARY KEY(scope,name)) WITHOUT ROWID;"
              "CREATE TABLE names (key TEXT PRIMARY KEY, kind INTEGER, revision INTEGER, live_parent TEXT) WITHOUT ROWID;"
              "CREATE INDEX children ON names(live_parent) WHERE live_parent IS NOT NULL;"
+             "CREATE TABLE live_pages (digest TEXT PRIMARY KEY) WITHOUT ROWID;"
              "CREATE TABLE work (name TEXT PRIMARY KEY, deferred INTEGER) WITHOUT ROWID;");
     }
     sqlite3* handle() const { return database.get(); }

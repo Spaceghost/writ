@@ -22,10 +22,11 @@ acceptance remain separate next steps.
 
 In current source, a binary file can cross 4 GiB through the local save and
 recovery path or through S3 multipart upload. Both size words and the SHA-256
-survive readback. The folder manifest also streams through multipart upload.
-A 32,768-path catalog survived a competing write and a fresh download. The
-folder index now pages to local disk, including the work queue and folded names.
-[Large-file tests](../verification/file-sizes/README.md) · [Catalog tests and platform coverage](../verification/directory-capacity/README.md) · [Disk-index tests](../verification/directory-index/README.md)
+survive readback. Editing one path in a 32,768-path folder wrote three catalog
+pages and a 72-byte root. A warm client fetched just the changed pages.
+Existing buckets convert on their first publication. The folder index, work
+queue and verified page cache live on local disk.
+[Large-file tests](../verification/file-sizes/README.md) · [Disk-index tests](../verification/directory-index/README.md) · [Paged catalog tests and compatibility](../verification/directory-pages/README.md)
 
 ## A summary without downloading the records
 

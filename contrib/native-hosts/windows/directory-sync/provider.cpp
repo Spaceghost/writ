@@ -1,5 +1,4 @@
-#include "directory.hpp"
-#include "s3.hpp"
+#include "remote_catalog.hpp"
 
 namespace writ_sync {
 inline fs::path home_directory() {
@@ -34,7 +33,7 @@ static void scan(const fs::path& root, Catalog& found) {
 }
 struct Scan {
     Catalog baseline, local, remote, adopted;
-    std::string etag;
+    CatalogHead head;
     bool publication_pending = false;
     explicit Scan(Index& index) : baseline(index, Listing::baseline), local(index, Listing::local),
         remote(index, Listing::remote), adopted(index, Listing::adopted) {}
@@ -45,19 +44,12 @@ class Provider {
     writ::Handle stopped, ownership;
     std::string last_error;
 
+    void remember_remote() const {
+        auto marker = state / L"remote-established";
+        if (!fs::exists(marker)) writ::durable_file(marker, "1", 1);
+    }
     void persist(Catalog& baseline, const std::string& name, const Snapshot& snapshot) {
         update_catalog(baseline, name, snapshot, [&](const Catalog& updated) { write_catalog(state / L"baseline", updated); });
-    }
-    std::string remote(Catalog& catalog, const Catalog& baseline) {
-        Temporary manifest(state);
-        auto response = s3.get_manifest(manifest.handle);
-        if (response.status == 404) {
-            if (!baseline.empty() || fs::exists(state / L"remote-established")) throw writ::Error("Established remote manifest is missing; local files retained", ERROR_FILE_NOT_FOUND);
-            return "";
-        }
-        if (response.status != 200) throw writ::Error("Cannot read the S3 manifest", response.status);
-        decode(manifest.handle, catalog);
-        return response.etag;
     }
     void apply(Catalog& baseline, Monitor& monitor, const std::string& name, const Snapshot& remote_value, Temporary& download) {
         auto target = root / relative_path(name);
@@ -89,7 +81,7 @@ class Provider {
         monitor.snapshot("APPLIED", remote_value); persist(baseline, name, remote_value);
         std::cout << "COMMIT Downloaded " << name << std::endl;
     }
-    void reconcile(const std::string& name, Scan& scan, Namespace& names, Monitor& monitor) {
+    void reconcile(const std::string& name, Scan& scan, Namespace& names, Monitor& monitor, RemoteCatalog& storage) {
         auto target = root / relative_path(name);
         // One validated remote snapshot per scan. Exact conditional publication
         // serializes updates; a competing writer is reconsidered next scan.
@@ -140,21 +132,15 @@ class Provider {
                     if (check.snapshot("REMOTE", local).detail != "ADOPT") throw writ::Error("Existing S3 object checksum mismatch", ERROR_CRC);
                 } else if (upload.status != 200) throw writ::Error("S3 object upload failed", upload.status);
             }
-            std::string published_etag;
-            update_catalog(scan.remote, name, local, [&](const Catalog& candidate) {
-                Temporary manifest(state);
-                auto size = encode(manifest.handle, candidate);
-                scan.publication_pending = true;
-                auto written = s3.put_manifest(manifest.handle, size, scan.etag);
-                if (written.status != 200) throw writ::Error("Remote changed or S3 manifest publication failed; local files retained", written.status);
-                published_etag = std::move(written.etag);
-            });
+            scan.publication_pending = true;
+            auto published = storage.publish(scan.remote, scan.head, name, local);
             // S3 has committed. Any later failure must refetch before another
             // publication, even if the durable baseline could not be updated.
+            if (scan.head.etag.empty()) remember_remote();
             monitor.snapshot("PUBLISHED", local);
             names.record("SET", name, local);
             persist(scan.baseline, name, local);
-            scan.etag = std::move(published_etag);
+            scan.head = std::move(published);
             scan.publication_pending = false;
             std::cout << "COMMIT Uploaded " << name << std::endl;
         } else if (decision.detail == "DOWNLOAD") {
@@ -221,11 +207,13 @@ public:
                 }
                 index.transaction([&] { scan(root, listings.local); });
                 Namespace(package, index).validate(listings.local);
-                listings.etag = remote(listings.remote, listings.baseline);
+                RemoteCatalog storage(s3, index, scratch.file);
+                listings.head = storage.read(listings.remote);
+                if (listings.head.etag.empty() && (!listings.baseline.empty() || fs::exists(state / L"remote-established")))
+                    throw writ::Error("Established remote manifest is missing; local files retained", ERROR_FILE_NOT_FOUND);
                 Namespace names(package, index);
                 names.validate(listings.remote);
-                if (!listings.etag.empty() && !fs::exists(state / L"remote-established"))
-                    writ::durable_file(state / L"remote-established", "1", 1);
+                if (!listings.head.etag.empty()) remember_remote();
                 plan_paths(index);
                 std::optional<Monitor> monitor;
                 bool stopping = false;
@@ -233,7 +221,7 @@ public:
                     if (WaitForSingleObject(stopped, 0) == WAIT_OBJECT_0) { stopping = true; return false; }
                     try {
                         if (!monitor) monitor.emplace(package);
-                        reconcile(name, listings, names, *monitor);
+                        reconcile(name, listings, names, *monitor, storage);
                     } catch (const writ::Error& error) {
                         monitor.reset();
                         failed = true; std::string message = "ERROR " + name + ": " + error.what() + " (" + std::to_string(error.code) + ")";
@@ -244,6 +232,7 @@ public:
                     return true;
                 });
                 persist_adoptions(state / L"baseline", listings.baseline, listings.adopted);
+                storage.prune();
                 if (stopping) return 0;
                 if (!failed) { last_error.clear(); std::cout << "SYNCED Folder scan complete" << std::endl; }
             } catch (const std::exception& error) {

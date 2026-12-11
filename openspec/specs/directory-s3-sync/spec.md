@@ -53,6 +53,22 @@ including replacement saves and target recreation, and retain recovery bytes.
 - **THEN** the downloaded replacement does not overwrite that new target
 - **AND** the race is reported with both versions retained.
 
+#### Scenario: Two clients publish from one catalog root
+
+- **WHEN** two clients change paths after reading the same remote root
+- **THEN** each stages immutable pages for its changed leaf and ancestor branches
+- **AND** splits SHALL add pages as needed and preserve unrelated subtrees
+- **AND** only the writer whose head PUT satisfies the observed ETag SHALL commit
+- **AND** the losing client SHALL retain its local edit and reread the winning root before retrying.
+
+#### Scenario: Upgrade a legacy manifest
+
+- **WHEN** a client opens an existing WRITDIR1, WRITDIR2 or WRITDIR3 manifest
+- **THEN** opening it SHALL leave the remote format intact
+- **AND** the first publication SHALL pack the existing records and the admitted change into pages
+- **AND** the format switch SHALL require the legacy manifest's exact ETag
+- **AND** the paged head SHALL be distinguishable from every legacy format.
+
 ### Requirement: DSS-004 Native connection and directory capacity
 
 The app SHALL provide S3 endpoint/bucket/prefix/region settings and store secret
@@ -69,10 +85,11 @@ retain data and produce visible errors.
 #### Scenario: A manifest grows with the folder
 
 - **WHEN** a folder grows beyond 2,048 tracked paths or its catalog exceeds 4 MiB
-- **THEN** local and remote catalog I/O SHALL stream the records within filesystem and S3 capacity
+- **THEN** the provider SHALL stream local records and page the remote directory within filesystem and S3 capacity
 - **AND** namespace validation SHALL retain exact folded identities, live parent relationships and revision checks
-- **AND** a multipart manifest replacement SHALL require the observed ETag at completion
-- **AND** a lost comparison SHALL preserve the winning manifest.
+- **AND** a fresh client SHALL fetch the pages reachable from the current head and verify their digests and ordering before file effects
+- **AND** a returning client SHALL reuse verified cached pages and retrieve missing pages by digest
+- **AND** an unavailable or damaged page with no verified local copy SHALL halt the import and preserve the previous listing.
 
 #### Scenario: The directory index exceeds available memory
 

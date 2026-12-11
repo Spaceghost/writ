@@ -171,8 +171,8 @@ try {
     Assert ($LASTEXITCODE -eq 0) 'A manifest larger than process memory round-trips through the disk index'
     & $catalogProbe --namespace $PackageDir
     Assert ($LASTEXITCODE -eq 0) 'Packaged namespace monitor validates a large listing'
-    & $catalogProbe --catalog-s3 $endpoint
-    Assert ($LASTEXITCODE -eq 0) 'Large signed catalogs publish, reject a stale writer and survive a fresh download'
+    & $catalogProbe --catalog-s3 $endpoint $fixture
+    Assert ($LASTEXITCODE -eq 0) 'Legacy catalogs migrate and signed incremental edits preserve concurrent changes'
     Write-Host 'PASS: native directory and S3 protocol acceptance complete; actual Cloudflare R2 account test is separate.'
 } finally {
     if ($server -and -not $server.HasExited) { $server.Kill($true); $server.WaitForExit() }

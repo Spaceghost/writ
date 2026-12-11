@@ -126,8 +126,9 @@ def main():
                     size -= len(block)
             return digest.hexdigest()
 
-        def download(self, target, is_manifest):
-            if not target.exists():
+        def download(self, target, is_content):
+            is_page = self.resource.startswith(PREFIX + "catalog/")
+            if not target.exists() or is_page and (directory / "missing-page").exists():
                 return self.reply(404)
             with target.open("rb") as source:
                 etag = '"' + file_sha256(source) + '"'
@@ -135,7 +136,8 @@ def main():
                     return self.reply(304, etag=etag)
                 source.seek(0)
                 size = os.fstat(source.fileno()).st_size
-                corrupt = not is_manifest and (directory / "corrupt").exists()
+                corrupt = ((is_content and (directory / "corrupt").exists()) or
+                           (is_page and (directory / "corrupt-page").exists()))
                 if corrupt and not size:
                     return self.reply(200, b"x", etag)
                 self.send_response(200)
@@ -169,10 +171,18 @@ def main():
             status = self.precondition(target, is_manifest, names)
             if status != 200:
                 return self.reply(status)
-            if not is_manifest and self.resource != PREFIX + "objects/" + payload:
+            if not is_manifest and self.resource.rsplit("/", 1)[1] != payload:
                 return self.reply(400)
             stage.replace(target)
+            if is_manifest and (directory / "omit-head-etag").exists():
+                return self.reply(200)
             return self.reply(200, etag='"' + payload + '"')
+
+        def trace_metadata(self, size):
+            trace = directory / "metadata-trace"
+            if trace.exists():
+                with trace.open("a") as out:
+                    print(self.command, self.resource[len(PREFIX):], size, file=out)
 
         def accepted(self):
             nonlocal verified
@@ -255,7 +265,9 @@ def main():
             if len(fields) != len(pairs) or not self.resource.startswith(PREFIX):
                 return self.reply(400)
             is_manifest = self.resource == PREFIX + "manifest.writ"
-            if not is_manifest and not re.fullmatch(PREFIX + r"objects/[0-9a-f]{64}", self.resource):
+            is_content = self.resource.startswith(PREFIX + "objects/")
+            is_page = self.resource.startswith(PREFIX + "catalog/")
+            if not is_manifest and not re.fullmatch(PREFIX + r"(?:catalog|objects)/[0-9a-f]{64}", self.resource):
                 return self.reply(400)
             try:
                 size = self.length(MAXIMUM_COMPLETION_XML if self.command == "POST" else MAXIMUM_PART)
@@ -272,11 +284,13 @@ def main():
             if self.command == "GET":
                 if fields:
                     return self.reply(400)
-                if not is_manifest:
+                if is_content:
                     self.barrier("hold-get")
                 with lock:
                     self.accepted()
-                    return self.download(target, is_manifest)
+                    if is_page or is_manifest:
+                        self.trace_metadata(target.stat().st_size if target.exists() else 0)
+                    return self.download(target, is_content)
             with tempfile.TemporaryDirectory(dir=directory) as temporary:
                 stage = Path(temporary) / "upload"
                 if self.stage(stage, size) != payload:
@@ -285,6 +299,10 @@ def main():
                     self.barrier("hold-put")
                 with lock:
                     self.accepted()
+                    if is_page and fields:
+                        return self.reply(400)
+                    if is_page or is_manifest:
+                        self.trace_metadata(size)
                     if fields:
                         return self.multipart(fields, target, stage, is_manifest, names, payload)
                     if self.command != "PUT":

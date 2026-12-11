@@ -221,8 +221,20 @@ public:
         if (result.status == 200) require_etag(result.etag);
         return result;
     }
-    HttpResult put_manifest(HANDLE file, uint64_t size, const std::string& etag) {
+    // The migration probe uses the previous client's conditional multipart write.
+    HttpResult put_legacy_manifest(HANDLE file, uint64_t size, const std::string& etag) {
         auto result = upload("manifest.writ", file, size, etag, {});
+        if (result.status == 200) require_etag(result.etag);
+        return result;
+    }
+    HttpResult get_page(const std::string& digest, HANDLE target, uint64_t bound) {
+        return download("catalog/" + digest, target, bound);
+    }
+    HttpResult create_page(const std::string& digest, const std::string& bytes) {
+        return put_metadata("catalog/" + digest, bytes, {});
+    }
+    HttpResult put_root(const std::string& digest, const std::string& etag) {
+        auto result = put_metadata("manifest.writ", "WRITDIR4" + digest, etag);
         if (result.status == 200) require_etag(result.etag);
         return result;
     }
@@ -233,6 +245,14 @@ public:
         return upload("objects/" + hash, file, size, {}, hash);
     }
 private:
+    HttpResult put_metadata(const std::string& key, const std::string& bytes, const std::string& etag) {
+        Bytes body(bytes.begin(), bytes.end());
+        Request options;
+        options.body = &body;
+        options.create_only = etag.empty();
+        options.condition = etag;
+        return request("PUT", key, options);
+    }
     HttpResult download(const std::string& key, HANDLE file, uint64_t bound) {
         Request options;
         options.download = file;

@@ -1,6 +1,6 @@
 // Native framing, transport and OS exclusion checks.
-#include "directory.hpp"
-#include "s3.hpp"
+#include "remote_catalog.hpp"
+#include <fstream>
 #include "../../public_meta.hpp"
 #include <thread>
 #include <psapi.h>
@@ -16,7 +16,10 @@ static std::string read(const fs::path& path) {
 struct ProbeDirectory {
     fs::path path = fs::temp_directory_path() / ("writ-index-" + writ::nonce());
     ProbeDirectory() { writ::check(CreateDirectoryW(path.c_str(), nullptr), "Create private probe directory"); }
-    ~ProbeDirectory() { DeleteFileW((path / L"scan-index.owner").c_str()); RemoveDirectoryW(path.c_str()); }
+    ~ProbeDirectory() {
+        std::error_code ignored;
+        fs::remove_all(path, ignored);
+    }
 };
 
 static std::string catalog_path(unsigned number) { return std::string(195, 'a') + std::to_string(number); }
@@ -195,26 +198,175 @@ static void check_disk_index(Index& index, const fs::path& database, const fs::p
               << " peak_working_set_bytes=" << memory.PeakWorkingSetSize << std::endl;
     require(memory.PeakWorkingSetSize && bytes > memory.PeakWorkingSetSize, "the manifest alone exceeds the peak working set");
 }
+// These flags belong to the disposable HTTPS fixture. CREATE_NEW prevents
+// the probe from changing a preexisting flag or another test's request trace.
+struct FixtureFlag {
+    fs::path path;
+    FixtureFlag(const fs::path& fixture, const char* name) : path(fixture / name) {
+        writ::durable_file(path, "", 0);
+    }
+    ~FixtureFlag() { DeleteFileW(path.c_str()); }
+};
+struct PageTraffic {
+    struct Requests { unsigned gets = 0, puts = 0; };
+    Requests pages, root;
+    uint64_t written = 0;
+    explicit PageTraffic(const FixtureFlag& trace) {
+        std::ifstream input(trace.path);
+        std::string method, key;
+        uint64_t size;
+        while (input >> method >> key >> size) {
+            bool head = key == "manifest.writ";
+            if (head && size != 72) throw std::runtime_error("Unexpected root size");
+            if (!head && key.rfind("catalog/", 0) != 0) throw std::runtime_error("Unexpected metadata key");
+            auto& requests = head ? root : pages;
+            if (method == "PUT") { ++requests.puts; written += size; }
+            else if (method == "GET") ++requests.gets;
+            else throw std::runtime_error("Unexpected metadata request");
+        }
+        if (!input.eof()) throw std::runtime_error("Cannot read metadata trace");
+    }
+};
+template<class Action> static bool refused(DWORD status, Action attempt) {
+    try { attempt(); } catch (const writ::Error& error) { return error.code == status; }
+    return false;
+}
+static void check_paged_s3(S3& storage, Catalog& local, const fs::path& database,
+                           const std::string& legacy_etag, const fs::path& fixture) {
+    RemoteCatalog writer(storage, local.index, database);
+    auto legacy = writer.read(local);
+    require(legacy.root.empty() && legacy.etag == legacy_etag, "opening the legacy catalog preserves its format and ETag");
+    const Snapshot wide{1, 3, (uint64_t{1} << 32) + 17, empty_hash()};
+    auto first = writer.publish(local, legacy, catalog_path(0), wide);
+    require(catalog_digest(first.root) && storage.put_root(first.root, legacy.etag).status == 412 &&
+            storage.put_root(first.root, {}).status == 412, "migration invalidates the legacy writer and the empty-bucket precondition");
+    Temporary head(database.parent_path());
+    auto migrated = storage.get_manifest(head.handle);
+    bool legacy_rejected = refused(ERROR_INVALID_DATA, [&] { decode(head.handle, local); });
+    require(migrated.bytes == 72 && migrated.etag == first.etag && legacy_rejected, "legacy reader rejects the 72-byte paged head");
+
+    ProbeDirectory second_state;
+    IndexFiles second_files(second_state.path);
+    Index second_db(second_files.file);
+    Catalog copy(second_db, Listing::remote);
+    RemoteCatalog reader(storage, second_db, second_files.file);
+    auto observed = reader.read(copy);
+    require(copy.dimensions().count == 32768 && copy.get(catalog_path(0)).size == wide.size &&
+            observed.root == first.root, "a fresh client opens the migrated tree and preserves a 64-bit file size");
+
+    const auto changed = catalog_path(12345);
+    const Snapshot tombstone{0, 2, 0, empty_hash()};
+    CatalogHead winner;
+    {
+        FixtureFlag trace(fixture, "metadata-trace");
+        winner = writer.publish(local, first, changed, tombstone);
+        PageTraffic requests(trace);
+        require(requests.pages.puts == 3 && requests.root.puts == 1 && !requests.pages.gets && !requests.root.gets,
+                "one replacement writes one leaf, two branches and a 72-byte head");
+        std::cout << "records=32768 page_puts=" << requests.pages.puts << " head_bytes=72 metadata_bytes=" << requests.written << std::endl;
+    }
+    const auto inserted = std::string("0-first");
+    const Snapshot created{2, 1, 0, empty_hash()};
+    require(refused(412, [&] { reader.publish(copy, observed, inserted, created); }) &&
+            copy.get(inserted).version == 0, "stale split and insertion leave the losing client and winning head intact");
+    {
+        FixtureFlag trace(fixture, "metadata-trace");
+        observed = reader.read(copy);
+        auto value = copy.get(changed);
+        PageTraffic requests(trace);
+        require(observed.root == winner.root && value.kind == 0 && value.version == 2 &&
+                requests.root.gets == 1 && requests.pages.gets == 3 && !requests.pages.puts && !requests.root.puts,
+                "warm client downloads just the changed three pages and sees the tombstone");
+    }
+    {
+        FixtureFlag trace(fixture, "metadata-trace");
+        observed = reader.read(copy);
+        PageTraffic requests(trace);
+        require(requests.root.gets == 1 && !requests.pages.gets && !requests.root.puts && !requests.pages.puts,
+                "idle warm scan issues one head GET and no metadata writes");
+    }
+    {
+        auto cached_root = fs::path(second_files.file).replace_extension(L".pages") / observed.root;
+        writ::atomic_file(cached_root, "damaged", 7);
+        FixtureFlag trace(fixture, "metadata-trace");
+        auto repaired = reader.read(copy);
+        PageTraffic requests(trace);
+        require(repaired.root == observed.root && requests.root.gets == 1 && requests.pages.gets == 1 && !requests.pages.puts && !requests.root.puts,
+                "a damaged local cache entry refetches just that page");
+    }
+    // The stale attempt staged immutable split pages. A retry must verify a
+    // preexisting page from S3, even when the local cache already has it.
+    {
+        FixtureFlag corrupt(fixture, "corrupt-page");
+        require(refused(ERROR_CRC, [&] { reader.publish(copy, observed, inserted, created); }) &&
+                copy.get(inserted).version == 0, "damaged preexisting page stops a retry before publication");
+    }
+    {
+        FixtureFlag fail(fixture, "fail-write");
+        require(refused(503, [&] { reader.publish(copy, observed, inserted, created); }) &&
+                copy.get(inserted).version == 0, "failed head PUT rolls back a staged split");
+    }
+    {
+        FixtureFlag lost_ack(fixture, "omit-head-etag");
+        require(refused(ERROR_INVALID_DATA, [&] { reader.publish(copy, observed, inserted, created); }) &&
+                copy.get(inserted).version == 0, "missing acknowledgment preserves the last confirmed local view");
+    }
+    auto retried = reader.read(copy);
+    require(retried.root != observed.root && copy.get(inserted).kind == 2 && copy.get(changed).version == 2,
+            "reread recovers a committed insertion after its acknowledgment was lost");
+    reader.prune();
+    // Force cold reads through the independent endpoint, and check rollback
+    // against the original view after each incomplete import.
+    ProbeDirectory cold_state;
+    IndexFiles cold_files(cold_state.path);
+    Index cold_db(cold_files.file);
+    Catalog cold(cold_db, Listing::remote);
+    RemoteCatalog fresh(storage, cold_db, cold_files.file);
+    cold.put("prior", created);
+    {
+        FixtureFlag missing(fixture, "missing-page");
+        require(refused(404, [&] { fresh.read(cold); }) && cold.get("prior").kind == 2, "missing immutable page preserves the prior listing");
+    }
+    {
+        FixtureFlag corrupt(fixture, "corrupt-page");
+        require(refused(ERROR_CRC, [&] { fresh.read(cold); }) && cold.get("prior").kind == 2, "corrupt immutable page preserves the prior listing");
+    }
+    auto final = fresh.read(cold);
+    Temporary expected(second_state.path), actual(cold_state.path);
+    auto size = encode(expected.handle, copy);
+    require(encode(actual.handle, cold) == size && writ::file_digest(expected.handle, 0, size) == writ::file_digest(actual.handle, 0, size) &&
+            final.root == retried.root && cold.dimensions().count == 32769 && cold.get(inserted).kind == 2 && cold.get(changed).version == 2,
+            "cold client recovers the complete winning directory after splits and a disjoint retry");
+}
 // Exercise the signed production transport against the smoke suite's disposable
 // loopback fixture. Reuse its existing Credential Manager and TLS setup.
-static void check_catalog_s3(Index& index, const std::string& endpoint) {
+static void check_catalog_s3(Index& index, const fs::path& database, const std::string& endpoint, const fs::path& fixture) {
     if (endpoint.rfind("https://localhost:", 0) != 0) throw writ::Error("Loopback fixture required", ERROR_INVALID_PARAMETER);
     S3 storage(Connection{endpoint, "writ-test", "writ", "auto"});
     Temporary previous(fs::temp_directory_path());
     auto observed = storage.get_manifest(previous.handle);
     require(observed.status == 404 || (observed.status == 200 && !observed.etag.empty()), "read fixture manifest precondition");
+    if (observed.status == 404) {
+        Catalog fresh(index, Listing::local);
+        RemoteCatalog writer(storage, index, database);
+        auto head = writer.read(fresh);
+        require(head.etag.empty() && fresh.empty(), "absent head opens an empty catalog");
+        auto created = writer.publish(fresh, head, "first", {2, 1, 0, empty_hash()});
+        require(writer.read(fresh).root == created.root && fresh.get("first").kind == 2, "first publication creates a readable one-page directory");
+        observed.etag = created.etag;
+    }
     Catalog entries(index, Listing::adopted); large_catalog(entries);
     Temporary first(fs::temp_directory_path());
     auto length = encode(first.handle, entries);
-    auto published = storage.put_manifest(first.handle, length, observed.etag);
+    auto published = storage.put_legacy_manifest(first.handle, length, observed.etag);
     require(published.status == 200 && !published.etag.empty(), "multipart catalog publication returns the completion ETag");
     entries.put(catalog_path(0), {1, 2, 0, empty_hash()});
     Temporary second(fs::temp_directory_path());
     auto updated_length = encode(second.handle, entries);
-    auto updated = storage.put_manifest(second.handle, updated_length, published.etag);
+    auto updated = storage.put_legacy_manifest(second.handle, updated_length, published.etag);
     require(updated.status == 200 && updated.etag != published.etag, "multipart catalog replacement uses the observed ETag");
-    require(storage.put_manifest(first.handle, length, published.etag).status == 412, "stale multipart completion loses the race");
-    require(storage.put_manifest(first.handle, length, "").status == 412, "create-only multipart completion preserves an existing catalog");
+    require(storage.put_legacy_manifest(first.handle, length, published.etag).status == 412, "stale multipart completion loses the race");
+    require(storage.put_legacy_manifest(first.handle, length, "").status == 412, "create-only multipart completion preserves an existing catalog");
     Temporary downloaded(fs::temp_directory_path());
     auto received = storage.get_manifest(downloaded.handle);
     Catalog actual(index, Listing::remote); decode(downloaded.handle, actual);
@@ -222,6 +374,11 @@ static void check_catalog_s3(Index& index, const std::string& endpoint) {
             actual.dimensions().count == entries.dimensions().count && actual.get(catalog_path(0)).version == 2 &&
             writ::file_digest(downloaded.handle, 0, received.bytes) == writ::file_digest(second.handle, 0, updated_length),
             "fresh download preserves every byte of the winning catalog");
+    if (!fixture.empty()) {
+        check_paged_s3(storage, actual, database, updated.etag, fixture);
+        require(storage.put_legacy_manifest(second.handle, updated_length, updated.etag).status == 412,
+                "in-flight legacy multipart writer cannot overwrite the migrated head");
+    }
 }
 int wmain(int argc, wchar_t** argv) {
     try {
@@ -233,7 +390,9 @@ int wmain(int argc, wchar_t** argv) {
             check_disk_index(index, files.file, argc == 3 ? fs::path(argv[2]) : fs::path{}); return 0;
         }
         if (argc == 3 && std::wstring(argv[1]) == L"--namespace") { check_namespace(index, argv[2]); return 0; }
-        if (argc == 3 && std::wstring(argv[1]) == L"--catalog-s3") { check_catalog_s3(index, utf8(argv[2])); return 0; }
+        if ((argc == 3 || argc == 4) && std::wstring(argv[1]) == L"--catalog-s3") {
+            check_catalog_s3(index, files.file, utf8(argv[2]), argc == 4 ? fs::path(argv[3]) : fs::path{}); return 0;
+        }
         if (argc != 2) throw writ::Error("Pass a new disposable directory or --formats", ERROR_INVALID_PARAMETER);
         check_index_recovery();
         check_formats(index);
