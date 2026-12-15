@@ -1,0 +1,10 @@
+Drive v2 copy has the exact public CSV bytes of v1.
+A renamed private copy kept its original rule. Restoring v4 after tightening v5 retained both restrictions at v6.
+The two copies retain their original versions in Drive provenance.
+Drive blocked the restored copy before any public destination upload.
+Only eligible public revisions can be listed. The restored v6 item was disabled.
+The named buyer saw the listing without the source folder or the other files.
+The third member had no listing for the directed offer.
+A single purchase moved 12 local test credits. Withdrawal closed the listing.
+The buyer recovered the exact CSV after withdrawal and a restart with Drive disconnected. Offline receipt check passed.
+The offline verifier refused a one-byte change.

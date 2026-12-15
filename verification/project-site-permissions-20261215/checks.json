@@ -1,0 +1,212 @@
+{
+  "checkedAt": "2026-12-15T20:05:25+00:00",
+  "build": {
+    "nodeVersions": [
+      "22.23.4",
+      "26.10.0"
+    ],
+    "testsPassedPerVersion": 16,
+    "identicalModules": true,
+    "openspec": {
+      "version": "1.16.0",
+      "passed": 50
+    },
+    "bendExamples": {
+      "version": "2.0.39",
+      "checks": {
+        "Flow": 4,
+        "Transfer": 4,
+        "Commit": 16
+      }
+    }
+  },
+  "publicAssets": {
+    "time": "2026-12-15T19:42:13.119Z",
+    "GET": 30,
+    "HEAD": 30,
+    "conditionalGET": 30,
+    "redirects": [
+      "/writ",
+      "/writ?from=guide",
+      "/writ/index.html",
+      "/writ/exchange?from=home",
+      "/writ/exchange/index.html",
+      "/writ/desktop",
+      "/writ/policy",
+      "/writ/help",
+      "/writ/evidence",
+      "/writ/folder-sync"
+    ],
+    "sha256Matched": true
+  },
+  "browser": {
+    "playwright": "1.65.0",
+    "platform": "Linux x64",
+    "targets": [
+      "isolated preview",
+      "https://spacegho.st/writ/"
+    ],
+    "engines": {
+      "chromium": "158.0.8127.18",
+      "firefox": "159.0",
+      "webkit": "27.2"
+    },
+    "widths": [
+      320,
+      390,
+      768,
+      800,
+      1024,
+      1440
+    ],
+    "pages": [
+      "",
+      "exchange/",
+      "desktop/",
+      "policy/",
+      "help/",
+      "evidence/",
+      "folder-sync/"
+    ],
+    "passedPerBrowserAndTarget": [
+      "sale permissions, provenance and receipt by keyboard",
+      "file-sale screenshot, zoom and keyboard return",
+      "purchase screenshot, zoom and keyboard return",
+      "bounty screenshot, zoom and keyboard return",
+      "live-feed screenshot, zoom and keyboard return",
+      "four delivery records, sample copy, no extra requests",
+      "five homepage downloads with exact filenames and SHA-256 hashes",
+      "mobile navigation",
+      "custom launch and restart commands, invalid inputs, eight members, local archive rejection, no upload",
+      "local CSV comparison recognizes identical bytes, changed digit and different size without upload",
+      "Drive catalog extract with exact filename and hash",
+      "seven pages at six sizes",
+      "command copy and denial",
+      "three Drive policy outcomes",
+      "direct sale links and offline receipt instructions",
+      "feed deep link",
+      "script-free content, menus, choices and narrow layouts"
+    ],
+    "verifiedSignaturesPerRun": 4,
+    "pageErrors": 0,
+    "thirdPartyRequests": 0,
+    "additionalLocalTests": [
+      "The published archive matched in the browser without an upload.",
+      "Failed visibly on changed sample content.",
+      "Failed visibly on changed sample signature.",
+      "Failed visibly on changed sample price.",
+      "A browser without Ed25519 support reports a hash match only."
+    ]
+  },
+  "accessibility": {
+    "engine": "axe-core 4.14.1",
+    "views": 21,
+    "widths": [
+      360,
+      1440
+    ],
+    "automaticViolations": 0,
+    "manualReview": [
+      "color-contrast"
+    ],
+    "supplementalRenderedTextChecks": 39,
+    "minimumSampledRatio": 6.14,
+    "sampledWidths": [
+      320,
+      360,
+      1440
+    ]
+  },
+  "github": {
+    "pages": 24,
+    "sectionAnchors": 7,
+    "downloads": {
+      "desktop-v0.1.0-preview.4/SHA256SUMS": {
+        "sha256": "6620cc6f6dec3355b54073b4f7bd9673a8db6d96606836d943b492fcef11e003",
+        "bytes": 856
+      },
+      "desktop-v0.1.0-preview.4/Writ-0.1.0-preview.4-linux-x64-portable.tar.gz": {
+        "sha256": "462e75565b394adb30d6cc529cbbd1ba5234172d4e9ef0160c16181108551bf6",
+        "bytes": 49454768
+      },
+      "desktop-v0.1.0-preview.4/Writ-0.1.0-preview.4-linux-x64-setup.run": {
+        "sha256": "72ef3990ee1bc2d082ba21f3fe462d9d759c98c1c4bc6147c46abfcf7740952b",
+        "bytes": 49455310
+      },
+      "desktop-v0.1.0-preview.4/Writ-0.1.0-preview.4-windows-x64-portable.zip": {
+        "sha256": "1e9fa92d9026d8a1b143be2ef25082457877c8047740e18de64e589814c809ec",
+        "bytes": 35385446
+      },
+      "desktop-v0.1.0-preview.4/Writ-0.1.0-preview.4-windows-x64-setup.exe": {
+        "sha256": "6b7814a399de0da6284926ee3db7adeeb0122e7ea1734e5398da4fa8a48e7d88",
+        "bytes": 23992548
+      },
+      "exchange-v0.1.0-pilot.1/SHA256SUMS": {
+        "sha256": "22801d685df64e317d055aa6735c21da59492460e1aedaca85fc2f54a357a18e",
+        "bytes": 622
+      },
+      "exchange-v0.1.0-pilot.1/Writ-Exchange-Field-Guide.pdf": {
+        "sha256": "94185be5bdfcd6c4af7ebaa23236a8aaf6409571d8cac6535795ea5e68c611e7",
+        "bytes": 491216
+      },
+      "exchange-v0.1.0-pilot.1/operator-summary.tsv": {
+        "sha256": "86528d64292715e76466338d4157c70531e0c527ea9e27710e0b981516ab16be",
+        "bytes": 601
+      },
+      "exchange-v0.1.0-pilot.1/writ-exchange-pilot-linux-x64.tar.gz": {
+        "sha256": "428a97d3d69666a8ad96abef7154436b688b0e0f618d2104a48292af99bf0253",
+        "bytes": 44983076
+      },
+      "exchange-v0.1.0-pilot.1/writ-source.tar.gz": {
+        "sha256": "5e6ff487f4bdaf6ee3cb4999379ef006b6f5d0338ad95bd87c309ab49cef6cbb",
+        "bytes": 54153308
+      }
+    },
+    "comparedCSV": true
+  },
+  "linkedSale": {
+    "platform": "Linux x64",
+    "fixture": "Loopback SeaweedFS 4.53",
+    "drive": "desktop-v0.1.0-preview.4/Writ-0.1.0-preview.4-linux-x64-portable.tar.gz",
+    "exchange": "exchange-v0.1.0-pilot.1/writ-exchange-pilot-linux-x64.tar.gz",
+    "members": 3,
+    "sourceVersion": 1,
+    "soldVersion": 2,
+    "credits": 12,
+    "fileBytes": 227,
+    "recovery": "after withdrawal and restart without linked Drive",
+    "receipt": "../../utils/site/examples/download-sizes.writ",
+    "unsignedHistory": "../../utils/site/examples/drive-versions.json"
+  },
+  "freshWorkspace": [
+    "Two accounts, 1,000 credits each",
+    "Personal Drive saved version 1 and published it to Only Analyst.",
+    "After withdrawal, seller balance 1,012 and buyer balance 988.",
+    "Inbox download matched the CSV and verified offline against the workspace key."
+  ],
+  "productionGuide": {
+    "packageSHA256": "428a97d3d69666a8ad96abef7154436b688b0e0f618d2104a48292af99bf0253",
+    "verified": [
+      "CSV and signed sale receipt",
+      "free report and receipt",
+      "two feed updates"
+    ],
+    "rejected": [
+      "one changed CSV byte",
+      "wrong issuer",
+      "receipt with modified price"
+    ]
+  },
+  "replacementDuringCheckout": {
+    "environment": "Fresh personal Drive in the released pilot, Linux x64, Chromium",
+    "observations": [
+      "Two accounts, 1,000 credits each",
+      "Personal Drive saved version 1 and published it to Only Analyst.",
+      "Analyst opened checkout for version 1.",
+      "Publisher replaced the CSV and listed version 2 at the same price.",
+      "The original checkout failed visibly. Both balances stayed at 1,000, with zero deliveries and zero reserved credits.",
+      "After withdrawal, seller balance 1,012 and buyer balance 988.",
+      "A fresh approval bought version 2. The downloaded bytes matched the revision and verified offline."
+    ]
+  }
+}
