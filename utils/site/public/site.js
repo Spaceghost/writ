@@ -1,3 +1,19 @@
+// With scripting disabled, all navigation links remain in the document flow.
+const menu = document.getElementById("menu");
+const primary = document.getElementById("primary");
+function expandMenu(open) {
+  menu.setAttribute("aria-expanded", String(open));
+}
+menu.hidden = false;
+menu.addEventListener("click", () => expandMenu(menu.getAttribute("aria-expanded") !== "true"));
+primary.addEventListener("click", () => expandMenu(false));
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && menu.getAttribute("aria-expanded") === "true") {
+    expandMenu(false);
+    menu.focus();
+  }
+});
+
 // Without scripting, the policy page shows all three outcomes and commands stay selectable.
 const choices = document.querySelector("[data-policy-choices]");
 if (choices) {

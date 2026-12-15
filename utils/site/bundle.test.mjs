@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, createPublicKey, verify } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -40,6 +40,13 @@ test("the packaged Worker serves the advertised bytes for every page, font and i
 test("site navigation resolves with no script, including local fragments", () => {
   for (const [path, html] of pages) {
     assert.doesNotMatch(html, /\{\{\w+\}\}/, path);
+    const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map((match) => match[1]);
+    assert.equal(new Set(ids).size, ids.length, path);
+    assert.equal((html.match(/<h1\b/g) ?? []).length, 1, path);
+    assert.ok(html.includes(`<link rel="canonical" href="${origin}${path}"`));
+    for (const [, name] of html.matchAll(/(?:src|href)="\/writ\/([^"#]+\.[a-z0-9]+)"/g)) {
+      assert.ok(Object.hasOwn(manifest, name), name);
+    }
     for (const [, href] of html.matchAll(/<a\s[^>]*?href="([^"]+)"/g)) {
       const link = new URL(href, origin + path);
       if (link.origin !== origin) continue;
@@ -47,6 +54,90 @@ test("site navigation resolves with no script, including local fragments", () =>
       assert.ok(target, href);
       if (link.hash) assert.ok(target.includes(`id="${link.hash.slice(1)}"`), href);
     }
+  }
+});
+
+test("the pilot and Drive routes stay distinct and link to the pinned public downloads", () => {
+  const files = new Set();
+  const base = "https://github.com/Spaceghost/writ/releases/download/exchange-v0.1.0-pilot.1/";
+  for (const [path, html] of pages) {
+    for (const [, target] of html.matchAll(/href="([^"]+)"/g)) {
+      if (target.startsWith(base)) files.add(target.slice(base.length));
+    }
+    if (path === "/writ/desktop/" || path === "/writ/exchange/") {
+      assert.ok(html.includes(base + "writ-exchange-pilot-linux-x64.tar.gz"));
+      assert.ok(html.includes(base + "SHA256SUMS"));
+      assert.match(html, /[Tt]est payments only/);
+    }
+  }
+  assert.deepEqual(files, new Set([
+    "SHA256SUMS", "Writ-Exchange-Field-Guide.pdf", "writ-source.tar.gz",
+    "writ-exchange-pilot-linux-x64.tar.gz", "bike-stations.csv",
+    "bike-stations.writ", "readings.ndjson", "operator-summary.tsv",
+  ]));
+  const guide = pages.get("/writ/exchange/");
+  assert.match(guide, /cd writ-exchange-pilot\n\.\/writ-exchange-linux-x64\/writ-exchange --demo/);
+  assert.match(guide, /x402 test wallet/);
+  assert.match(guide, /Test invoice/);
+  assert.match(guide, /Local credits/);
+  const response = worker.fetch(new Request(origin + "/writ/exchange?from=site"));
+  assert.equal(response.status, 308);
+  assert.equal(response.headers.get("location"), "/writ/exchange/?from=site");
+});
+
+test("all three cases have readable outcomes and matching frames with no network input", async () => {
+  const html = pages.get("/writ/");
+  for (const [id, count, outcome] of [
+    ["file-sale", 3, "Mara earns 12 credits"],
+    ["bounty", 3, "8 unspent credits return"],
+    ["live-feed", 5, "No third delivery or charge"],
+  ]) {
+    const body = html.split(`<article class="trade" id="${id}"`)[1].split("</article>")[0];
+    assert.ok(body.includes(outcome));
+    assert.equal((body.match(/<li data-action=/g) || []).length, count - 1);
+    for (const [, content] of body.matchAll(/<div class="(?:slip|account)">([\s\S]*?)\n        <\/div>/g)) {
+      assert.equal((content.match(/<p data-scene/g) || []).length, count);
+    }
+    assert.equal(html.split(`href="#${id}"`).length >= 3, true);
+  }
+  assert.doesNotMatch(html, /<form\b|<input\b|<script(?! src=)/);
+  assert.doesNotMatch(await worker.fetch(new Request(origin + "/writ/market.js")).text(), /\b(fetch|WebSocket|sendBeacon|localStorage|XMLHttpRequest)\b/);
+});
+
+test("published key, signatures and hashes match the exact bytes shown to the reader", async () => {
+  const home = pages.get("/writ/");
+  const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
+  const original = async (name, digest) => {
+    const file = await readFile(new URL("./examples/" + name, import.meta.url));
+    assert.equal(sha(file), digest);
+    return file.toString();
+  };
+  const csv = await original("bike-stations.csv", "da04383583bee8be100a162957ff78364ec3a416fe738eebfb7ca510f648bc49");
+  const receipt = await original("bike-stations.writ", "5aa3032ccdddd3d824e2cdeb5b062789e4bdb9595ede0ca16ef9ff10abd5d61c");
+  const history = await original("readings.ndjson", "72c3f4dc09058a91442dc950c2c91ed74e4f4e027c271c7eee9e5562ebb74434");
+  const samples = history.trimEnd().split("\n").map((line) => {
+    const { base64, attestation } = JSON.parse(line);
+    const data = Buffer.from(base64, "base64").toString();
+    assert.ok(home.includes(`<code>${data}</code>`));
+    return [data, attestation];
+  });
+  assert.equal(samples.length, 2);
+  const shown = home.match(/id="sample-bytes">([\s\S]*?)<\/code>/)[1].replace(/<\/?mark[^>]*>/g, "");
+  assert.equal(shown, csv);
+  assert.notEqual(sha(csv), sha(csv.replace("Pier,10", "Pier,11")));
+  const issuer = "95ae1090754b2f88c4ec16902fe0d6bbec43aa3199094b08ae87f85bf7744e9d";
+  for (const [sample, attestation] of [[csv, receipt], ...samples]) {
+    assert.ok(home.includes(`data-receipt="${Buffer.from(attestation).toString("base64")}"`));
+    const [, body, raw, signature] = attestation.match(/^([\s\S]*\n)Ed25519\t([a-f0-9]{64})\t([a-f0-9]{128})\n$/);
+    const bytes = Buffer.from(raw, "hex");
+    assert.equal(sha(bytes), issuer);
+    assert.ok(body.includes(`\nIssuer\t${issuer}\n`));
+    const key = createPublicKey({
+      key: { kty: "OKP", crv: "Ed25519", x: bytes.toString("base64url") },
+      format: "jwk",
+    });
+    assert.ok(verify(null, Buffer.from(body), key, Buffer.from(signature, "hex")));
+    assert.ok(body.endsWith(`\nArtifact\t${Buffer.byteLength(sample)}\t${sha(sample)}\n`));
   }
 });
 

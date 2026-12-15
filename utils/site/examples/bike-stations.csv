@@ -1,0 +1,4 @@
+station,capacity,repair_stand,covered
+Pier,10,yes,no
+Market,12,no,yes
+Orchard,12,yes,yes

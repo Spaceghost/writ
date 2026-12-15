@@ -1,0 +1,14 @@
+WRIT-EXCHANGE-RECEIPT1
+Issuer	95ae1090754b2f88c4ec16902fe0d6bbec43aa3199094b08ae87f85bf7744e9d
+Receipt	20025
+Listing	9	1	Bike station inventory
+Asset	drive	local	bike-stations.csv
+Seller	1	Mara
+Buyer	4	Sol
+Audience	0
+Published	1797314676
+Delivered	1797314683
+Order	single
+Payment	x402	105	test-usd-cents	a592d1cec46f0b3487032e585cb6e47a9feddc487ad375d8543dbf59ce406ef9
+Artifact	89	da04383583bee8be100a162957ff78364ec3a416fe738eebfb7ca510f648bc49
+Ed25519	85c95ff06cf5266c5b949e94e6ebd4c046fd7ff351b5f39a4712825bccab941a	253d858ac246cb2bbf3df848a3e4755b222033cc06ea6867aba305d976318261f9eb429723107960396702097be1fd614dbf49e26227bcbd4501e1cdd765620a

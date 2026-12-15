@@ -1,14 +1,230 @@
+<section class="harbor" id="exchange" aria-labelledby="welcome">
+  <div class="wrap">
+    <div class="overture">
+      <p class="edition"><span class="signal" aria-hidden="true"></span> Writ Exchange <span>Pilot 01</span></p>
+      <h1 id="welcome">A market for <em>live data.</em></h1>
+      <p class="pitch">Sell a file, post a bounty, or share a stream of fresh observations. You choose who can buy and what to charge.</p>
+      <div class="actions">
+        <a class="button" href="#market">Try a trade <span aria-hidden="true">↓</span></a>
+        <a class="text-link" href="/writ/exchange/">Get the pilot <span aria-hidden="true">→</span></a>
+      </div>
+      <p class="disclosure">Local pilot · Test payments only</p>
+    </div>
+  </div>
+
+  <div class="atlas">
+    <img src="/writ/media/harbor.avif" width="1536" height="1024" alt="A winged stone gargoyle looks out over a harbor, a ferry and the sunlit streets below." fetchpriority="high" />
+    <nav aria-label="Explore the sample market">
+      <svg viewBox="0 0 1000 660" preserveAspectRatio="none" class="route" aria-hidden="true">
+        <path d="M302 397 Q435 245 585 286 Q680 357 569 474 Q380 501 302 397" />
+      </svg>
+      <a class="pin station" href="#file-sale" aria-label="Bike stations 12 cr · Try a file sale" data-pin>
+        <span class="beacon"></span><span class="flag">Bike stations <b>12 cr</b></span>
+      </a>
+      <a class="pin request" href="#bounty" aria-label="Parking bounty 20 cr · Try a bounty" data-pin>
+        <span class="beacon"></span><span class="flag">Parking bounty <b>20 cr</b></span>
+      </a>
+      <a class="pin pier" href="#live-feed" aria-label="Dock feed 4 cr · Follow two updates" data-pin>
+        <span class="beacon"></span><span class="flag">Dock feed <b>4 cr</b></span>
+      </a>
+    </nav>
+  </div>
+</section>
+
+<section class="market wrap" id="market" aria-labelledby="market-title">
+  <div class="market-head">
+    <h2 id="market-title">Try a trade</h2>
+    <nav class="switch" aria-label="Sample trades">
+      <a href="#file-sale">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 2.5h9l5 5V21H5zM14 3v5h5M9 12h6m-6 4h4"/></svg>
+        File sale
+      </a>
+      <a href="#bounty">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.5"/><path d="M12 1v5m0 12v5M1 12h5m12 0h5"/></svg>
+        Bounty
+      </a>
+      <a href="#live-feed">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="1.8" fill="currentColor"/><path d="M8 7a6 6 0 0 0 0 10m8-10a6 6 0 0 1 0 10M5 4a10 10 0 0 0 0 16M19 4a10 10 0 0 1 0 16"/></svg>
+        Live feed
+      </a>
+    </nav>
+  </div>
+  <div class="workbench">
+    <article class="trade" id="file-sale" aria-labelledby="file-title">
+      <div class="narrative">
+        <p class="folio">01 / File sale</p>
+        <h3 id="file-title">Bike station inventory</h3>
+        <ol>
+          <li data-action="List for 12 credits">Mara counted bike docks at three public stations. She saved the list in Drive. Offer this version to everyone in her market.</li>
+          <li data-action="Buy for 12 credits">Theo runs a bike shop. He wants to tell riders where to find a covered dock. Buy Mara’s CSV with Theo’s credits.</li>
+          <li>Theo gets a signed copy in his inbox. Mara earns 12 credits. If she takes the listing down, Theo keeps his copy.</li>
+        </ol>
+        <div class="cue" hidden>
+          <button type="button" class="button"></button>
+          <a href="#bounty">Try a bounty <span aria-hidden="true">→</span></a>
+        </div>
+      </div>
+      <div class="artifact directory">
+        <div class="artifact-head">
+          <svg class="bike" viewBox="0 0 72 42" aria-hidden="true">
+            <circle cx="14" cy="28" r="12"/><circle cx="58" cy="28" r="12"/>
+            <path d="M14 28 26 10h23L33 28H14m19 0L22 4m-6 0h12m30 24L46 3h10q6 1 2 7"/>
+          </svg>
+          <div><b>bike-stations.csv</b><small>Version 1 · 89 bytes</small></div>
+        </div>
+        <table aria-label="Bike station inventory preview">
+          <thead><tr><th>Station</th><th>Docks</th><th>Repair stand</th><th>Covered</th></tr></thead>
+          <tbody>
+            <tr><th>Pier</th><td>10</td><td>Yes</td><td>No</td></tr>
+            <tr><th>Market</th><td>12</td><td>No</td><td>Yes</td></tr>
+            <tr><th>Orchard</th><td>12</td><td>Yes</td><td>Yes</td></tr>
+          </tbody>
+        </table>
+        <div class="slip">
+          <p data-scene hidden>Mara’s Drive <b>Ready to list</b></p>
+          <p data-scene hidden>12 credits <a href="/writ/exchange/#payments">Other ways to pay →</a></p>
+          <p data-scene>Theo’s inbox <a href="{{pilotAssets}}/bike-stations.csv">Download CSV ↓</a></p>
+        </div>
+      </div>
+    </article>
+
+    <article class="trade" id="bounty" aria-labelledby="bounty-title">
+      <div class="narrative">
+        <p class="folio">02 / Bounty</p>
+        <h3 id="bounty-title">Where can I park a bike?</h3>
+        <ol>
+          <li data-action="Reserve 20 credits">Inez needs covered parking for a group ride. She can spend up to 20 credits. Put that budget aside and ask the market.</li>
+          <li data-action="Award 12 credits">Mara offers her station directory for 12 credits. It includes capacity and shelter at each stop. Inez decides if the answer is worth buying.</li>
+          <li>Inez receives the file and 8 unspent credits return to her balance. Mara earns 12 credits for the answer.</li>
+        </ol>
+        <div class="cue" hidden>
+          <button type="button" class="button"></button>
+          <a href="#live-feed">Try a feed <span aria-hidden="true">→</span></a>
+        </div>
+      </div>
+      <div class="artifact ledger">
+        <div class="artifact-head"><span class="initial" aria-hidden="true">I</span><div><b>Inez’s request</b><small>Bike parking · 20-credit budget</small></div></div>
+        <div class="account">
+          <div class="allocation" aria-hidden="true"><span></span><span></span></div>
+          <p data-scene hidden>Available to reserve <b>20 credits</b></p>
+          <p data-scene hidden>Mara’s offer <b>12 of 20 credits</b></p>
+          <p data-scene>Paid to Mara <b>12 credits</b></p>
+        </div>
+        <div class="slip">
+          <p data-scene hidden>Draft bounty <b>No funds held</b></p>
+          <p data-scene hidden>1 reply <b>20 credits held</b></p>
+          <p data-scene>Returned to Inez <b>8 credits</b></p>
+        </div>
+      </div>
+    </article>
+
+    <article class="trade" id="live-feed" aria-labelledby="feed-title">
+      <div class="narrative">
+        <p class="folio">03 / Live feed</p>
+        <h3 id="feed-title">Cedar Street bike docks</h3>
+        <ol>
+          <li data-action="Follow for 2 updates">Theo wants a fresh count at the pier. Follow Mara’s next two readings for 4 credits each. The order stops after two updates or 24 hours.</li>
+          <li data-action="Post reading 1">Theo has spent nothing yet. Switch sides and send Mara’s first count of the bikes and empty docks at the pier.</li>
+          <li data-action="Post reading 2">Five bikes and five empty docks. Theo’s first copy has arrived. The order works even if he closes his tab. Mara earns 4 credits.</li>
+          <li data-action="Try a third reading">Six bikes and four empty docks. The second delivery brings the total to 8 credits. See what happens when Mara posts again.</li>
+          <li>Four bikes and six empty docks. Mara’s new reading is available, but Theo’s order has ended. No third delivery or charge.</li>
+        </ol>
+        <div class="cue" hidden>
+          <button type="button" class="button"></button>
+          <button type="button" class="play" hidden>Play feed</button>
+          <a href="#receipt">Check a receipt <span aria-hidden="true">↓</span></a>
+        </div>
+      </div>
+      <div class="artifact counter">
+        <div class="artifact-head"><span class="feed-mark" aria-hidden="true"></span><div><b>Pier station</b><small>10 docks · 4 credits per update</small></div></div>
+        <div class="account">
+          <div class="docks" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+          <p data-scene hidden>Future updates <b>2 requested</b></p>
+          <p data-scene hidden>Waiting for Mara <b>0 of 2</b></p>
+          <p data-scene hidden>5 bikes · 5 empty <b>1 of 2</b></p>
+          <p data-scene hidden>6 bikes · 4 empty <b>2 of 2</b></p>
+          <p data-scene>4 bikes · 6 empty <b>Order ended</b></p>
+        </div>
+        <div class="slip">
+          <p data-scene hidden>Maximum spend <b>8 credits</b></p>
+          <p data-scene hidden>Theo has paid <b>0 credits</b></p>
+          <p data-scene hidden>Theo has paid <b>4 credits</b></p>
+          <p data-scene hidden>Theo has paid <b>8 credits</b></p>
+          <p data-scene>Theo has paid <b>Still 8 credits</b></p>
+        </div>
+        <details class="history">
+          <summary>Inspect the two signed readings</summary>
+          <p>From Theo’s inbox in the sample market. Each line gives the station, bikes and empty docks.</p>
+          <ol>
+            {{signedReadings}}
+          </ol>
+          <a href="{{pilotAssets}}/readings.ndjson">Get the original NDJSON ↓</a>
+        </details>
+      </div>
+    </article>
+  </div>
+  <p class="caption">Fictional data from the <a href="{{pilotRun}}">four-person pilot</a>. These steps replay the example in your browser.</p>
+</section>
+
+<section class="proof-band" id="receipt" aria-labelledby="proof-title">
+  <div class="wrap lab">
+    <div class="lab-copy">
+      <p class="folio">From a completed pilot</p>
+      <h2 id="proof-title">What if <em>one digit changes?</em></h2>
+      <p>Sol paid Mara 1.05 test USD with the x402 wallet. This is the file Sol received and the receipt signed by the local market.</p>
+      <p id="experiment" hidden>Change the pier’s capacity from 10 to 11. Your browser compares the file to the signed receipt. Everything stays on this page.</p>
+      <div class="actions">
+        <button type="button" id="change-byte" class="button" hidden>Change one digit</button>
+        <a class="text-link" href="/writ/exchange/#verify">Check it offline <span aria-hidden="true">→</span></a>
+      </div>
+    </div>
+    <div class="ticket" data-receipt="{{signedFile}}">
+      <div class="ticket-head">
+        <b>Receipt № 20025</b><span>1.05 test USD</span>
+      </div>
+      <div class="payload">
+        <pre><code id="sample-bytes">{{csv}}</code></pre>
+      </div>
+      <p class="verdict" role="status" aria-atomic="true">Compare the signed receipt with the original file in the pilot kit.</p>
+      <details>
+        <summary>See the evidence</summary>
+        <p id="signature"></p>
+        <div id="hashes" hidden>
+          <p>SHA-256 in the receipt <code id="file-hash"></code></p>
+          <p>SHA-256 of the displayed CSV <code id="shown-hash"></code></p>
+        </div>
+        <p>Both the file and public key come from this sample. For your own market, confirm the issuer separately. A signature cannot tell you if the observation is true.</p>
+        <p><a href="{{pilotAssets}}/bike-stations.csv">Original CSV ↓</a> · <a href="{{pilotAssets}}/bike-stations.writ">Signed receipt ↓</a></p>
+      </details>
+    </div>
+  </div>
+</section>
+
 <div class="wrap">
-  <div class="hero">
+  <section class="chapter split run-pilot" aria-labelledby="run-heading">
+    <div class="section-lead">
+      <p class="folio">Writ Exchange · Linux x64</p>
+      <h2 id="run-heading">Start a market <em>of your own.</em></h2>
+    </div>
+    <div class="prose">
+      <p>Bring two to eight people together on one trusted computer. Start with the bike shop example or open a blank market for your group.</p>
+      <p>Share original public data for free, try credits, sign with an x402 test wallet or record a test invoice. No cash or payouts are involved.</p>
+      <div class="actions">
+        <a class="button" href="/writ/exchange/">Run the pilot <span aria-hidden="true">→</span></a>
+        <a class="text-link" href="{{pilotPDF}}">Field guide (PDF) <span aria-hidden="true">↓</span></a>
+      </div>
+    </div>
+  </section>
+  <div class="hero drive-hero" id="drive">
     <div class="hero-copy">
       <p class="eyebrow">Writ Drive for Windows and Linux</p>
-      <h1>Keep private files <em>out of public folders.</em></h1>
+      <h2>Keep private files <em>out of public folders.</em></h2>
       <p>
         Tell Writ Drive which folders can hold private files. It checks before every copy you make in the
         app and explains anything it blocks.
       </p>
       <div class="actions">
-        <a class="button" href="/writ/desktop/">Get Writ Drive</a>
+        <a class="button" href="/writ/desktop/#install-drive">Get Writ Drive</a>
         <a class="text-link" href="#how-it-works">Try the example <span aria-hidden="true">↓</span></a>
       </div>
     </div>
@@ -18,7 +234,7 @@
           <span class="file-label">Private file</span>
           <p>Project notes.txt</p>
         </div>
-        <img src="/writ/media/origins.webp" alt="" width="1080" height="720" fetchpriority="high" />
+        <img src="/writ/media/origins.webp" alt="" width="1080" height="720" loading="lazy" />
       </div>
       <div class="demo-body">
         <h2 id="demo-title">Try a sample copy</h2>

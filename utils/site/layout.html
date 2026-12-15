@@ -12,12 +12,14 @@
     <meta property="og:title" content="{{title}}" />
     <meta property="og:description" content="{{description}}" />
     <meta property="og:url" content="https://spacegho.st{{path}}" />
-    <meta property="og:image" content="https://spacegho.st/writ/media/origins.webp" />
-    <meta property="og:image:alt" content="Layers of glass and paper connected by one red thread" />
+    <meta property="og:image" content="https://spacegho.st/writ/media/{{previewImage}}" />
+    <meta property="og:image:alt" content="{{previewAlt}}" />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" href="/writ/mark.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/writ/style.css" />
+    <link rel="stylesheet" href="/writ/exchange.css" />
     <script src="/writ/site.js" defer></script>
+    {{extraHead}}
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
@@ -26,7 +28,10 @@
         <a class="brand" href="/writ/" aria-label="Writ home" aria-current="{{homeCurrent}}">
           <img src="/writ/mark.svg" alt="" width="34" height="34" /><span>Writ</span>
         </a>
-        <nav class="primary" aria-label="Main navigation">{{mainNav}}</nav>
+        <button id="menu" type="button" aria-controls="primary" aria-expanded="false" hidden>
+          Menu <span aria-hidden="true"></span>
+        </button>
+        <nav id="primary" class="primary" aria-label="Main navigation">{{mainNav}}</nav>
       </div>
     </header>
     <main id="main" tabindex="-1">{{content}}</main>
@@ -36,8 +41,11 @@
           ><img src="/writ/mark.svg" alt="" width="29" height="29" /><span>Writ</span></a
         >
         <nav aria-label="Project resources">
+          <a href="/writ/exchange/">Exchange pilot</a>
+          <a href="/writ/desktop/">Downloads</a>
           {{projectNav}}
-          <a href="https://github.com/Spaceghost/writ">Source code</a>
+          <a href="{{pilotRelease}}">Pilot source</a>
+          <a href="https://github.com/Spaceghost/writ">GitHub</a>
           <a href="https://github.com/Spaceghost/writ/blob/master/CONTRIBUTING.md">Contribute</a>
         </nav>
       </div>
