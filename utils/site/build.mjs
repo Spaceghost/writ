@@ -18,25 +18,25 @@ const pages = [
   {
     slug: "",
     label: "Home",
-    title: "Writ Exchange · Run your own data market",
+    title: "Writ · Buy and sell data with fine-grained permissions",
     description:
-      "Run a private data market on Linux. Share files, request data and subscribe to updates with signed receipts. The pilot uses test payments only.",
+      "Sell one file version to one buyer, cap the cost of updates and verify every delivery. Writ Drive preserves source history and restrictions on copies. Test payments only.",
   },
   {
     slug: "exchange",
     menu: "main",
-    label: "Setup guide",
-    title: "Set up Writ Exchange · Linux guide",
+    label: "Exchange guide",
+    title: "Sell files, buy data and follow feeds · Writ Exchange",
     description:
-      "Check the Linux download, create a workspace for 2–8 members and share a first file. Includes test payments, feed limits and offline receipt checks.",
+      "Start a private exchange on Linux, sell a file to a specific member, request data on a budget and verify the signed receipt. Test payments only.",
   },
   {
     slug: "policy",
-    menu: "project",
-    label: "File rules",
-    title: "How file rules work · Writ Drive",
+    menu: "main",
+    label: "Permissions",
+    title: "Permissions and provenance · Writ",
     description:
-      "See what happens when a file is private, a folder is public, or permission is taken away.",
+      "Choose who can buy a specific version. See how Writ tracks a file’s origin, keeps restrictions on restored copies and checks a destination before sending data.",
   },
   {
     slug: "help",
@@ -99,7 +99,22 @@ if (records.length !== 3 || records[1][0].toString() !== kitHash + "  writ-excha
 const evidence = records.map(([payload, attestation]) =>
   'data-bytes="' + payload.toString("base64") + '" data-receipt="' + attestation.toString("base64") + '"'
 );
+// A separate, completed test sale from Drive has a different signing key.
+// Its signed receipt describes the delivered version. Earlier versions are
+// recorded independently in the seller's Drive catalog.
+const sale = await readFile(resolve(source, "examples/download-sizes.csv"));
+const saleReceipt = await readFile(resolve(source, "examples/download-sizes.writ"));
+const versions = await readFile(resolve(source, "examples/drive-versions.json"));
+const saleIssuer = "f734db15c5198fcf87f9a3a011e62aa5d79bdc23ca2b6c1c98c726c5e6e3324b";
+const saleDigest = createHash("sha256").update(sale).digest("hex");
+const [sourceFile, offeredCopy] = JSON.parse(versions.toString());
+if (sourceFile.sha256 !== saleDigest || offeredCopy.sha256 !== saleDigest ||
+    !saleReceipt.toString().includes(`\nArtifact\t${sale.length}\t${saleDigest}\n`))
+  throw new Error("The signed example and its Drive versions must match the published CSV");
 const releaseFields = {
+  saleIssuer, saleDigest, saleSize: sale.length,
+  saleRecord: 'data-issuer="' + saleIssuer + '" data-bytes="' + sale.toString("base64") +
+    '" data-receipt="' + saleReceipt.toString("base64") + '"',
   pilotRelease: repository + "/releases/tag/" + pilotTag,
   pilotKit: pilotAssets + "/writ-exchange-pilot-linux-x64.tar.gz",
   pilotPDF: pilotAssets + "/Writ-Exchange-Field-Guide.pdf",
@@ -134,6 +149,9 @@ function addAsset(name, type, bytes, binary = false) {
 }
 
 for (const [name, type, bytes] of [
+  ["download-sizes.csv", "text/csv; charset=utf-8", sale],
+  ["download-sizes.writ", "application/octet-stream", saleReceipt],
+  ["drive-versions.json", "application/json; charset=utf-8", versions],
   ["operator-summary.tsv", "text/tab-separated-values; charset=utf-8", sample],
   ["operator-summary.writ", "application/octet-stream", receipt],
   ["checksums.ndjson", "application/x-ndjson", readings],
@@ -142,11 +160,11 @@ for (const [name, type, bytes] of [
 const layout = await readFile(resolve(source, "layout.html"), "utf8");
 for (const page of pages) {
   const folder = page.slug ? page.slug + "/" : "";
-  const marketPreview = !page.slug || page.slug === "exchange";
+  const marketPreview = !page.slug || ["exchange", "policy"].includes(page.slug);
   function linksFor(menu) {
     const links = pages.filter((item) => item.menu === menu);
     if (menu === "main") {
-      links.splice(1, 0, { href: "/writ/#drive", label: "Writ Drive" });
+      links.splice(2, 0, { href: "/writ/#drive", label: "Writ Drive" });
       links.splice(-1, 0, { href: repository, label: 'GitHub <span aria-hidden="true">↗</span>' });
     }
     return links
@@ -163,7 +181,7 @@ for (const page of pages) {
     path: "/writ/" + folder,
     previewImage: marketPreview ? "exchange.jpg" : "origins.webp",
     previewAlt: marketPreview
-      ? "Writ Exchange for Linux. Share a file, post a request or follow a feed."
+      ? "Writ · Buy and sell data with fine-grained permissions. A test sale of one CSV to one recipient."
       : "Layers of glass and paper connected by one red thread",
     extraHead: marketPreview ? '<script src="/writ/market.js" defer></script>' : "",
     homeCurrent: page.slug ? "false" : "page",
@@ -185,6 +203,9 @@ const files = {
   "market.js": "text/javascript; charset=utf-8",
   "exchange.css": "text/css; charset=utf-8",
   "mark.svg": "image/svg+xml",
+  "media/picker.avif": "image/avif",
+  "media/checkout.avif": "image/avif",
+  "media/offer.avif": "image/avif",
   "media/file.avif": "image/avif",
   "media/request.avif": "image/avif",
   "media/follow.avif": "image/avif",

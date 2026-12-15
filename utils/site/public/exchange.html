@@ -2,7 +2,7 @@
   <header class="page-intro manual-title">
     <p class="eyebrow">Writ Exchange · Linux x64</p>
     <h1>Set up a private data market</h1>
-    <p>Start with two tabs on one computer. You’ll create an empty workspace, share a file and check the copy in the recipient’s inbox.</p>
+    <p>Start with two tabs on one computer. Offer a file in one tab and buy it in the other. You’ll see what each member can access and how to check the delivery.</p>
     <div class="actions">
       <a class="button" href="{{pilotKit}}"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16v4h16v-4M7 10l5 5 5-5M12 3v12"/></svg>Download for Linux</a>
       <a class="text-link" href="{{pilotRelease}}">Release notes <span aria-hidden="true">↗</span></a>
@@ -13,7 +13,9 @@
     <nav class="contents" aria-label="Exchange guide">
       <a href="#start">1. Check and extract</a>
       <a href="#private">2. Start a workspace</a>
-      <a href="#roles">3. Share a file</a>
+      <a href="#roles">3. Choose a file</a>
+      <a href="#sell">Sell one version</a>
+      <a href="#buy">Buy a file</a>
       <a href="#requests">Request data</a>
       <a href="#payments">Test payments</a>
       <a href="#feeds">Publish a feed</a>
@@ -25,7 +27,7 @@
       <section id="start">
         <h2>1. Check and extract the kit</h2>
         <p>Save the <a href="{{pilotKit}}">Linux archive</a> in a new folder on a trusted Linux x64 computer. The kit includes the runtime. All you need is a browser and a terminal.</p>
-        <div id="package-check" hidden data-size="44983076" data-sha256="{{kitHash}}">
+        <div id="package-check" class="file-check" hidden data-size="44983076" data-sha256="{{kitHash}}">
           <label for="package-file">Check the archive in your browser</label>
           <p id="local-note">Choose the downloaded file or use the terminal check below. The browser compares checksums on this device. Nothing is uploaded.</p>
           <input id="package-file" type="file" aria-describedby="local-note" />
@@ -58,13 +60,13 @@ cd writ-exchange-pilot</code></pre>
           <label for="folder">Workspace folder <span>under <code>$HOME</code></span></label>
           <input id="folder" value="writ-pilot" spellcheck="false" autocapitalize="none" autocomplete="off" aria-describedby="input-error" />
           <label for="members">Member aliases <span>separated by commas</span></label>
-          <input id="members" value="Publisher, Reviewer" spellcheck="false" autocapitalize="none" autocomplete="off" aria-describedby="input-error" />
+          <input id="members" value="Publisher, Analyst" spellcheck="false" autocapitalize="none" autocomplete="off" aria-describedby="input-error" />
           <p id="input-error" role="status"></p>
           <p>Editing these fields updates the commands below in your browser. Run the command on your host to create the workspace.</p>
         </div>
         <div class="command" id="launch">
           <button type="button" hidden>Copy launch command</button>
-          <pre><code>./writ-exchange-linux-x64/writ-exchange --data "$HOME/writ-pilot" --members 'Publisher,Reviewer'</code></pre>
+          <pre><code>./writ-exchange-linux-x64/writ-exchange --data "$HOME/writ-pilot" --members 'Publisher,Analyst'</code></pre>
           <span role="status"></span>
         </div>
         <p>Open one link per member in a separate browser tab on the host. Each link works once. Keep the terminal and links private. Each link gives access to that member’s account.</p>
@@ -85,14 +87,54 @@ cd writ-exchange-pilot</code></pre>
       </section>
 
       <section id="roles">
-        <h2>3. Share a file</h2>
-        <p>Start with a small, original public file you’re allowed to share. Leave out personal or confidential information. You can also use the <a href="/writ/samples/operator-summary.tsv" download>pilot test report (TSV)</a>.</p>
+        <h2>3. Choose a file</h2>
+        <p>Try the <a href="/writ/samples/download-sizes.csv" download>sample CSV</a> or use your own small public dataset that you’re allowed to distribute. Leave out personal or confidential information.</p>
+        <p>In the seller’s tab, choose <strong>Sell a file → Add a file to Drive</strong>. Select the CSV and leave <strong>Sharing rule</strong> set to <strong>Eligible for sharing</strong>. Confirm you have permission to store it and choose <strong>Save and review</strong>. Other members can’t buy it until you list it.</p>
+        <details class="extra">
+          <summary>Use the built-in file picker</summary>
+          <p>Exchange includes a personal Drive for each member. You can use it without installing the desktop app or connecting to cloud storage.</p>
+          <figure class="app-shot">
+            <a class="expand-shot" href="/writ/media/file.avif" aria-label="Enlarge the personal Drive form">
+              <img src="/writ/media/file.avif" alt="Adding a report to a member’s personal Drive in Exchange with a sharing rule." width="810" height="759" loading="lazy" />
+            </a>
+            <figcaption>The file stays unlisted while you review it.</figcaption>
+          </figure>
+        </details>
+        <details class="extra" id="linked-drive">
+          <summary>Use an existing Writ Drive</summary>
+          <p>Our <a href="/writ/policy/#origins">example sale</a> used version 2 from a linked Drive. Adding the same CSV to a new personal Drive creates a separate version with its own history.</p>
+          <p>With the owner’s permission, <a href="{{pilotOperator}}#link-an-existing-writ-drive">connect a separate test catalog</a> of public samples under the same trusted operator. Keep Drive idle during the sale. Exchange reads the catalog and stores the purchased copy locally.</p>
+          <p>Choose <strong>Sell a file → Linked Drive</strong>. Only files eligible for public export can be listed, even when just one buyer can see the offer. <a href="/writ/#file-sale">View the linked picker</a>.</p>
+        </details>
+      </section>
+
+      <section id="sell">
+        <h2>Sell one version to one member</h2>
+        <p>Start with a <a href="#private">workspace</a> and <a href="#roles">choose a file</a>. Each listing covers one version. You can set different terms when you have an update.</p>
         <ol class="steps">
-          <li>In the first tab, choose <strong>Sell a file → Add a file to Drive</strong>. Select the file, check the sharing rule and choose <strong>Save and review</strong>. The file is still private to this member.</li>
-          <li>Enter a description and choose the other member under <strong>Audience</strong>. Set the price to <strong>0</strong> for a free copy. Review the terms and choose <strong>List file</strong>.</li>
-          <li>In the second tab, find the listing in <strong>Market</strong>, choose <strong>Collect free</strong> and then <strong>Collect file</strong>. Open the delivery in <strong>Inbox</strong>. Save both the file and its signed receipt.</li>
+          <li>Check the filename, version and size. Give the listing a title and describe the contents. For this CSV, use “Writ download sizes” and “Four release packages measured in bytes.”</li>
+          <li>Under <strong>Audience</strong>, select the buyer, for example <strong>Only Analyst</strong>. Choose <strong>12</strong> test credits to try the paid checkout, or <strong>0</strong> to share for free.</li>
+          <li>Confirm you have the right to offer the sample and show its name. Choose <strong>List file</strong>. Open the buyer’s tab to <a href="#buy">review the offer</a>.</li>
         </ol>
-        <p>To stop future sales, withdraw the listing under <strong>Selling</strong>. Recipients keep their copies. <a href="/writ/#file-sale">View the file picker</a>.</p>
+        <figure class="app-shot listing-shot">
+          <a class="expand-shot" href="/writ/media/offer.avif" aria-label="Enlarge the seller’s listing">
+            <img src="/writ/media/offer.avif" alt="Publisher selects Only Analyst and sets a price of 12 credits for version 2 of download-sizes.csv." width="810" height="1143" loading="lazy" />
+          </a>
+          <figcaption>In this pilot sale the third member couldn’t see the listing. The buyer received the CSV without access to the seller’s directory.</figcaption>
+        </figure>
+        <p>After the sale, both members can save a signed receipt. To stop new purchases, choose <strong>Selling → Withdraw listing</strong>. Buyers keep their delivered copies.</p>
+      </section>
+
+      <section id="buy">
+        <h2>Buy a file and check your copy</h2>
+        <p>In the buyer’s tab, open <strong>Market</strong> and find the listing. If you don’t have an invitation yet, <a href="#private">start a workspace</a> or ask the operator for a link.</p>
+        <ol class="steps">
+          <li>Choose <strong>Buy for 12 cr</strong>. Check the seller, version, size and total before choosing <strong>Pay 12 credits</strong>. For a free file, choose <strong>Collect free → Collect file</strong>.</li>
+          <li>In <strong>Inbox</strong>, save both the file and its signed receipt. Keep the original download unchanged so you can <a href="#verify">verify the bytes</a> later.</li>
+          <li>Compare balances. With the default 1,000 credits each, this sale leaves the seller with 1,012 and the buyer with 988. A later version needs a new purchase.</li>
+        </ol>
+        <p>If the linked version has changed when Exchange checks it at checkout, the purchase stops. Your credits stay with you. Review a new listing before paying. <a href="/writ/#purchase">View the checkout screen</a>.</p>
+        <p>Can’t find the file you need? <a href="#requests">Post a request with a maximum price</a> or <a href="#feeds">order a limited number of updates</a>.</p>
       </section>
 
       <section id="requests">
@@ -136,6 +178,15 @@ cd writ-exchange-pilot</code></pre>
 
       <section id="verify">
         <h2>Verify a delivery offline</h2>
+        <p>Try the <a href="/writ/policy/#origins">example sale</a>. Save the <a href="/writ/samples/download-sizes.csv" download>CSV</a> and <a href="/writ/samples/download-sizes.writ" download>signed receipt</a> in the extracted <code>writ-exchange-pilot</code> folder, then run this command there. No running server is required.</p>
+        <div class="command" id="sale-check">
+          <button type="button" hidden>Copy sample check</button>
+          <pre><code>./writ-exchange-linux-x64/writ-exchange --check-receipt download-sizes.writ \
+  --item download-sizes.csv --issuer {{saleIssuer}}</code></pre>
+          <span role="status"></span>
+        </div>
+        <p>The kit should verify the 227-byte CSV. Change a single byte in a copy and check it again to see the mismatch. The sample key comes from this page, so this checks that the files agree.</p>
+        <h3>Check your own purchase</h3>
         <p>Get the issuer fingerprint directly from the operator through a separate trusted channel. The operator can print it with <code>--data</code> and <code>--fingerprint</code>. Keep the downloaded bytes unchanged, including line endings.</p>
         <p>Run the following from the extracted kit. Replace <code>HEX</code> with that fingerprint and use your actual file paths.</p>
         <div class="command">
@@ -145,7 +196,7 @@ cd writ-exchange-pilot</code></pre>
           <span role="status"></span>
         </div>
         <details class="extra" id="examples">
-          <summary>Check the three website samples</summary>
+          <summary>Check the free report and two feed updates</summary>
           <p>Save the <a href="/writ/samples/operator-summary.tsv" download>report</a>, <a href="/writ/samples/operator-summary.writ" download>receipt</a> and <a href="/writ/samples/checksums.ndjson" download>feed history</a> in the extracted <code>writ-exchange-pilot</code> folder. These exports use the sample key below. The kit’s built-in demo has its own key.</p>
           <div class="command" id="sample-check">
             <button type="button" hidden>Copy sample checks</button>

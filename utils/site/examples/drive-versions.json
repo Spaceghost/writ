@@ -1,0 +1,81 @@
+[
+  {
+    "name": "package-inventory.csv",
+    "version": 1,
+    "restrictions": 0,
+    "storage": 1,
+    "bytes": 227,
+    "sha256": "c9defa145892c28040296b02661b381d611c93d4f7f7977588a0baf2b8936239",
+    "origins": [
+      "100001:1:0"
+    ]
+  },
+  {
+    "name": "download-sizes.csv",
+    "version": 2,
+    "restrictions": 0,
+    "storage": 2,
+    "bytes": 227,
+    "sha256": "c9defa145892c28040296b02661b381d611c93d4f7f7977588a0baf2b8936239",
+    "origins": [
+      "100002:2:0",
+      "100001:1:0"
+    ]
+  },
+  {
+    "name": "review-notes.txt",
+    "version": 3,
+    "restrictions": 1,
+    "storage": 1,
+    "bytes": 43,
+    "sha256": "3fbfb127ebabda71134127b430d6532406c1558820fc4e430d8c2d9be83f2ad7",
+    "origins": [
+      "100003:3:1"
+    ]
+  },
+  {
+    "name": "review-copy.txt",
+    "version": 4,
+    "restrictions": 1,
+    "storage": 2,
+    "bytes": 43,
+    "sha256": "3fbfb127ebabda71134127b430d6532406c1558820fc4e430d8c2d9be83f2ad7",
+    "origins": [
+      "100004:4:0",
+      "100003:3:1"
+    ]
+  },
+  {
+    "name": "review-copy.txt",
+    "version": 5,
+    "restrictions": 3,
+    "storage": 2,
+    "bytes": 43,
+    "sha256": "3fbfb127ebabda71134127b430d6532406c1558820fc4e430d8c2d9be83f2ad7",
+    "origins": [
+      "100004:5:2",
+      "100004:4:0",
+      "100003:3:1",
+      "100004:4:0",
+      "100003:3:1"
+    ]
+  },
+  {
+    "name": "review-copy.txt",
+    "version": 6,
+    "restrictions": 3,
+    "storage": 2,
+    "bytes": 43,
+    "sha256": "3fbfb127ebabda71134127b430d6532406c1558820fc4e430d8c2d9be83f2ad7",
+    "origins": [
+      "100004:6:0",
+      "100004:4:0",
+      "100003:3:1",
+      "100004:5:2",
+      "100004:4:0",
+      "100003:3:1",
+      "100004:4:0",
+      "100003:3:1"
+    ]
+  }
+]

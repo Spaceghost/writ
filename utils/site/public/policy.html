@@ -1,16 +1,102 @@
-<div class="wrap">
+<div class="wrap policy-guide">
   <header class="page-intro">
-    <h1>How file rules work</h1>
-    <p>
-      Mark a document private and choose which storage can hold private files. When you copy it through
-      Writ Drive, the copy keeps that rule. You can see the result in <strong>Activity</strong>.
-    </p>
+    <p class="eyebrow">Permissions and provenance</p>
+    <h1>Decide who gets a file and where it can go.</h1>
+    <p>You can open a report in Writ Drive and still be blocked from copying it to public storage. Writ checks the rules on the file, the action you take and the destination. Those rules follow the copy even if you give it a new name.</p>
+    <div class="actions">
+      <a class="button" href="#origins">Trace a pilot sale <span aria-hidden="true">↓</span></a>
+      <a class="text-link" href="#restore">See what survives a restore <span aria-hidden="true">↓</span></a>
+    </div>
   </header>
+
+  <section class="permission-grid" aria-label="What Writ checks">
+    <article>
+      <p class="eyebrow">Exchange</p>
+      <h2>Who can buy it?</h2>
+      <p>Offer a specific version to one member. Other members can’t see that offer. The buyer gets the version they paid for. Your original folder and later edits stay with you.</p>
+      <a href="/writ/exchange/#sell">Set a price and audience <span aria-hidden="true">→</span></a>
+    </article>
+    <article>
+      <p class="eyebrow">Drive</p>
+      <h2>Where can it go?</h2>
+      <p>Mark a file private or restrict it to approved regions. Drive checks the destination against every rule before sending the contents. Open Activity to see why a copy was allowed or blocked.</p>
+      <a href="/writ/desktop/#sample">Test two destinations <span aria-hidden="true">→</span></a>
+    </article>
+  </section>
+
+  <section id="origins" class="case-study">
+    <div class="section-heading">
+      <p class="eyebrow">Provenance in practice</p>
+      <h2>Which file did the buyer get?</h2>
+      <p>Provenance is the history of where data came from. We copied a public CSV under a new name in Drive, then sold that copy to one member in the Exchange pilot. The two records answer different questions.</p>
+    </div>
+    <div class="trail-pair">
+      <article>
+        <h3>Seller’s Drive history</h3>
+        <ol class="lineage">
+          <li><small>Version 1 · Original</small><strong>package-inventory.csv</strong></li>
+          <li><small>Version 2 · Copy with a new name</small><strong>download-sizes.csv</strong></li>
+        </ol>
+        <p>Version 2 points back to version 1. Select the copy in Drive and look under <strong>Original sources</strong> to find the earlier file, version and rules.</p>
+        <a href="/writ/samples/drive-versions.json" download>Download the Drive history extract (JSON) <span aria-hidden="true">↓</span></a>
+      </article>
+      <article>
+        <h3>Buyer’s signed receipt</h3>
+        <ol class="lineage">
+          <li><small>Seller · Publisher</small><strong>download-sizes.csv · v2</strong></li>
+          <li><small>Buyer · Analyst</small><strong>227 bytes · 12 test credits</strong></li>
+        </ol>
+        <p>The receipt ties the delivery to the file’s SHA-256 hash. After the listing closed, the buyer recovered the same bytes. Changing one byte caused the offline check to fail.</p>
+        <div class="exports">
+          <a href="/writ/samples/download-sizes.csv" download>CSV <span aria-hidden="true">↓</span></a>
+          <a href="/writ/samples/download-sizes.writ" download>Receipt <span aria-hidden="true">↓</span></a>
+          <a href="/writ/exchange/#verify">Verify offline <span aria-hidden="true">→</span></a>
+        </div>
+      </article>
+    </div>
+    <div id="compare" class="compare">
+      <div>
+        <h3>Why keep a receipt if you have a checksum?</h3>
+        <p>Both files list the same four package sizes. Their bytes are identical, so they have the same checksum. The signed receipt tells you which version changed hands and at what price. The Drive history tells you where it came from.</p>
+        <a href="/writ/exchange/#verify">Verify the signed receipt offline <span aria-hidden="true">→</span></a>
+      </div>
+      <div id="csv-check" class="file-check" hidden data-size="{{saleSize}}" data-sha256="{{saleDigest}}">
+        <label for="csv-file">Does your copy match the delivered CSV?</label>
+        <p id="csv-note">Save the <a href="/writ/samples/download-sizes.csv" download>sample CSV</a> and choose it here. Try again after changing one number. Your browser compares the bytes on this device. Nothing is uploaded.</p>
+        <input id="csv-file" type="file" aria-describedby="csv-note" />
+        <p id="csv-result" role="status"></p>
+      </div>
+    </div>
+    <p class="boundary">The Drive extract is unsigned. The receipt can’t establish the accuracy of the data or a person’s identity. <a href="/writ/evidence/#linked-sale">See how we tested this</a>.</p>
+  </section>
+  <section class="chapter split" id="restore">
+    <div class="section-lead">
+      <p class="eyebrow">Inherited permissions</p>
+      <h2>Can restoring an older draft undo a restriction?</h2>
+      <p>No. Drive restores the old contents and keeps the newer restrictions. We tested this with a separate file in the same workspace.</p>
+      <a class="text-link" href="/writ/#file-sale">See the restricted files in Exchange <span aria-hidden="true">→</span></a>
+    </div>
+    <div>
+      <ol class="lineage">
+        <li><small>Version 3 · Saved as private</small><strong>review-notes.txt</strong></li>
+        <li><small>Version 4 · Copied to approved storage</small><strong>review-copy.txt kept the private rule</strong></li>
+        <li><small>Version 5 · Added a restriction</small><strong>Private and approved regions only</strong></li>
+        <li><small>Version 6 · Restored the contents of version 4</small><strong>Both restrictions remained in force</strong></li>
+      </ol>
+      <p class="result blocked"><strong>Public copy blocked.</strong> Drive sent no file contents to the public destination. The restricted copy was also unavailable for sale in Exchange.</p>
+    </div>
+  </section>
+  <section class="subsection" id="scope">
+    <h2>Where the checks apply</h2>
+    <p><strong>Inside Writ Drive</strong>, you declare which storage locations can receive a file. Check your provider’s access settings and storage region yourself. Writ relies on those declarations.</p>
+    <p><strong>In the Exchange pilot</strong>, share only public samples you can redistribute. A named buyer limits who can see the offer. It cannot make a restricted file eligible for public release. The trusted operator controls the workspace and signing key.</p>
+    <p><strong>After delivery</strong>, buyers can keep their copy. Withdrawing an offer stops future sales. Other apps can read or share local files outside Writ’s control.</p>
+  </section>
   <section class="policy-example" aria-labelledby="example-title">
-    <h2 id="example-title">What if it’s a summary?</h2>
+    <p class="eyebrow">Developer example · Writ library</p>
+    <h2 id="example-title">Can a summary carry the original rules?</h2>
     <p>
-      A summary can reveal the contents of a private report. In this example from Writ’s rules library,
-      the summary carries the same restriction as the report.
+      Yes. When an application uses the Writ library to model a summary derived from a private report, the summary inherits the report’s restrictions. The library can check the source, operation and destination together. This example uses synthetic permissions. It does not track edits made in other apps.
     </p>
     <div class="switches" data-policy-choices role="group" aria-label="Choose an example" hidden>
       <button type="button" aria-controls="internal" aria-pressed="true">Team folder</button>
@@ -38,30 +124,12 @@
       </p>
     </article>
   </section>
-  <section class="chapter split">
-    <div class="section-lead">
-      <h2>Where do the checks apply?</h2>
-    </div>
-    <div class="prose">
-      <p>
-        Writ checks the copies you make through the app. You choose each destination’s approval. A
-        private approval should point to storage whose sharing settings you trust.
-      </p>
-      <p>
-        Opening a file puts a working copy on your computer. Other apps can read that copy and share it
-        outside Writ.
-      </p>
-      <a class="text-link" href="/writ/desktop/#sample"
-        >Try it with the sample notes <span aria-hidden="true">→</span></a
-      >
-    </div>
-  </section>
   <section class="subsection" aria-label="Technical details">
     <details class="extra">
       <summary>For developers · Run these examples</summary>
       <div id="run" class="detail-body">
         <p>
-          The Flow and Commit examples use synthetic permissions. Install Bend 2.0.39, then run these
+          The Flow, Transfer and Commit examples use synthetic permissions. Install Bend 2.0.39, then run these
           commands. Each example exits with an error if its expected decisions change.
         </p>
         <div class="command">
@@ -70,6 +138,7 @@
 cd writ
 bend version
 bend examples/Flow.bend
+bend examples/Transfer.bend
 bend examples/Commit.bend</code></pre>
           <span role="status"></span>
         </div>

@@ -5,6 +5,17 @@
       Exchange runs a local pilot on Linux x64. The separate Drive preview has been tested on Windows and Linux. Here’s what the results cover.
     </p>
   </header>
+  <section class="readout" id="linked-sale">
+    <h2>One CSV, one buyer and a signed receipt</h2>
+    <p>On December 15, 2026, we copied a public CSV in Drive preview 4 and renamed it. On Linux, we linked that Drive to Exchange Pilot 1. The seller offered version 2 to one member for 12 test credits. A third member couldn’t see the offer.</p>
+    <p>The seller withdrew the listing. After a restart without the linked Drive, the buyer recovered the same 227 bytes. The released checker accepted the signed delivery and rejected a copy with one byte changed.</p>
+    <p>In a separate check, a renamed file kept its private rule. We added a region restriction and restored the older contents. Both restrictions remained. Drive blocked a public copy before uploading any file contents and Exchange disabled the file in the seller’s picker.</p>
+    <p>The tests used public samples, local S3-compatible storage and one trusted operator. The Drive history is an unsigned extract. The receipt covers the sale and delivered file.</p>
+    <div class="actions">
+      <a class="button" href="/writ/policy/#origins">Inspect the records</a>
+      <a class="text-link" href="/writ/exchange/#verify">Run the receipt check <span aria-hidden="true">→</span></a>
+    </div>
+  </section>
   <section class="readout" id="exchange-records">
     <h2>Writ Exchange · Pilot 1</h2>
     <p>The <a href="{{pilotRun}}">four-member test</a> recorded five deliveries to three buyers, including a bounty and an x402 purchase. A feed order stopped at its two-update limit. Test invoices ran separately.</p>

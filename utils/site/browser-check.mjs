@@ -77,6 +77,18 @@ async function available(page, selector) {
   await page.locator(selector).waitFor({ state: "visible" });
 }
 
+async function checkDownload(page, name, digest) {
+  const [file] = await Promise.all([
+    page.waitForEvent("download"),
+    page.locator('a[download][href$="/' + name + '"]').first().click(),
+  ]);
+  assert.equal(file.suggestedFilename(), name);
+  const hash = createHash("sha256");
+  for await (const chunk of await file.createReadStream()) hash.update(chunk);
+  assert.equal(hash.digest("hex"), digest);
+  await file.delete();
+}
+
 async function goThrough(page) {
   await open(page, "");
   await page.locator(".record[data-checked]").first().waitFor();
@@ -87,7 +99,20 @@ async function goThrough(page) {
   assert.equal(await page.evaluate(() => document.getAnimations().length), 0);
   assert.equal(await page.locator("#market figure:visible").count(), 1);
   const before = requests.length;
-  for (const id of ["file-sale", "bounty", "live-feed"]) {
+  for (const panel of ["provenance", "sale-receipt", "terms"]) {
+    const target = "#" + panel;
+    const link = page.locator('.sale-nav a[href="' + target + '"]');
+    await link.focus();
+    await page.keyboard.press("Enter");
+    await available(page, target);
+    assert.equal(new URL(page.url()).hash, target);
+    assert.equal(await page.getAttribute(".sale-nav a[aria-current]", "href"), target);
+    assert.equal(await page.locator(".sale-panel:visible").count(), 1);
+    assert.ok(await link.evaluate((element) => element === document.activeElement));
+    for (const width of widths) await fit(page, width);
+  }
+  passed.push("sale permissions, provenance and receipt by keyboard");
+  for (const id of ["file-sale", "purchase", "bounty", "live-feed"]) {
     const target = "#" + id;
     const link = page.locator('.screen-nav a[href="' + target + '"]');
     await link.focus();
@@ -126,30 +151,29 @@ async function goThrough(page) {
     }
   });
   assert.deepEqual(results, [expected, expected, expected]);
+  await available(page, ".sale-foot[data-checked]");
+  const signed = expected === "Signature verified";
+  assert.equal(await page.getAttribute(".sale-foot", "data-checked"), signed ? "signed" : "hash");
+  const saleResult = await txt(page, ".sale-check");
+  assert.equal(saleResult, signed ? "Sample signature verified" : "File hash matches");
   for (const outcome of ["allowed", "blocked"]) {
     const result = page.locator(".result." + outcome);
     await result.locator("..").locator("summary").click();
     assert.ok(await result.isVisible());
   }
   assert.equal(requests.length, before, "No extra requests when using the screenshot gallery");
-  passed.push("three signed records, sample copy, no extra requests");
+  passed.push("four delivery records, sample copy, no extra requests");
 
   for (const [name, digest] of [
+    ["download-sizes.csv", "c9defa145892c28040296b02661b381d611c93d4f7f7977588a0baf2b8936239"],
+    ["download-sizes.writ", "aeec094f2e61e2981c61ff7ee3e9c8ccf3fec51657dc2bedc09583d4c727e724"],
     ["operator-summary.tsv", "86528d64292715e76466338d4157c70531e0c527ea9e27710e0b981516ab16be"],
     ["operator-summary.writ", "53084417eccc4e1d637de88dc0ae70f45ec94f8551a4243fadde11d76798ccab"],
     ["checksums.ndjson", "ce61d46cc1112f8eed34f34913b4f4010b8d88b3b238bdbc20a98123f1a4749b"],
   ]) {
-    const [file] = await Promise.all([
-      page.waitForEvent("download"),
-      page.locator('a[download][href$="/' + name + '"]').first().click(),
-    ]);
-    assert.equal(file.suggestedFilename(), name);
-    const hash = createHash("sha256");
-    for await (const chunk of await file.createReadStream()) hash.update(chunk);
-    assert.equal(hash.digest("hex"), digest);
-    await file.delete();
+    await checkDownload(page, name, digest);
   }
-  passed.push("three downloads with exact filenames and SHA-256 hashes");
+  passed.push("five homepage downloads with exact filenames and SHA-256 hashes");
   await page.locator("#menu").click();
   await available(page, "#primary");
   await page.keyboard.press("Escape");
@@ -159,23 +183,28 @@ async function goThrough(page) {
   await page.locator("#primary a").first().click();
   await available(page, ".manual-title");
   passed.push("mobile navigation");
-  return results;
+  return [saleResult, ...results];
 }
 
 async function guideChecks(page) {
-  await page.locator(".expand-shot").scrollIntoViewIfNeeded();
-  await page.locator(".expand-shot img").evaluate((image) => image.decode());
-  await page.locator(".expand-shot").click();
-  await available(page, "dialog[open] img");
-  await page.locator("dialog button").click();
-  await page.locator("dialog").waitFor({ state: "detached" });
+  await page.locator("#roles details summary").first().click();
+  for (const shot of ["#roles", "#sell", "#feeds"]) {
+    const link = page.locator(shot + " .expand-shot");
+    await link.scrollIntoViewIfNeeded();
+    await link.locator("img").evaluate((image) => image.decode());
+    await link.click();
+    await available(page, "dialog[open] img");
+    await page.locator("dialog button").click();
+    await page.locator("dialog").waitFor({ state: "detached" });
+  }
+  assert.match(await txt(page, "#sale-check code"), /--item download-sizes\.csv --issuer [a-f0-9]{64}$/);
   await available(page, "#workspace");
   const before = requests.length;
   const url = page.url();
   const members = page.locator("#members");
   const folder = page.locator("#folder");
   assert.equal(await txt(page, "#launch code"),
-    `./writ-exchange-linux-x64/writ-exchange --data "$HOME/writ-pilot" --members 'Publisher,Reviewer'`);
+    `./writ-exchange-linux-x64/writ-exchange --data "$HOME/writ-pilot" --members 'Publisher,Analyst'`);
   for (const value of ["one", "One, One", "a,b,c,d,e,f,g,h,i", "First, ", "A,B'$(bad)", "a," + "b".repeat(25)]) {
     await members.fill(value);
     assert.equal(await page.getAttribute("#members", "aria-invalid"), "true");
@@ -205,6 +234,25 @@ async function guideChecks(page) {
   passed.push("custom launch and restart commands, invalid inputs, eight members, local archive rejection, no upload");
 }
 
+async function compareCSV(page, bytes) {
+  const before = requests.length;
+  const picker = page.locator("#csv-file");
+  const changed = Buffer.from(bytes);
+  const offset = changed.indexOf("49454768");
+  assert.ok(offset >= 0);
+  changed.write("5", offset);
+  assert.notDeepEqual(changed, bytes);
+  for (const [buffer, state] of [[bytes, "match"], [changed, "error"], [bytes, "match"],
+    [bytes.subarray(1), "error"]]) {
+    await picker.setInputFiles({ name: "renamed.csv", mimeType: "text/csv", buffer });
+    await available(page, '#csv-result[data-result="' + state + '"]');
+  }
+  await picker.setInputFiles([]);
+  assert.equal(await page.textContent("#csv-result"), "");
+  assert.equal(requests.length, before);
+  passed.push("local CSV comparison recognizes identical bytes, changed digit and different size without upload");
+}
+
 async function clipboard(page, deny) {
   await page.evaluate((reject) => {
     Object.defineProperty(navigator, "clipboard", {
@@ -225,8 +273,10 @@ async function clipboard(page, deny) {
 try {
   const page = await tab();
   const verification = await goThrough(page);
+  let csv;
   for (const path of pages) {
     await open(page, path);
+    if (!path) csv = Buffer.from(await page.getAttribute(".sale-foot", "data-bytes"), "base64");
     for (const width of widths) await fit(page, width);
     if (path === "exchange/") await guideChecks(page);
     if (path === "policy/") await page.locator("details:has(.command) summary").click();
@@ -235,6 +285,9 @@ try {
       await clipboard(page, true);
     }
     if (path === "policy/") {
+      await compareCSV(page, csv);
+      await checkDownload(page, "drive-versions.json", "9d079df2623be2ef9c612bff192fa8fd9fbed277d338ab77b27d11da82298d7b");
+      passed.push("Drive catalog extract with exact filename and hash");
       for (const panel of ["public", "revoked", "internal"]) {
         await page.locator(`button[aria-controls="${panel}"]`).click();
         await available(page, "#" + panel);
@@ -243,6 +296,19 @@ try {
     }
   }
   passed.push("seven pages at six sizes", "command copy and denial", "three Drive policy outcomes");
+  for (const hash of ["#terms", "#provenance", "#sale-receipt"]) {
+    // Load a fresh document for each direct link. Same-page fragment jumps
+    // keep the existing document and have no HTTP response to inspect.
+    await page.goto("about:blank");
+    await open(page, hash);
+    await available(page, hash);
+    assert.equal(await page.getAttribute(".sale-nav a[aria-current]", "href"), hash);
+    assert.equal(await page.locator(".sale-panel:visible").count(), 1);
+  }
+  await page.locator('#sale-receipt a[href$="#verify"]').click();
+  await available(page, "#sale-check");
+  assert.equal(page.url(), siteURL("exchange/#verify"));
+  passed.push("direct sale links and offline receipt instructions");
   await open(page, "#live-feed");
   await available(page, "#live-feed");
   assert.equal(await page.getAttribute(".screen-nav a[aria-current]", "href"), "#live-feed");
@@ -252,8 +318,9 @@ try {
 
   const plain = await tab(false);
   await open(plain, "");
-  assert.equal(await plain.locator("#market figure:visible").count(), 3);
-  assert.equal(await plain.locator(".exports a:visible").count(), 3);
+  assert.equal(await plain.locator("#market figure:visible").count(), 4);
+  assert.equal(await plain.locator(".sale-panel:visible").count(), 3);
+  assert.equal(await plain.locator(".exports a:visible").count(), 5);
   for (const outcome of ["allowed", "blocked"]) {
     const result = plain.locator(".result." + outcome);
     await result.locator("..").locator("summary").click();
@@ -272,6 +339,8 @@ try {
   }
   await open(plain, "policy/#public");
   assert.equal(await plain.locator(".scenario:visible").count(), 3);
+  assert.equal(await plain.locator("#csv-file").isVisible(), false);
+  await available(plain, "#compare a[href$='#verify']");
   await plain.close();
   passed.push("script-free content, menus, choices and narrow layouts");
 

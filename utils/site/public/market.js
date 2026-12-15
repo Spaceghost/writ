@@ -1,8 +1,6 @@
-// The panels are unmodified screenshots. Every caption and image link is
-// usable without JavaScript. No click here creates an Exchange operation.
-const gallery = document.getElementById("market");
-if (gallery) {
-  const nav = gallery.querySelector(".screen-nav");
+// All sale terms, outcomes and captions remain readable with scripts off.
+// Switch views within a single example without initiating a transaction.
+for (const nav of document.querySelectorAll(".sale-nav, .screen-nav")) {
   const links = [...nav.querySelectorAll("a")];
   function showScreen(hash) {
     const active = links.find((link) => link.hash === hash) || links[0];
@@ -14,7 +12,9 @@ if (gallery) {
   }
   showScreen(location.hash);
   nav.hidden = false;
-  window.addEventListener("hashchange", () => showScreen(location.hash));
+  window.addEventListener("hashchange", () => {
+    if (links.some((link) => link.hash === location.hash)) showScreen(location.hash);
+  });
   for (const link of links) {
     link.addEventListener("click", (event) => {
       if (modified(event)) return;
@@ -60,7 +60,7 @@ async function sha256(bytes) {
   return [...new Uint8Array(result)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-// Check only the three public, fixed records built into the page. Their
+// Check only the public, fixed records built into the page. Their
 // fingerprint travels with the records. Use the released checker and a
 // separately confirmed fingerprint for independent verification.
 async function checkRecord(record, issuer) {
@@ -85,6 +85,18 @@ async function checkRecord(record, issuer) {
     return "hash";
   }
 }
+const sale = document.querySelector(".sale-foot");
+if (sale && window.crypto?.subtle) {
+  const label = sale.querySelector(".sale-check");
+  checkRecord(sale, sale.dataset.issuer).then((result) => {
+    sale.dataset.checked = result;
+    label.textContent = result === "signed" ? "Sample signature verified" : "File hash matches";
+  }).catch(() => {
+    sale.dataset.checked = "failed";
+    label.textContent = "Check failed. Verify offline.";
+  });
+}
+
 const box = document.querySelector(".records-box");
 if (box && window.crypto?.subtle) {
   const states = { signed: "Signature verified", hash: "Hash matches", failed: "Check failed" };
@@ -102,35 +114,39 @@ if (box && window.crypto?.subtle) {
   });
 }
 
-// A bounded comparison against the published Linux archive. Nothing is
-// uploaded. A previous asynchronous read cannot replace a newer verdict.
-const packagePicker = document.getElementById("package-file");
-if (packagePicker && window.crypto?.subtle) {
-  const result = document.getElementById("package-result");
-  const panel = document.getElementById("package-check");
+// Compare with a fixed public digest. This identifies matching bytes only.
+// No file is uploaded. A stale asynchronous read cannot replace a newer result.
+function enableComparison(id, match, mismatch) {
+  const panel = document.getElementById(id + "-check");
+  if (!panel || !window.crypto?.subtle) return;
+  const picker = panel.querySelector("input");
+  const result = panel.querySelector("[role=status]");
   let revision = 0;
   panel.hidden = false;
-  packagePicker.addEventListener("change", async () => {
+  picker.addEventListener("change", async () => {
     const current = ++revision;
-    const file = packagePicker.files[0];
+    const file = picker.files[0];
     function report(state, message) {
       if (revision !== current) return;
       result.dataset.result = state;
       result.textContent = message;
     }
     if (!file) return report("", "");
-    const mismatch = "This file does not match the Linux kit. Check the version before extracting.";
     if (file.size !== Number(panel.dataset.size)) return report("error", mismatch);
     report("pending", "Checking SHA-256…");
     try {
       const digest = await sha256(await file.arrayBuffer());
-      if (digest === panel.dataset.sha256) report("match", "SHA-256 matches the published Linux kit.");
+      if (digest === panel.dataset.sha256) report("match", match);
       else report("error", mismatch);
     } catch {
-      report("error", "Could not read this file. Use the terminal check below.");
+      report("error", "Could not read this file. Choose it again or use the offline check.");
     }
   });
 }
+enableComparison("package", "SHA-256 matches the published Linux kit.",
+  "This file does not match the Linux kit. Check the version before extracting.");
+enableComparison("csv", "Exact match. Versions 1 and 2 have these same bytes. The receipt identifies version 2.",
+  "Different contents. This copy does not match the CSV in the receipt.");
 
 // This formats shell text, never runs it. Keep user input out of executable
 // syntax, markup, storage and URLs. The app validates the actual workspace.

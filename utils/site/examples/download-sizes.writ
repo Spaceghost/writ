@@ -1,0 +1,14 @@
+WRIT-EXCHANGE-RECEIPT1
+Issuer	f734db15c5198fcf87f9a3a011e62aa5d79bdc23ca2b6c1c98c726c5e6e3324b
+Receipt	1
+Listing	1	2	Writ download sizes
+Asset	drive	s3	download-sizes.csv
+Seller	1	Publisher
+Buyer	2	Analyst
+Audience	2
+Published	1797361680
+Delivered	1797361681
+Order	single
+Payment	credits	12	credits	-
+Artifact	227	c9defa145892c28040296b02661b381d611c93d4f7f7977588a0baf2b8936239
+Ed25519	d90efee118845b1a9ff47d28485355fecf8021b83061cb8af5580ba7f469b24e	a5d52a5d72b0f2d7b3e067511251be3fe95a74d3c33851685ae7eb9763e551df9063a5db130f525bbca035caf8e64dcff91e13dc7e8051e6e76030af2e506000

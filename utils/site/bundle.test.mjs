@@ -81,7 +81,8 @@ test("the pilot and Drive routes stay distinct and link to the pinned public dow
   ]));
   const guide = pages.get("/writ/exchange/");
   assert.match(guide, /tar -xzf writ-exchange-pilot-linux-x64.tar.gz\ncd writ-exchange-pilot/);
-  assert.match(guide, /--data "\$HOME\/writ-pilot" --members 'Publisher,Reviewer'/);
+  assert.match(guide, /--data "\$HOME\/writ-pilot" --members 'Publisher,Analyst'/);
+  assert.match(guide, /--check-receipt download-sizes\.writ/);
   assert.match(guide, /--check-receipt operator-summary\.writ/);
   assert.match(guide, /--check-history checksums\.ndjson/);
   assert.match(guide, /x402 test wallet/);
@@ -92,10 +93,18 @@ test("the pilot and Drive routes stay distinct and link to the pinned public dow
   assert.equal(response.headers.get("location"), "/writ/exchange/?from=site");
 });
 
-test("the homepage presents the pilot, three screens and actual files without a service", async () => {
+test("the homepage presents the pilot, four screens and actual files without a service", async () => {
   const home = pages.get("/writ/");
-  assert.match(home, /No real charges or payouts/);
-  for (const [id, name] of [["file-sale", "file"], ["bounty", "request"], ["live-feed", "follow"]]) {
+  assert.match(home, /Test payments have no cash value/);
+  assert.match(home.replace(/<[^>]*>/g, ""), /Buy and sell data with fine-grained permissions/);
+  for (const id of ["terms", "provenance", "sale-receipt"]) {
+    assert.ok(home.includes('href="#' + id + '"'));
+    assert.ok(home.includes('class="sale-panel" id="' + id + '"'));
+  }
+  for (const path of ["exchange/#sell", "exchange/#buy", "policy/#origins"]) {
+    assert.ok(home.includes('href="/writ/' + path + '"'));
+  }
+  for (const [id, name] of [["file-sale", "picker"], ["purchase", "checkout"], ["bounty", "request"], ["live-feed", "follow"]]) {
     const body = home.split(`<figure id="${id}">`)[1].split("</figure>")[0];
     assert.ok(home.includes('href="#' + id + '"'));
     assert.ok(body.includes('src="/writ/media/' + name + '.avif"'));
@@ -115,8 +124,11 @@ test("the homepage presents the pilot, three screens and actual files without a 
   }
 });
 
-test("the three downloads serve unchanged bytes, filenames and validators", async () => {
+test("the six downloads serve unchanged bytes, filenames and validators", async () => {
   for (const [name, digest] of [
+    ["download-sizes.csv", "c9defa145892c28040296b02661b381d611c93d4f7f7977588a0baf2b8936239"],
+    ["download-sizes.writ", "aeec094f2e61e2981c61ff7ee3e9c8ccf3fec51657dc2bedc09583d4c727e724"],
+    ["drive-versions.json", "9d079df2623be2ef9c612bff192fa8fd9fbed277d338ab77b27d11da82298d7b"],
     ["operator-summary.tsv", "86528d64292715e76466338d4157c70531e0c527ea9e27710e0b981516ab16be"],
     ["operator-summary.writ", "53084417eccc4e1d637de88dc0ae70f45ec94f8551a4243fadde11d76798ccab"],
     ["checksums.ndjson", "ce61d46cc1112f8eed34f34913b4f4010b8d88b3b238bdbc20a98123f1a4749b"],
@@ -134,17 +146,77 @@ test("the three downloads serve unchanged bytes, filenames and validators", asyn
       if (status === 200 && !options.method) assert.deepEqual(bytes, file);
       else assert.equal(bytes.length, 0);
     }
-    for (const path of ["/writ/", "/writ/exchange/"]) {
-      assert.ok(pages.get(path).includes('href="/writ/samples/' + name + '" download'));
+    const paths = name === "drive-versions.json" ? ["/writ/policy/"] : ["/writ/", "/writ/exchange/"];
+    if (name.startsWith("download-sizes.")) paths.push("/writ/policy/");
+    for (const path of paths) {
+      assert.ok(pages.get(path).includes('href="/writ/samples/' + name + '" download'), path + name);
     }
   }
 });
 
-test("each file, feed entry and signature matches the sample key and release checksums", async () => {
+const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const read = (path) => readFile(new URL("./examples/" + path, import.meta.url), "utf8");
+
+function checkSample(payload, attestation, issuer, container) {
+  const encode = (value) => Buffer.from(value).toString("base64");
+  assert.ok(container.includes(`data-issuer="${issuer}"`));
+  assert.ok(container.includes(`data-bytes="${encode(payload)}" data-receipt="${encode(attestation)}"`));
+  const [, body, raw, signature] = attestation.match(/^([\s\S]*\n)Ed25519\t([a-f0-9]{64})\t([a-f0-9]{128})\n$/);
+  const bytes = Buffer.from(raw, "hex");
+  assert.equal(sha(bytes), issuer);
+  assert.ok(body.includes(`\nIssuer\t${issuer}\n`));
+  const key = createPublicKey({
+    key: { kty: "OKP", crv: "Ed25519", x: bytes.toString("base64url") },
+    format: "jwk",
+  });
+  const valid = (value) => verify(null, Buffer.from(value), key, Buffer.from(signature, "hex"));
+  assert.ok(valid(body));
+  assert.ok(body.endsWith(`\nArtifact\t${Buffer.byteLength(payload)}\t${sha(payload)}\n`));
+  assert.equal(valid(body.replace(sha(payload), sha(payload + " "))), false);
+  return body;
+}
+
+test("the example terms match the signed sale and the separate Drive catalog extract", async () => {
   const home = pages.get("/writ/");
   const guide = pages.get("/writ/exchange/");
-  const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
-  const read = (path) => readFile(new URL("./examples/" + path, import.meta.url), "utf8");
+  const policy = pages.get("/writ/policy/");
+  const csv = await read("download-sizes.csv");
+  const receipt = await read("download-sizes.writ");
+  const issuer = "f734db15c5198fcf87f9a3a011e62aa5d79bdc23ca2b6c1c98c726c5e6e3324b";
+  const body = checkSample(csv, receipt, issuer, home.split('class="sale-foot"')[1].split(">")[0]);
+  const comparison = policy.split('id="csv-check"')[1].split(">")[0];
+  assert.ok(comparison.includes(`data-size="${Buffer.byteLength(csv)}" data-sha256="${sha(csv)}"`));
+  assert.ok(guide.includes("--item download-sizes.csv --issuer " + issuer));
+  for (const row of ["Listing\t1\t2\tWrit download sizes", "Asset\tdrive\ts3\tdownload-sizes.csv",
+    "Seller\t1\tPublisher", "Buyer\t2\tAnalyst", "Audience\t2", "Delivered\t1797361681",
+    "Order\tsingle", "Payment\tcredits\t12\tcredits\t-"]) {
+    assert.ok(body.includes("\n" + row + "\n"), row);
+  }
+  for (const detail of ["Analyst only", "Publisher", "Version 2 · 227 bytes", "15 Dec 2026 · 19:08 UTC",
+    "12 test credits", "package-inventory.csv", "download-sizes.csv", sha(csv)]) {
+    assert.ok(home.includes(detail), detail);
+  }
+  const versions = JSON.parse(await read("drive-versions.json"));
+  assert.deepEqual(versions.map(({version, restrictions}) => [version, restrictions]),
+    [[1, 0], [2, 0], [3, 1], [4, 1], [5, 3], [6, 3]]);
+  const [original, copy, notes, renamed, restricted, restored] = versions;
+  for (const item of [original, copy]) {
+    assert.equal(item.bytes, Buffer.byteLength(csv));
+    assert.equal(item.sha256, sha(csv));
+    assert.ok(policy.includes(item.name));
+  }
+  assert.ok(copy.origins.includes(original.origins[0]));
+  for (const item of [renamed, restricted, restored]) {
+    assert.ok(item.origins.includes(notes.origins[0]));
+    assert.equal(item.sha256, notes.sha256);
+  }
+  assert.ok(restored.origins.includes(restricted.origins[0]));
+  assert.ok(!body.includes(original.name), "the receipt names the delivery, not the seller's earlier files");
+});
+
+test("each free file, feed entry and signature matches its sample key and release checksums", async () => {
+  const home = pages.get("/writ/");
+  const guide = pages.get("/writ/exchange/");
   const report = await read("operator-summary.tsv");
   const receipt = await read("operator-summary.writ");
   const history = await read("checksums.ndjson");
@@ -161,23 +233,9 @@ test("each file, feed entry and signature matches the sample key and release che
   assert.equal(samples[1][0], "94185be5bdfcd6c4af7ebaa23236a8aaf6409571d8cac6535795ea5e68c611e7  Writ-Exchange-Field-Guide.pdf");
   assert.equal(guide.split(kit).length, 3);
   const issuer = "766a7da5cb3de3c0c485a32f6922abcae885c5f98137e1000d23f58e37054b49";
-  assert.ok(home.includes('data-issuer="' + issuer + '"'));
   assert.ok(guide.includes("issuer=" + issuer));
   for (const [payload, attestation] of [[report, receipt], ...samples]) {
-    const encode = (value) => Buffer.from(value).toString("base64");
-    assert.ok(home.includes(`data-bytes="${encode(payload)}" data-receipt="${encode(attestation)}"`));
-    const [, body, raw, signature] = attestation.match(/^([\s\S]*\n)Ed25519\t([a-f0-9]{64})\t([a-f0-9]{128})\n$/);
-    const bytes = Buffer.from(raw, "hex");
-    assert.equal(sha(bytes), issuer);
-    assert.ok(body.includes(`\nIssuer\t${issuer}\n`));
-    const key = createPublicKey({
-      key: { kty: "OKP", crv: "Ed25519", x: bytes.toString("base64url") },
-      format: "jwk",
-    });
-    const valid = (value) => verify(null, Buffer.from(value), key, Buffer.from(signature, "hex"));
-    assert.ok(valid(body));
-    assert.ok(body.endsWith(`\nArtifact\t${Buffer.byteLength(payload)}\t${sha(payload)}\n`));
-    assert.equal(valid(body.replace(sha(payload), sha(payload + " "))), false);
+    checkSample(payload, attestation, issuer, home.split('class="records-box"')[1]);
   }
 });
 

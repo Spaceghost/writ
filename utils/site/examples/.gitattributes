@@ -1,3 +1,5 @@
 *.tsv -text
 *.writ -text
 *.ndjson -text
+*.csv -text
+*.json -text
