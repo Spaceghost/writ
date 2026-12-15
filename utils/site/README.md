@@ -1,8 +1,8 @@
 # Writ project website
 
-On [spacegho.st/writ](https://spacegho.st/writ/), follow two bike counts and see why a third one costs nothing. Change one digit of the station file to see its hash diverge from the signed receipt. The [field guide](https://spacegho.st/writ/exchange/) walks through the actual Linux pilot. The site has no market service, balances, file picker or payment endpoint. It serves the public examples and guides only.
+On [spacegho.st/writ](https://spacegho.st/writ/), inspect the Exchange screens, download the Linux kit and follow the [setup guide](https://spacegho.st/writ/exchange/) to share a file in an empty workspace. The public site serves static files. The market and its payment tests run in the separately downloaded pilot.
 
-The sample copy, Drive downloads, storage help, file rules, folder-sync development and test results retain their original URLs. With scripts disabled, all three market stories appear in full, file rules remain readable and both sample-copy outcomes work. The site links to the offline checker for readers without browser cryptography.
+The guide formats launch commands locally and can compare a selected archive with the published SHA-256 checksum. It never sends the archive or the member aliases to a server. With scripting off, all three screenshots, copy outcomes, default commands, terminal checksum instructions and downloads remain available.
 
 ## Edit and preview
 
@@ -16,13 +16,17 @@ node utils/site/preview.mjs ../writ-site-build/site-worker.mjs
 
 Open `http://127.0.0.1:4173/writ/`. The HTML files in `public/` are page bodies. Edit `layout.html` for the shared shell, `public/style.css` for layout, and the page list in `build.mjs` for titles, navigation and routes. The builder inserts the tagged release URLs into the page bodies. When updating the download version, check each package, the first-run button labels and the release guide.
 
-The policy panels illustrate `examples/Flow.bend` and `examples/Commit.bend`. The Exchange panels replay the [pilot walkthrough](https://github.com/Spaceghost/writ/blob/exchange-v0.1.0-pilot.1/docs/EXCHANGE-PILOT.md) in `public/index.html`. The script in `public/market.js` switches between those frames. Edit `public/exchange.css` for the market, guide and responsive navigation.
+The policy panels illustrate `examples/Flow.bend` and `examples/Commit.bend`. The Exchange gallery uses [captures of the released application](ARTWORK.md). Its navigation, local hash comparison, command formatting and sample consistency checks live in `public/market.js`. Keep all Writ decisions and verification of user receipts in the released program.
 
-The three files in `examples/` are byte copies of the [Pilot 1 release assets](https://github.com/Spaceghost/writ/releases/tag/exchange-v0.1.0-pilot.1). Preserve their line endings. The build embeds the signed samples so the browser can compare the displayed bytes and check Ed25519 signatures with Web Crypto without a network request. The public key and fingerprint ship together, which only demonstrates internal consistency. No script issues receipts, accepts user records or grants access. Check your own deliveries with the pilot’s verifier and an independently confirmed issuer.
+## Sample deliveries
 
-Every served asset has a SHA-256 ETag covering its original bytes. The builder writes `asset-manifest.json` and a deterministic module. The reviewed module budget is 704 KiB, up from 256 KiB to include the harbor illustration, a real pilot screenshot, a share image and the interactive examples. The share image is only for link previews. The market screenshot loads on the guide. Application binaries and source archives stay on GitHub. Review the individual assets and the compressed module before increasing the limit.
+The [report](examples/operator-summary.tsv) is the public operator summary from the [Pilot 1 release](https://github.com/Spaceghost/writ/releases/tag/exchange-v0.1.0-pilot.1). In a separate two-member workspace, one member requested this file for zero credits. The other member listed it for the requester. The recipient accepted the reply and saved both the file and its [signed receipt](examples/operator-summary.writ). This receipt covers delivery of the report. It does not certify the original test results.
 
-The [illustration and screenshots](ARTWORK.md) are served locally. The setup guide shows a lossless crop of `logs/drive-browser/denied-copy.png` from the published [Linux verification archive](https://github.com/Spaceghost/writ/releases/tag/desktop-v0.1.0-preview.4). The Latin Instrument Serif fonts are served locally under the [SIL Open Font License](public/fonts/OFL.txt).
+The same workspace published the release source checksum and then delivered two subsequent checksums for the Linux archive and PDF guide. The subscriber’s tab was closed during delivery. After a restart, the subscriber exported the [two feed entries](examples/checksums.ndjson). These signatures cover the checksum lines, while the separate download checker hashes a local copy of the Linux archive. The prior demo included inside the kit has a different issuer.
+
+The build preserves these bytes, embeds a second copy for local Web Crypto checks and serves all three files as downloads. The sample fingerprint is shipped with the page. The [offline instructions](https://spacegho.st/writ/exchange/#verify) distinguish the fixed example from checking a personal delivery with an independently confirmed fingerprint. Replace the issuer, signatures and pinned hashes together when updating the samples.
+
+Every asset has a SHA-256 ETag. The builder writes `asset-manifest.json` and a deterministic JavaScript module with a 704 KiB budget. Keep application binaries and source archives on GitHub. The [local Inter font](public/fonts/Inter-OFL.txt) and AVIF images require no third-party services.
 
 ## Verify and publish
 
@@ -34,9 +38,9 @@ for engine in chromium firefox webkit; do
 done
 ```
 
-Check direct page loads, legacy homepage anchors, the four desktop package links and hashes, the three example outcomes, keyboard focus, clipboard success and denial, reduced motion and the script-free pages. Review narrow and wide layouts. The Worker tests cover routing, media types, validators and request methods.
+Check direct page loads, legacy homepage anchors, the four desktop package links and hashes, the screenshot gallery, workspace commands, download rejection, sample hashes, keyboard focus, clipboard success and denial, reduced motion and the script-free pages. Review narrow and wide layouts. The Worker tests cover routing, media types, validators and request methods.
 
-The seven public HTML documents request `Cache-Control: no-transform`. This preserves the exact bytes covered by their validators and avoids third-party scripts that the site’s CSP would block. Cloudflare documents the effects on [Web Analytics injection](https://developers.cloudflare.com/web-analytics/faq/) and [JavaScript Detections](https://developers.cloudflare.com/cloudflare-challenges/challenge-types/javascript-detections/). This choice applies only to Writ’s static pages. The Worker has no login or trading endpoints. Keep any future private service separate.
+The seven public HTML documents and three sample downloads request `Cache-Control: no-transform`. This preserves the exact bytes covered by their validators and avoids third-party scripts that the site’s CSP would block. Cloudflare documents the effects on [Web Analytics injection](https://developers.cloudflare.com/web-analytics/faq/) and [JavaScript Detections](https://developers.cloudflare.com/cloudflare-challenges/challenge-types/javascript-detections/). This choice applies only to Writ’s documents and signed examples. The Worker has no login or trading endpoints. Keep any future private service separate.
 
 `deployment.json` identifies the existing `writ-site` Worker, its metadata and its two routes in the `spacegho.st` zone. Record the active deployment and version before uploading a candidate. Use the Workers versions API to upload the built `site-worker.mjs` as the named module with the compatibility date and empty bindings. Check the candidate and deploy that version on the existing routes. Leave the Worker’s observability settings and zone rules intact. Record the website source commit, returned deployment and version IDs and asset hashes. Verify the published canonical URLs, body bytes, release links and browser behavior. To roll back the static site, deploy the recorded previous version.
 

@@ -1,0 +1,14 @@
+WRIT-EXCHANGE-RECEIPT1
+Issuer	766a7da5cb3de3c0c485a32f6922abcae885c5f98137e1000d23f58e37054b49
+Receipt	1
+Listing	1	1	Exchange activity report
+Asset	drive	local	operator-summary.tsv
+Seller	1	Publisher
+Buyer	2	Reviewer
+Audience	2
+Published	1797347045
+Delivered	1797347047
+Order	bounty	1
+Payment	free	0	credits	-
+Artifact	601	86528d64292715e76466338d4157c70531e0c527ea9e27710e0b981516ab16be
+Ed25519	13a79134507fbbefe06a8a20b8436f9986b53189b4a55381a46b6409629d033a	058a5d8e12b80745144437bd0c0f5a729954457c54aca48e01f1ddc1c85b84ea3a44f0585cb25c0ae46aaec090e8c1f81724c7a4840c08d8788f2a2f059e590d

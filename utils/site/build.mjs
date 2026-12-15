@@ -18,21 +18,21 @@ const pages = [
   {
     slug: "",
     label: "Home",
-    title: "Writ · A market for live data",
+    title: "Writ Exchange · Run your own data market",
     description:
-      "Sell files, post bounties and follow live updates in Writ Exchange. Try a trade and check a signed sample in your browser, then run the local pilot.",
+      "Run a private data market on Linux. Share files, request data and subscribe to updates with signed receipts. The pilot uses test payments only.",
   },
   {
     slug: "exchange",
     menu: "main",
-    label: "Exchange",
-    title: "Run your own data market · Writ Exchange",
+    label: "Setup guide",
+    title: "Set up Writ Exchange · Linux guide",
     description:
-      "Get the Linux x64 pilot, walk through four roles and start a private data market with credits, an x402 test wallet or test invoices.",
+      "Check the Linux download, create a workspace for 2–8 members and share a first file. Includes test payments, feed limits and offline receipt checks.",
   },
   {
     slug: "policy",
-    menu: "main",
+    menu: "project",
     label: "File rules",
     title: "How file rules work · Writ Drive",
     description:
@@ -57,7 +57,7 @@ const pages = [
   {
     slug: "folder-sync",
     menu: "project",
-    label: "Folder sync in development",
+    label: "Folder sync",
     title: "Folder sync in development · Writ",
     description:
       "How two people can save different files in the same folder and what has been tested with larger files.",
@@ -80,20 +80,25 @@ const packagePrefix = downloads + "/Writ-" + version + "-";
 const pilotTag = "exchange-v0.1.0-pilot.1";
 const pilotAssets = repository + "/releases/download/" + pilotTag;
 const pilotTree = repository + "/blob/" + pilotTag;
-// Preserve every byte of the public sample, including the final newline.
-const sample = await readFile(resolve(source, "examples/bike-stations.csv"), "utf8");
-const receipt = await readFile(resolve(source, "examples/bike-stations.writ"));
-const readings = await readFile(resolve(source, "examples/readings.ndjson"), "utf8");
-const signedReadings = readings.trimEnd().split("\n").map((line) => {
-  const row = JSON.parse(line);
-  const data = Buffer.from(row.base64, "base64").toString();
-  if (!/^Pier,\d,\d$/.test(data) || !Number.isSafeInteger(row.receipt))
-    throw new Error("Unexpected pilot reading");
-  const signed = Buffer.from(row.attestation).toString("base64");
-  return `<li data-receipt="${signed}"><code>${data}</code> · Receipt ${row.receipt}<span></span></li>`;
-}).join("\n");
-if (!/^[A-Za-z0-9,_\n]+$/.test(sample) || !sample.includes("\nPier,10,"))
-  throw new Error("Review the receipt demonstration before replacing the sample");
+// These are exports of the released program. The two signed feed items are
+// checksums for the kit and guide. The binaries themselves stay on GitHub.
+const sample = await readFile(resolve(source, "examples/operator-summary.tsv"));
+const receipt = await readFile(resolve(source, "examples/operator-summary.writ"));
+const readings = await readFile(resolve(source, "examples/checksums.ndjson"));
+const issuer = "766a7da5cb3de3c0c485a32f6922abcae885c5f98137e1000d23f58e37054b49";
+const kitHash = "428a97d3d69666a8ad96abef7154436b688b0e0f618d2104a48292af99bf0253";
+const guideHash = "94185be5bdfcd6c4af7ebaa23236a8aaf6409571d8cac6535795ea5e68c611e7";
+const updates = readings.toString().trimEnd().split("\n").map((line) => JSON.parse(line));
+const records = [
+  [sample, receipt],
+  ...updates.map(({ base64, attestation }) => [Buffer.from(base64, "base64"), Buffer.from(attestation)]),
+];
+if (records.length !== 3 || records[1][0].toString() !== kitHash + "  writ-exchange-pilot-linux-x64.tar.gz" ||
+    records[2][0].toString() !== guideHash + "  Writ-Exchange-Field-Guide.pdf")
+  throw new Error("Review the download checksums and signed release feed together");
+const evidence = records.map(([payload, attestation]) =>
+  'data-bytes="' + payload.toString("base64") + '" data-receipt="' + attestation.toString("base64") + '"'
+);
 const releaseFields = {
   pilotRelease: repository + "/releases/tag/" + pilotTag,
   pilotKit: pilotAssets + "/writ-exchange-pilot-linux-x64.tar.gz",
@@ -105,9 +110,10 @@ const releaseFields = {
   pilotRecords: pilotTree + "/verification/local-feed-exchange/README.md",
   pilotTree,
   pilotAssets,
-  signedReadings,
-  signedFile: receipt.toString("base64"),
-  csv: sample.replace("Pier,10,", 'Pier,<mark id="capacity">10</mark>,'),
+  issuer, kitHash, guideHash,
+  reportRecord: evidence[0],
+  kitRecord: evidence[1],
+  guideRecord: evidence[2],
   version,
   syncSource: repository + "/blob/3fdd3021309845178e6154c7b7005470fffb741d",
   release: repository + "/releases/tag/" + tag,
@@ -127,13 +133,22 @@ function addAsset(name, type, bytes, binary = false) {
   manifest[name] = { sha256, bytes: bytes.length, type };
 }
 
+for (const [name, type, bytes] of [
+  ["operator-summary.tsv", "text/tab-separated-values; charset=utf-8", sample],
+  ["operator-summary.writ", "application/octet-stream", receipt],
+  ["checksums.ndjson", "application/x-ndjson", readings],
+]) addAsset("samples/" + name, type, bytes, true);
+
 const layout = await readFile(resolve(source, "layout.html"), "utf8");
 for (const page of pages) {
   const folder = page.slug ? page.slug + "/" : "";
   const marketPreview = !page.slug || page.slug === "exchange";
   function linksFor(menu) {
     const links = pages.filter((item) => item.menu === menu);
-    if (menu === "main") links.splice(1, 0, { href: "/writ/#drive", label: "Writ Drive" });
+    if (menu === "main") {
+      links.splice(1, 0, { href: "/writ/#drive", label: "Writ Drive" });
+      links.splice(-1, 0, { href: repository, label: 'GitHub <span aria-hidden="true">↗</span>' });
+    }
     return links
       .map(({ slug, href, label }) => {
         const current = slug === page.slug ? ' aria-current="page"' : "";
@@ -146,11 +161,11 @@ for (const page of pages) {
     ...releaseFields,
     ...page,
     path: "/writ/" + folder,
-    previewImage: marketPreview ? "market-card.jpg" : "origins.webp",
+    previewImage: marketPreview ? "exchange.jpg" : "origins.webp",
     previewAlt: marketPreview
-      ? "Writ Exchange · A market for live data. A stone gargoyle watches a ferry cross a sunlit harbor."
+      ? "Writ Exchange for Linux. Share a file, post a request or follow a feed."
       : "Layers of glass and paper connected by one red thread",
-    extraHead: page.slug ? "" : '<script src="/writ/market.js" defer></script>',
+    extraHead: marketPreview ? '<script src="/writ/market.js" defer></script>' : "",
     homeCurrent: page.slug ? "false" : "page",
     mainNav: linksFor("main"),
     projectNav: linksFor("project"),
@@ -170,14 +185,15 @@ const files = {
   "market.js": "text/javascript; charset=utf-8",
   "exchange.css": "text/css; charset=utf-8",
   "mark.svg": "image/svg+xml",
-  "media/harbor.avif": "image/avif",
-  "media/market.avif": "image/avif",
-  "media/market-card.jpg": "image/jpeg",
+  "media/file.avif": "image/avif",
+  "media/request.avif": "image/avif",
+  "media/follow.avif": "image/avif",
+  "media/inbox.avif": "image/avif",
+  "media/exchange.jpg": "image/jpeg",
   "media/origins.webp": "image/webp",
   "media/copy-window.webp": "image/webp",
-  "fonts/instrument-serif-normal.woff2": "font/woff2",
-  "fonts/instrument-serif-italic.woff2": "font/woff2",
-  "fonts/OFL.txt": "text/plain; charset=utf-8",
+  "fonts/inter-latin.woff2": "font/woff2",
+  "fonts/Inter-OFL.txt": "text/plain; charset=utf-8",
 };
 for (const [name, type] of Object.entries(files)) {
   const bytes = await readFile(resolve(source, "public", name));

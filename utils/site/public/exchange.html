@@ -1,126 +1,189 @@
 <div class="wrap">
-  <header class="page-intro pilot-intro">
-    <div>
-      <p class="edition"><span class="signal" aria-hidden="true"></span> Writ Exchange <span>Pilot 01</span></p>
-      <h1>Run a market <em>of your own.</em></h1>
-      <p>Four neighbors, a bike station directory and a question about parking. Try every role on a Linux x64 computer, then open a private market for your group.</p>
-      <div class="actions">
-        <a class="button" href="{{pilotKit}}">Get the Linux kit <span aria-hidden="true">↓</span></a>
-        <a class="text-link" href="{{pilotPDF}}">Field guide (PDF) <span aria-hidden="true">↓</span></a>
-      </div>
-      <p class="disclosure">42.9 MiB · Prerelease · Test payments only</p>
+  <header class="page-intro manual-title">
+    <p class="eyebrow">Writ Exchange · Linux x64</p>
+    <h1>Set up a private data market</h1>
+    <p>Start with two tabs on one computer. You’ll create an empty workspace, share a file and check the copy in the recipient’s inbox.</p>
+    <div class="actions">
+      <a class="button" href="{{pilotKit}}"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16v4h16v-4M7 10l5 5 5-5M12 3v12"/></svg>Download for Linux</a>
+      <a class="text-link" href="{{pilotRelease}}">Release notes <span aria-hidden="true">↗</span></a>
     </div>
-    <figure>
-      <img src="/writ/media/market.avif" width="1440" height="1024" alt="Theo’s view of the market with a bike station directory for 12 credits, farmers market hours for 7 and a free set of water temperatures." />
-      <figcaption>Inside the packaged demo · <a href="/writ/#market">Try the browser walkthrough</a></figcaption>
-    </figure>
+    <p class="download-note">42.9 MiB · Pilot 1 prerelease · Test payments only</p>
   </header>
   <div class="help-layout manual">
     <nav class="contents" aria-label="Exchange guide">
-      <a href="#start">Launch the demo</a>
-      <a href="#roles">Play four roles</a>
-      <a href="#payments">Ways to pay</a>
-      <a href="#verify">Verify a receipt</a>
-      <a href="#private">Invite your group</a>
+      <a href="#start">1. Check and extract</a>
+      <a href="#private">2. Start a workspace</a>
+      <a href="#roles">3. Share a file</a>
+      <a href="#requests">Request data</a>
+      <a href="#payments">Test payments</a>
+      <a href="#feeds">Publish a feed</a>
+      <a href="#verify">Verify a delivery</a>
       <a href="#limits">Pilot limits</a>
-      <a href="#source">Source and checksums</a>
+      <a href="#source">Source and documentation</a>
     </nav>
     <div class="answers">
       <section id="start">
-        <h2>Launch the demo</h2>
-        <p>The kit includes the runtime, operator instructions, a six-page field guide and signed samples. You can run it locally without a cloud account or the desktop app.</p>
-        <p>Download the <a href="{{pilotKit}}">kit</a> and <a href="{{pilotSums}}">checksums</a> into a new directory. In a private terminal there, check the archive first. Continue only if it prints <strong>OK</strong>.</p>
-        <div class="command">
-          <button type="button" hidden>Copy check</button>
-          <pre><code>grep '  writ-exchange-pilot-linux-x64.tar.gz$' SHA256SUMS | sha256sum --check --strict -</code></pre>
-          <span role="status"></span>
+        <h2>1. Check and extract the kit</h2>
+        <p>Save the <a href="{{pilotKit}}">Linux archive</a> in a new folder on a trusted Linux x64 computer. The kit includes the runtime. All you need is a browser and a terminal.</p>
+        <div id="package-check" hidden data-size="44983076" data-sha256="{{kitHash}}">
+          <label for="package-file">Check the archive in your browser</label>
+          <p id="local-note">Choose the downloaded file or use the terminal check below. The browser compares checksums on this device. Nothing is uploaded.</p>
+          <input id="package-file" type="file" aria-describedby="local-note" />
+          <p id="package-result" role="status"></p>
         </div>
-        <div class="command">
-          <button type="button" hidden>Copy launch commands</button>
+        <details class="extra terminal-check" open>
+          <summary>Check in your terminal</summary>
+          <p>Open a terminal in the download folder and compare the file with the <a href="{{pilotSums}}">release checksums</a>. Look for <strong>OK</strong>.</p>
+          <div class="command">
+            <button type="button" hidden>Copy check</button>
+            <pre><code>printf '%s  %s\n' \
+  {{kitHash}} \
+  writ-exchange-pilot-linux-x64.tar.gz | sha256sum --check --strict -</code></pre>
+            <span role="status"></span>
+          </div>
+        </details>
+        <p>Once the checksum matches, extract the archive in that folder. Run the remaining commands from <code>writ-exchange-pilot</code>.</p>
+        <div class="command" id="extract">
+          <button type="button" hidden>Copy extraction commands</button>
           <pre><code>tar -xzf writ-exchange-pilot-linux-x64.tar.gz
-cd writ-exchange-pilot
-./writ-exchange-linux-x64/writ-exchange --demo</code></pre>
+cd writ-exchange-pilot</code></pre>
           <span role="status"></span>
         </div>
-        <p>Open each one-use link in a separate tab on this computer. Keep those links private. Save the workspace path to return later. Stop the market with <kbd>Ctrl+C</kbd>.</p>
       </section>
+
+      <section id="private">
+        <h2>2. Start a workspace</h2>
+        <p>Choose a new folder in your home directory and 2–8 different aliases. The first launch fixes the member list. Use aliases you can share with recipients, since they appear on receipts.</p>
+        <div id="workspace" hidden>
+          <label for="folder">Workspace folder <span>under <code>$HOME</code></span></label>
+          <input id="folder" value="writ-pilot" spellcheck="false" autocapitalize="none" autocomplete="off" aria-describedby="input-error" />
+          <label for="members">Member aliases <span>separated by commas</span></label>
+          <input id="members" value="Publisher, Reviewer" spellcheck="false" autocapitalize="none" autocomplete="off" aria-describedby="input-error" />
+          <p id="input-error" role="status"></p>
+          <p>Editing these fields updates the commands below in your browser. Run the command on your host to create the workspace.</p>
+        </div>
+        <div class="command" id="launch">
+          <button type="button" hidden>Copy launch command</button>
+          <pre><code>./writ-exchange-linux-x64/writ-exchange --data "$HOME/writ-pilot" --members 'Publisher,Reviewer'</code></pre>
+          <span role="status"></span>
+        </div>
+        <p>Open one link per member in a separate browser tab on the host. Each link works once. Keep the terminal and links private. Each link gives access to that member’s account.</p>
+        <details class="extra">
+          <summary>Stop and resume this workspace</summary>
+          <p>Save the path printed at launch. Press <kbd>Ctrl+C</kbd> in the terminal to stop. Restart with the same build and directory for new links. If you changed the defaults, make sure the path below matches your saved path.</p>
+          <div class="command" id="resume">
+            <button type="button" hidden>Copy restart command</button>
+            <pre><code>./writ-exchange-linux-x64/writ-exchange --data "$HOME/writ-pilot"</code></pre>
+            <span role="status"></span>
+          </div>
+          <p><a href="{{pilotOperator}}#make-and-restore-a-backup">Backup and recovery instructions</a></p>
+        </details>
+        <details class="extra">
+          <summary>Invite someone on another device</summary>
+          <p>Local links work on the host only. On a trusted private network, the operator can <a href="{{pilotOperator}}#use-another-device">enroll each device</a> with its own certificate and one-use HTTPS link. Keep the server off the public internet.</p>
+        </details>
+      </section>
+
       <section id="roles">
-        <h2>Play four roles</h2>
-        <p>All four people and their stations are fictional. Each starts with 1,000 local credits and 100.00 test USD.</p>
+        <h2>3. Share a file</h2>
+        <p>Start with a small, original public file you’re allowed to share. Leave out personal or confidential information. You can also use the <a href="/writ/samples/operator-summary.tsv" download>pilot test report (TSV)</a>.</p>
         <ol class="steps">
-          <li><strong>Theo buys a file.</strong> In Market, buy Bike station inventory for 12 credits. Find the CSV and signed receipt in Inbox.</li>
-          <li><strong>Inez awards a bounty.</strong> Open Bounties → Mine and review Mara’s answer to the parking question. Pay 12 credits and get 8 back.</li>
-          <li><strong>Theo follows a feed.</strong> Follow Cedar Street bike docks for two future readings at 4 credits each. Close Theo’s tab if you want to test offline delivery.</li>
-          <li><strong>Mara posts three counts.</strong> In Selling, send <code>Pier,5,5</code>, <code>Pier,6,4</code> and <code>Pier,4,6</code> separately. The first two reach Theo and earn Mara 8 credits in all.</li>
-          <li><strong>Sol signs a purchase.</strong> Open the bike inventory, select x402 or invoice, then choose the wallet. Review and sign for 1.05 test USD.</li>
+          <li>In the first tab, choose <strong>Sell a file → Add a file to Drive</strong>. Select the file, check the sharing rule and choose <strong>Save and review</strong>. The file is still private to this member.</li>
+          <li>Enter a description and choose the other member under <strong>Audience</strong>. Set the price to <strong>0</strong> for a free copy. Review the terms and choose <strong>List file</strong>.</li>
+          <li>In the second tab, find the listing in <strong>Market</strong>, choose <strong>Collect free</strong> and then <strong>Collect file</strong>. Open the delivery in <strong>Inbox</strong>. Save both the file and its signed receipt.</li>
         </ol>
-        <p>Five deliveries reach three buyers. Mara earns 32 credits and 1.05 test USD. <a href="{{pilotAssets}}/operator-summary.tsv">Get the sample operator report (TSV)</a> or <a href="{{pilotRun}}">follow the full walkthrough</a>.</p>
+        <p>To stop future sales, withdraw the listing under <strong>Selling</strong>. Recipients keep their copies. <a href="/writ/#file-sale">View the file picker</a>.</p>
       </section>
+
+      <section id="requests">
+        <h2>Request data</h2>
+        <p>Choose <strong>Bounties → Post a bounty</strong>, describe the file you need and set a maximum price. Your budget is reserved for up to 24 hours. Accept one reply to pay its listed price. Any unused credits return to your balance.</p>
+        <p>To respond, open <strong>Reply to bounty</strong> and offer an eligible listing. Only you and the requester see your reply. Sending it costs nothing. <a href="/writ/#bounty">View the request form</a>.</p>
+      </section>
+
       <section id="payments">
-        <h2>Three ways to pay</h2>
-        <p>None has cash value. A seller can add either or both test USD options to one paid version in Selling. A new version needs a fresh choice.</p>
+        <h2>Compare test payments</h2>
         <dl class="fields">
           <div>
             <dt>Local credits</dt>
-            <dd>Set a price or share for free. Bounties reserve a budget. Orders for future readings charge on delivery. Both use credits only.</dd>
+            <dd>Each member starts with 1,000 credits. Price an item from 0 to 1,000. Bounties and orders for future updates use credits only.</dd>
           </div>
           <div>
             <dt>x402 test wallet</dt>
-            <dd>The buyer signs one exact purchase in the tab. It uses a local test balance. No external wallet, blockchain transfer or conversion is involved.</dd>
+            <dd>The buyer signs one purchase in the browser. The wallet starts with 100.00 test USD. The payment stays local and uses no real funds.</dd>
           </div>
           <div>
             <dt>Test invoice</dt>
-            <dd>The buyer downloads an invoice. The operator checks the details and records confirmation separately. Both balances stay unchanged.</dd>
+            <dd>The buyer downloads an invoice. The operator checks the details and records the test confirmation separately. Both local balances stay unchanged.</dd>
           </div>
         </dl>
-        <p><a href="{{pilotOperator}}#three-payment-methods">Run a test invoice and review the payment records <span aria-hidden="true">↗</span></a></p>
+        <p>On a paid listing, use <strong>Selling → Add payment methods</strong> to offer the wallet, invoice or both for that version. There are no cash payments or payouts. <a href="{{pilotOperator}}#three-payment-methods">Review checkout and invoice steps</a>.</p>
       </section>
+
+      <section id="feeds">
+        <h2>Publish a feed</h2>
+        <p>Choose <strong>Publish a feed</strong>, set the audience and price, and enter the first update. These terms apply to the whole feed. Use <strong>Selling</strong> to post new readings.</p>
+        <p>From another member’s tab, choose <strong>Follow</strong>. Order 1–25 future updates for up to 24 hours. The buyer pays on delivery, even if the tab is closed. Use the stop control to end the order early.</p>
+        <p>For automatic updates, choose <strong>Selling → Connect source</strong> on the host. Run the command shown there, compare the public key and approve a limit. The local program can submit up to 25 lines within one hour. Each accepted line can charge followers.</p>
+        <figure class="app-shot">
+          <a class="expand-shot" href="/writ/media/inbox.avif" aria-label="Enlarge the feed inbox">
+            <img src="/writ/media/inbox.avif" alt="The Exchange inbox shows two release checksums and an Export NDJSON button." width="1422" height="1092" loading="lazy" />
+          </a>
+          <figcaption>After a restart, the recipient can still select the feed in <strong>Inbox</strong> and export the signed entries as NDJSON.</figcaption>
+        </figure>
+        <p><a href="{{pilotOperator}}#publish-a-stream">Connect a program to a feed</a> · <a href="/writ/#live-feed">View the follow order</a></p>
+      </section>
+
       <section id="verify">
-        <h2>Verify a receipt offline</h2>
-        <p>The kit contains files from a closed demo. From the extracted <code>writ-exchange-pilot</code> directory, compare receipt 20025 with Sol’s file and check each of Theo’s two readings.</p>
+        <h2>Verify a delivery offline</h2>
+        <p>Get the issuer fingerprint directly from the operator through a separate trusted channel. The operator can print it with <code>--data</code> and <code>--fingerprint</code>. Keep the downloaded bytes unchanged, including line endings.</p>
+        <p>Run the following from the extracted kit. Replace <code>HEX</code> with that fingerprint and use your actual file paths.</p>
         <div class="command">
-          <button type="button" hidden>Copy checks</button>
-          <pre><code>issuer=95ae1090754b2f88c4ec16902fe0d6bbec43aa3199094b08ae87f85bf7744e9d
+          <button type="button" hidden>Copy receipt command</button>
+          <pre><code>./writ-exchange-linux-x64/writ-exchange --check-receipt receipt.writ \
+  --item file.tsv --issuer HEX</code></pre>
+          <span role="status"></span>
+        </div>
+        <details class="extra" id="examples">
+          <summary>Check the three website samples</summary>
+          <p>Save the <a href="/writ/samples/operator-summary.tsv" download>report</a>, <a href="/writ/samples/operator-summary.writ" download>receipt</a> and <a href="/writ/samples/checksums.ndjson" download>feed history</a> in the extracted <code>writ-exchange-pilot</code> folder. These exports use the sample key below. The kit’s built-in demo has its own key.</p>
+          <div class="command" id="sample-check">
+            <button type="button" hidden>Copy sample checks</button>
+            <pre><code>issuer={{issuer}}
 app=./writ-exchange-linux-x64/writ-exchange
-"$app" --check-receipt deliveries/bike-stations.writ \
-  --item deliveries/bike-stations.csv --issuer "$issuer"
-"$app" --check-history deliveries/readings.ndjson --issuer "$issuer"</code></pre>
-          <span role="status"></span>
-        </div>
-        <p>The included fingerprint lets you check this sample’s consistency. For a real workspace, confirm the receipt issuer independently. These checks cannot establish whether readings are missing or the original counts were accurate.</p>
-        <p><a href="/writ/#receipt">Change one digit in your browser</a> · <a href="{{pilotAssets}}/bike-stations.csv">CSV</a> · <a href="{{pilotAssets}}/bike-stations.writ">Receipt</a> · <a href="{{pilotAssets}}/readings.ndjson">Readings</a></p>
-      </section>
-      <section id="private">
-        <h2>Invite your group</h2>
-        <p>Try a fresh market for two to eight people. The first launch fixes the roster. Choose aliases and a new private workspace outside the app. Run this from the extracted kit.</p>
-        <div class="command">
-          <button type="button" hidden>Copy commands</button>
-          <pre><code>market="$HOME/writ-garden"
-./writ-exchange-linux-x64/writ-exchange --data "$market" --members Luca,Nora,Pia</code></pre>
-          <span role="status"></span>
-        </div>
-        <p>Ask for rain totals, sell a file to just one buyer and pair a publisher for two new counts. The <a href="{{pilotRun}}#start-from-an-empty-market">garden example</a> covers all three.</p>
-        <details class="extra">
-          <summary>Connect a source, Drive or a second device</summary>
-          <p>Approve a local <a href="{{pilotOperator}}#publish-a-stream">publisher</a> for up to 25 readings in one hour. It sends the lines you provide. Each post can charge active followers. You can stop it early.</p>
-          <p>Start with the local file picker. An operator can also <a href="{{pilotOperator}}#link-an-existing-writ-drive">link an isolated Drive</a> with permission from its owner. Keep that Drive idle and use public samples only.</p>
-          <p>For another browser on a trusted private network, follow <a href="{{pilotOperator}}#use-another-device">device enrollment</a>. Each device needs its own certificate. Keep the service off the public internet.</p>
+"$app" --check-receipt operator-summary.writ \
+  --item operator-summary.tsv --issuer "$issuer"
+"$app" --check-history checksums.ndjson --issuer "$issuer"</code></pre>
+            <span role="status"></span>
+          </div>
+          <p>Expect one verified file receipt and two signed feed entries. The website provides both the records and the key, so this checks their consistency.</p>
         </details>
-        <details class="extra">
-          <summary>Resume the same workspace</summary>
-          <p>Use the original app version with <code>--data</code> and the path printed at launch. Omit <code>--members</code> when returning. Restarting creates fresh one-use links. <a href="{{pilotOperator}}#make-and-restore-a-backup">Read the backup and recovery guide</a>.</p>
-        </details>
+        <p>A match confirms the signed statement and exact bytes for that key. It cannot establish the accuracy of the data or the completeness of a history. <a href="{{pilotOperator}}#check-a-signed-copy-offline">Read the verification instructions</a>.</p>
       </section>
+
       <section id="limits">
         <h2>Pilot limits</h2>
-        <p>One trusted operator controls identities, keys, time and recovery. Use original, public observations you have permission to share. Leave people, private locations and device traces out. A recipient can keep a downloaded copy.</p>
-        <p>Files can be up to 16 MiB and readings up to 4 KiB. An order covers 1–25 future updates over at most 24 hours. It never renews itself.</p>
-        <p>Each workspace has room for 48 listings, 256 deliveries and 1,024 accepted events over its lifetime. <a href="{{pilotOperator}}#run-a-private-market">Review all limits and reports</a>.</p>
+        <p>One trusted operator controls the database, clock, accounts and signing key. Keep a private local workspace. Only share public data you have permission to distribute.</p>
+        <dl class="fields">
+          <div><dt>Files and feeds</dt><dd>Up to 16 MiB per file and 4 KiB per update.</dd></div>
+          <div><dt>Workspace lifetime</dt><dd>48 listings, 256 deliveries and 1,024 accepted events. Closed listings and free deliveries count. At the event limit, existing copies stay available for recovery.</dd></div>
+        </dl>
+        <p>Run the restart command with <code>--summary</code> at the end to see remaining capacity. <a href="{{pilotOperator}}#run-a-private-market">See all limits and reporting commands</a>.</p>
       </section>
+
       <section id="source">
-        <h2>Source and checksums</h2>
-        <p>The <a href="{{pilotRelease}}">Pilot 1 prerelease</a> includes the <a href="{{pilotSource}}">matching source archive</a>, <a href="{{pilotSums}}">SHA-256 checksums</a> and all sample files. Checksums detect differences from a trusted list. They do not authenticate a publisher.</p>
-        <p><a href="/writ/evidence/#exchange-records">What the pilot tests cover</a> · <a href="{{pilotOperator}}#build-the-linux-x64-package">Build from source</a></p>
+        <h2>Source and documentation</h2>
+        <p><a href="{{pilotSource}}">Pilot 1 source archive</a> · <a href="{{pilotSums}}">SHA-256 checksums</a> · <a href="{{pilotOperator}}">Operator guide</a> · <a href="/writ/evidence/#exchange-records">Test results</a></p>
+        <p>Checksums detect differences from a known copy. Confirm the publisher separately. The <a href="{{pilotRelease}}">prerelease</a> includes the Linux kit and the matching source.</p>
+        <details class="extra">
+          <summary>Run the optional demo with preloaded examples</summary>
+          <p>From the extracted kit, run the demo in a separate workspace. The <a href="{{pilotPDF}}">field guide (PDF)</a> and <a href="{{pilotRun}}">walkthrough</a> use fictional data and test balances.</p>
+          <div class="command">
+            <button type="button" hidden>Copy demo command</button>
+            <pre><code>./writ-exchange-linux-x64/writ-exchange --demo</code></pre>
+            <span role="status"></span>
+          </div>
+        </details>
       </section>
     </div>
   </div>

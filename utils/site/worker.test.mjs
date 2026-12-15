@@ -46,7 +46,7 @@ test("only published paths are served, with correct media types", async () => {
   }
 });
 
-test("only page bytes opt out of rewriting, including on revalidation", () => {
+test("HTML opts out of rewriting on initial requests and revalidation", () => {
   for (const options of [{}, { method: "HEAD" }, { headers: { "if-none-match": '"page"' } }]) {
     const headers = request("/writ/", options).headers;
     assert.equal(headers.get("cache-control"), "public, max-age=0, must-revalidate, no-transform");

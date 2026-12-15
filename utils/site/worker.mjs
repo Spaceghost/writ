@@ -40,11 +40,14 @@ export function createWorker(assets) {
         "content-type": asset.type,
         // The HTML carries signed samples. Keep its bytes consistent with the
         // published hash and the scripts allowed by the same-origin CSP.
-        "cache-control": asset.type.startsWith("text/html")
+        "cache-control": asset.type.startsWith("text/html") || name.startsWith("samples/")
           ? "public, max-age=0, must-revalidate, no-transform"
           : "public, max-age=0, must-revalidate",
         etag: asset.etag,
       };
+      if (name.startsWith("samples/")) {
+        headers["content-disposition"] = 'attachment; filename="' + name.slice(8) + '"';
+      }
       if (request.headers.get("if-none-match") === asset.etag) return respond(null, 304, headers);
       if (isHead) return respond(null, 200, headers);
       const body = asset.base64

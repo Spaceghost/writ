@@ -50,6 +50,11 @@ test("site navigation resolves with no script, including local fragments", () =>
     for (const [, href] of html.matchAll(/<a\s[^>]*?href="([^"]+)"/g)) {
       const link = new URL(href, origin + path);
       if (link.origin !== origin) continue;
+      const name = link.pathname.slice("/writ/".length);
+      if (Object.hasOwn(manifest, name) && !name.endsWith(".html")) {
+        assert.equal(link.hash, "");
+        continue;
+      }
       const target = pages.get(link.pathname);
       assert.ok(target, href);
       if (link.hash) assert.ok(target.includes(`id="${link.hash.slice(1)}"`), href);
@@ -72,11 +77,13 @@ test("the pilot and Drive routes stay distinct and link to the pinned public dow
   }
   assert.deepEqual(files, new Set([
     "SHA256SUMS", "Writ-Exchange-Field-Guide.pdf", "writ-source.tar.gz",
-    "writ-exchange-pilot-linux-x64.tar.gz", "bike-stations.csv",
-    "bike-stations.writ", "readings.ndjson", "operator-summary.tsv",
+    "writ-exchange-pilot-linux-x64.tar.gz", "operator-summary.tsv",
   ]));
   const guide = pages.get("/writ/exchange/");
-  assert.match(guide, /cd writ-exchange-pilot\n\.\/writ-exchange-linux-x64\/writ-exchange --demo/);
+  assert.match(guide, /tar -xzf writ-exchange-pilot-linux-x64.tar.gz\ncd writ-exchange-pilot/);
+  assert.match(guide, /--data "\$HOME\/writ-pilot" --members 'Publisher,Reviewer'/);
+  assert.match(guide, /--check-receipt operator-summary\.writ/);
+  assert.match(guide, /--check-history checksums\.ndjson/);
   assert.match(guide, /x402 test wallet/);
   assert.match(guide, /Test invoice/);
   assert.match(guide, /Local credits/);
@@ -85,49 +92,80 @@ test("the pilot and Drive routes stay distinct and link to the pinned public dow
   assert.equal(response.headers.get("location"), "/writ/exchange/?from=site");
 });
 
-test("all three cases have readable outcomes and matching frames with no network input", async () => {
-  const html = pages.get("/writ/");
-  for (const [id, count, outcome] of [
-    ["file-sale", 3, "Mara earns 12 credits"],
-    ["bounty", 3, "8 unspent credits return"],
-    ["live-feed", 5, "No third delivery or charge"],
-  ]) {
-    const body = html.split(`<article class="trade" id="${id}"`)[1].split("</article>")[0];
-    assert.ok(body.includes(outcome));
-    assert.equal((body.match(/<li data-action=/g) || []).length, count - 1);
-    for (const [, content] of body.matchAll(/<div class="(?:slip|account)">([\s\S]*?)\n        <\/div>/g)) {
-      assert.equal((content.match(/<p data-scene/g) || []).length, count);
-    }
-    assert.equal(html.split(`href="#${id}"`).length >= 3, true);
+test("the homepage presents the pilot, three screens and actual files without a service", async () => {
+  const home = pages.get("/writ/");
+  assert.match(home, /No real charges or payouts/);
+  for (const [id, name] of [["file-sale", "file"], ["bounty", "request"], ["live-feed", "follow"]]) {
+    const body = home.split(`<figure id="${id}">`)[1].split("</figure>")[0];
+    assert.ok(home.includes('href="#' + id + '"'));
+    assert.ok(body.includes('src="/writ/media/' + name + '.avif"'));
+    assert.match(body, /<figcaption>.+<\/figcaption>/);
   }
-  assert.doesNotMatch(html, /<form\b|<input\b|<script(?! src=)/);
-  assert.doesNotMatch(await worker.fetch(new Request(origin + "/writ/market.js")).text(), /\b(fetch|WebSocket|sendBeacon|localStorage|XMLHttpRequest)\b/);
+  const guide = pages.get("/writ/exchange/");
+  assert.equal(guide.match(/<input /g).length, 3);
+  assert.match(guide, /id="package-file" type="file"/);
+  assert.match(guide, /id="workspace" hidden/);
+  for (const html of pages.values()) {
+    assert.doesNotMatch(html, /<form\b|<script(?! src=)|<iframe\b/);
+    for (const [, src] of html.matchAll(/\bsrc="([^"]+)"/g)) assert.ok(src.startsWith("/writ/"));
+  }
+  for (const script of ["market.js", "site.js"]) {
+    const source = await worker.fetch(new Request(origin + "/writ/" + script)).text();
+    assert.doesNotMatch(source, /\b(fetch|WebSocket|sendBeacon|localStorage|sessionStorage|XMLHttpRequest|innerHTML|eval)\b/);
+  }
 });
 
-test("published key, signatures and hashes match the exact bytes shown to the reader", async () => {
-  const home = pages.get("/writ/");
-  const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
-  const original = async (name, digest) => {
+test("the three downloads serve unchanged bytes, filenames and validators", async () => {
+  for (const [name, digest] of [
+    ["operator-summary.tsv", "86528d64292715e76466338d4157c70531e0c527ea9e27710e0b981516ab16be"],
+    ["operator-summary.writ", "53084417eccc4e1d637de88dc0ae70f45ec94f8551a4243fadde11d76798ccab"],
+    ["checksums.ndjson", "ce61d46cc1112f8eed34f34913b4f4010b8d88b3b238bdbc20a98123f1a4749b"],
+  ]) {
+    const url = origin + "/writ/samples/" + name;
     const file = await readFile(new URL("./examples/" + name, import.meta.url));
-    assert.equal(sha(file), digest);
-    return file.toString();
-  };
-  const csv = await original("bike-stations.csv", "da04383583bee8be100a162957ff78364ec3a416fe738eebfb7ca510f648bc49");
-  const receipt = await original("bike-stations.writ", "5aa3032ccdddd3d824e2cdeb5b062789e4bdb9595ede0ca16ef9ff10abd5d61c");
-  const history = await original("readings.ndjson", "72c3f4dc09058a91442dc950c2c91ed74e4f4e027c271c7eee9e5562ebb74434");
+    assert.equal(createHash("sha256").update(file).digest("hex"), digest);
+    for (const [options, status] of [[{}, 200], [{method: "HEAD"}, 200],
+      [{ headers: { "if-none-match": '"' + digest + '"' } }, 304]]) {
+      const response = worker.fetch(new Request(url, options));
+      assert.equal(response.status, status);
+      assert.equal(response.headers.get("content-disposition"), 'attachment; filename="' + name + '"');
+      assert.match(response.headers.get("cache-control"), /no-transform/);
+      const bytes = Buffer.from(await response.arrayBuffer());
+      if (status === 200 && !options.method) assert.deepEqual(bytes, file);
+      else assert.equal(bytes.length, 0);
+    }
+    for (const path of ["/writ/", "/writ/exchange/"]) {
+      assert.ok(pages.get(path).includes('href="/writ/samples/' + name + '" download'));
+    }
+  }
+});
+
+test("each file, feed entry and signature matches the sample key and release checksums", async () => {
+  const home = pages.get("/writ/");
+  const guide = pages.get("/writ/exchange/");
+  const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
+  const read = (path) => readFile(new URL("./examples/" + path, import.meta.url), "utf8");
+  const report = await read("operator-summary.tsv");
+  const receipt = await read("operator-summary.writ");
+  const history = await read("checksums.ndjson");
   const samples = history.trimEnd().split("\n").map((line) => {
-    const { base64, attestation } = JSON.parse(line);
+    const { base64, attestation, sha256, size } = JSON.parse(line);
     const data = Buffer.from(base64, "base64").toString();
-    assert.ok(home.includes(`<code>${data}</code>`));
+    assert.equal(sha(data), sha256);
+    assert.equal(Buffer.byteLength(data), size);
     return [data, attestation];
   });
   assert.equal(samples.length, 2);
-  const shown = home.match(/id="sample-bytes">([\s\S]*?)<\/code>/)[1].replace(/<\/?mark[^>]*>/g, "");
-  assert.equal(shown, csv);
-  assert.notEqual(sha(csv), sha(csv.replace("Pier,10", "Pier,11")));
-  const issuer = "95ae1090754b2f88c4ec16902fe0d6bbec43aa3199094b08ae87f85bf7744e9d";
-  for (const [sample, attestation] of [[csv, receipt], ...samples]) {
-    assert.ok(home.includes(`data-receipt="${Buffer.from(attestation).toString("base64")}"`));
+  const kit = "428a97d3d69666a8ad96abef7154436b688b0e0f618d2104a48292af99bf0253";
+  assert.equal(samples[0][0], kit + "  writ-exchange-pilot-linux-x64.tar.gz");
+  assert.equal(samples[1][0], "94185be5bdfcd6c4af7ebaa23236a8aaf6409571d8cac6535795ea5e68c611e7  Writ-Exchange-Field-Guide.pdf");
+  assert.equal(guide.split(kit).length, 3);
+  const issuer = "766a7da5cb3de3c0c485a32f6922abcae885c5f98137e1000d23f58e37054b49";
+  assert.ok(home.includes('data-issuer="' + issuer + '"'));
+  assert.ok(guide.includes("issuer=" + issuer));
+  for (const [payload, attestation] of [[report, receipt], ...samples]) {
+    const encode = (value) => Buffer.from(value).toString("base64");
+    assert.ok(home.includes(`data-bytes="${encode(payload)}" data-receipt="${encode(attestation)}"`));
     const [, body, raw, signature] = attestation.match(/^([\s\S]*\n)Ed25519\t([a-f0-9]{64})\t([a-f0-9]{128})\n$/);
     const bytes = Buffer.from(raw, "hex");
     assert.equal(sha(bytes), issuer);
@@ -136,8 +174,10 @@ test("published key, signatures and hashes match the exact bytes shown to the re
       key: { kty: "OKP", crv: "Ed25519", x: bytes.toString("base64url") },
       format: "jwk",
     });
-    assert.ok(verify(null, Buffer.from(body), key, Buffer.from(signature, "hex")));
-    assert.ok(body.endsWith(`\nArtifact\t${Buffer.byteLength(sample)}\t${sha(sample)}\n`));
+    const valid = (value) => verify(null, Buffer.from(value), key, Buffer.from(signature, "hex"));
+    assert.ok(valid(body));
+    assert.ok(body.endsWith(`\nArtifact\t${Buffer.byteLength(payload)}\t${sha(payload)}\n`));
+    assert.equal(valid(body.replace(sha(payload), sha(payload + " "))), false);
   }
 });
 

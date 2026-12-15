@@ -1,168 +1,167 @@
-// A reader for three prewritten stories. Each step, outcome and price lives in
-// the HTML so all three stories can also be read without JavaScript.
-const stories = [...document.querySelectorAll(".trade")];
-const links = [...document.querySelectorAll(".switch a")];
-const pins = [...document.querySelectorAll("[data-pin]")];
-const market = document.getElementById("market");
-let pausePlayback = () => {};
-
-function choose(id) {
-  pausePlayback();
-  if (!stories.some((story) => story.id === id)) return;
-  for (const story of stories) story.hidden = story.id !== id;
-  for (const link of [...links, ...pins]) {
-    if (link.hash === "#" + id) link.setAttribute("aria-current", "true");
-    else link.removeAttribute("aria-current");
-  }
-}
-
-for (const story of stories) {
-  const steps = [...story.querySelectorAll(".narrative li")];
-  const cue = story.querySelector(".cue");
-  const button = cue.querySelector("button");
-  const next = cue.querySelector("a");
-  const scenes = [...story.querySelectorAll(".artifact > div")]
-    .map((section) => [...section.querySelectorAll("[data-scene]")])
-    .filter((frames) => frames.length);
-  const status = document.createElement("span");
-  status.className = "sr-only";
-  status.setAttribute("role", "status");
-  status.setAttribute("aria-atomic", "true");
-  cue.append(status);
-
-  function show(index) {
-    story.dataset.step = index;
-    for (const series of [steps, ...scenes]) {
-      series.forEach((step, number) => (step.hidden = number !== index));
+// The panels are unmodified screenshots. Every caption and image link is
+// usable without JavaScript. No click here creates an Exchange operation.
+const gallery = document.getElementById("market");
+if (gallery) {
+  const nav = gallery.querySelector(".screen-nav");
+  const links = [...nav.querySelectorAll("a")];
+  function showScreen(hash) {
+    const active = links.find((link) => link.hash === hash) || links[0];
+    for (const link of links) {
+      document.getElementById(link.hash.slice(1)).hidden = active !== link;
+      if (active === link) link.setAttribute("aria-current", "true");
+      else link.removeAttribute("aria-current");
     }
-    button.textContent = steps[index].dataset.action || "Start over";
-    next.hidden = index !== steps.length - 1;
-    if (!cue.hidden) status.textContent = steps[index].textContent;
   }
-
-  const play = cue.querySelector(".play");
-  if (play) {
-    let timer;
-    const stop = () => {
-      clearTimeout(timer);
-      timer = undefined;
-      play.removeAttribute("data-running");
-      play.textContent = "Play feed";
-    };
-    function advance() {
-      const frame = (Number(story.dataset.step) + 1) % steps.length;
-      show(frame);
-      if (frame === steps.length - 1) stop();
-      else timer = setTimeout(advance, 3900);
-    }
-    play.hidden = false;
-    play.addEventListener("click", () => {
-      if (timer) return stop();
-      if (Number(story.dataset.step) === steps.length - 1) show(0);
-      play.textContent = "Pause";
-      play.setAttribute("data-running", "");
-      advance();
-    });
-    button.addEventListener("click", stop);
-    document.addEventListener("visibilitychange", stop);
-    pausePlayback = stop;
-  }
-  show(0);
-  cue.hidden = false;
-  button.addEventListener("click", () => show((Number(story.dataset.step) + 1) % steps.length));
-}
-
-// Reveal fragment targets before native scrolling. Leave modified clicks and
-// new tabs alone. Switching cases in place keeps the switch under the pointer.
-choose(stories.find((story) => story.id === location.hash.slice(1))?.id ?? stories[0].id);
-window.addEventListener("hashchange", () => choose(location.hash.slice(1)));
-for (const link of [...pins, ...links, ...market.querySelectorAll(".cue a")]) {
-  link.addEventListener("click", (event) => {
-    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.button) return;
-    choose(link.hash.slice(1));
-    if (links.includes(link)) {
+  showScreen(location.hash);
+  nav.hidden = false;
+  window.addEventListener("hashchange", () => showScreen(location.hash));
+  for (const link of links) {
+    link.addEventListener("click", (event) => {
+      if (modified(event)) return;
       event.preventDefault();
+      showScreen(link.hash);
       history.replaceState(null, "", link.hash);
-    }
+    });
+  }
+}
+
+function modified(event) {
+  return event.button || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey;
+}
+
+for (const link of document.querySelectorAll(".screen, .expand-shot")) {
+  if (!window.HTMLDialogElement) break;
+  link.addEventListener("click", (event) => {
+    if (modified(event)) return;
+    event.preventDefault();
+    const dialog = document.createElement("dialog");
+    const close = document.createElement("button");
+    close.type = "button";
+    close.textContent = "Close";
+    close.addEventListener("click", () => dialog.close());
+    const image = link.querySelector("img").cloneNode();
+    image.loading = "eager";
+    dialog.setAttribute("aria-label", "Exchange screenshot");
+    dialog.append(close, image);
+    document.body.append(dialog);
+    dialog.addEventListener("click", (click) => {
+      if (click.target === dialog) dialog.close();
+    });
+    dialog.addEventListener("close", () => {
+      dialog.remove();
+      link.focus({ preventScroll: true });
+    });
+    dialog.showModal();
   });
 }
 
-// Cryptographic illustration for the three fixed public samples bundled with this
-// page. There is no input for other evidence and this check grants no rights.
-const text = new TextEncoder();
-async function hash(bytes) {
+async function sha256(bytes) {
   const result = await crypto.subtle.digest("SHA-256", bytes);
   return [...new Uint8Array(result)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
-async function sampleSignature(element) {
-  const raw = atob(element.dataset.receipt);
-  const body = raw.slice(0, raw.lastIndexOf("Ed25519\t"));
-  const [, encoded, signature] = raw.slice(body.length).trim().split("\t");
-  const expected = body.match(/^Artifact\t\d+\t([0-9a-f]{64})$/m)[1];
-  const issuer = "95ae1090754b2f88c4ec16902fe0d6bbec43aa3199094b08ae87f85bf7744e9d";
-  const hexBytes = (value) => Uint8Array.from(value.match(/../g), (byte) => parseInt(byte, 16));
-  const bytes = hexBytes(encoded);
-  if ((await hash(bytes)) !== issuer || !body.includes("\nIssuer\t" + issuer + "\n")) {
-    throw new Error("Unexpected sample key");
+
+// Check only the three public, fixed records built into the page. Their
+// fingerprint travels with the records. Use the released checker and a
+// separately confirmed fingerprint for independent verification.
+async function checkRecord(record, issuer) {
+  const payload = Uint8Array.from(atob(record.dataset.bytes), (c) => c.charCodeAt(0));
+  const raw = atob(record.dataset.receipt);
+  const [, body, encoded, signature] = raw.match(/^([\s\S]*\n)Ed25519\t([a-f0-9]{64})\t([a-f0-9]{128})\n$/);
+  const fromHex = (value) => Uint8Array.from(value.match(/../g), (byte) => parseInt(byte, 16));
+  const bytes = fromHex(encoded);
+  const hash = await sha256(payload);
+  if (!body.endsWith(`\nArtifact\t${payload.length}\t${hash}\n`) ||
+      (await sha256(bytes)) !== issuer || !body.includes("\nIssuer\t" + issuer + "\n")) {
+    throw new Error("Unexpected content or key");
   }
   try {
     const key = await crypto.subtle.importKey("raw", bytes, "Ed25519", false, ["verify"]);
-    if (!(await crypto.subtle.verify("Ed25519", key, hexBytes(signature), text.encode(body)))) {
+    if (!(await crypto.subtle.verify("Ed25519", key, fromHex(signature), new TextEncoder().encode(body)))) {
       throw new Error("Invalid sample signature");
     }
-    return { expected, signed: true };
+    return "signed";
   } catch (error) {
     if (error.name !== "NotSupportedError") throw error;
-    return { expected, signed: false };
+    return "hash";
   }
 }
+const box = document.querySelector(".records-box");
+if (box && window.crypto?.subtle) {
+  const states = { signed: "Signature verified", hash: "Hash matches", failed: "Check failed" };
+  Promise.all([...box.querySelectorAll(".record")].map(async (record) => {
+    const result = await checkRecord(record, box.dataset.issuer).catch(() => "failed");
+    record.dataset.checked = result;
+    record.querySelector(".verification").textContent = states[result];
+    return result;
+  })).then((checks) => {
+    box.querySelector(".record-note").textContent = checks.includes("failed")
+      ? "A check failed. Verify the original exports offline."
+      : checks.includes("hash")
+        ? "This browser checked the hashes only. Check the signatures offline."
+        : "Your browser checked each delivery against the sample key included on this page.";
+  });
+}
 
-async function receiptExample() {
-  const ticket = document.querySelector(".ticket");
-  const verdict = ticket.querySelector(".verdict");
-  const note = document.getElementById("signature");
-  const { expected, signed } = await sampleSignature(ticket);
-  note.textContent = signed
-    ? "The Ed25519 signature matches the sample key. The key’s fingerprint matches the one in the published kit."
-    : "This browser can compare file hashes only. Use the pilot kit to verify the signature.";
-  const digit = document.getElementById("capacity");
-  const button = document.getElementById("change-byte");
-  const payload = document.getElementById("sample-bytes");
-  document.getElementById("file-hash").textContent = expected;
-  async function compare() {
-    const actual = await hash(text.encode(payload.textContent));
-    const match = actual === expected;
-    document.getElementById("shown-hash").textContent = actual;
-    ticket.classList.toggle("changed", !match);
-    verdict.textContent = match
-      ? signed ? "File matches · Signature verified" : "File matches · Signature unchecked"
-      : signed ? "File changed · Receipt signature valid" : "File changed · Signature unchecked";
-  }
-  await compare();
-  document.getElementById("hashes").hidden = false;
-  document.getElementById("experiment").hidden = false;
-  button.hidden = false;
-  button.addEventListener("click", async () => {
-    const original = digit.textContent === "10";
-    digit.textContent = original ? "11" : "10";
-    button.textContent = original ? "Restore original" : "Change one digit";
+// A bounded comparison against the published Linux archive. Nothing is
+// uploaded. A previous asynchronous read cannot replace a newer verdict.
+const packagePicker = document.getElementById("package-file");
+if (packagePicker && window.crypto?.subtle) {
+  const result = document.getElementById("package-result");
+  const panel = document.getElementById("package-check");
+  let revision = 0;
+  panel.hidden = false;
+  packagePicker.addEventListener("change", async () => {
+    const current = ++revision;
+    const file = packagePicker.files[0];
+    function report(state, message) {
+      if (revision !== current) return;
+      result.dataset.result = state;
+      result.textContent = message;
+    }
+    if (!file) return report("", "");
+    const mismatch = "This file does not match the Linux kit. Check the version before extracting.";
+    if (file.size !== Number(panel.dataset.size)) return report("error", mismatch);
+    report("pending", "Checking SHA-256…");
     try {
-      await compare();
+      const digest = await sha256(await file.arrayBuffer());
+      if (digest === panel.dataset.sha256) report("match", "SHA-256 matches the published Linux kit.");
+      else report("error", mismatch);
     } catch {
-      verdict.textContent = "Check unavailable. Use the offline instructions.";
+      report("error", "Could not read this file. Use the terminal check below.");
     }
   });
 }
-receiptExample().catch(() => {
-  document.querySelector(".verdict").textContent = "Could not verify the sample. Use the offline instructions.";
-});
-for (const line of document.querySelectorAll(".history li")) {
-  const result = line.querySelector("span");
-  sampleSignature(line).then(async ({ expected, signed }) => {
-    const actual = await hash(text.encode(line.querySelector("code").textContent));
-    if (expected !== actual) throw new Error("Changed sample");
-    result.textContent = signed ? "Data matches · Signature verified" : "Data matches · Signature unchecked";
-  }).catch(() => {
-    result.textContent = "Could not verify this reading. Check it offline.";
-  });
+
+// This formats shell text, never runs it. Keep user input out of executable
+// syntax, markup, storage and URLs. The app validates the actual workspace.
+const setup = document.getElementById("workspace");
+if (setup) {
+  const roster = document.getElementById("members");
+  const folder = document.getElementById("folder");
+  const error = document.getElementById("input-error");
+  const launch = document.getElementById("launch");
+  const resume = document.getElementById("resume");
+  function formatCommands() {
+    const names = roster.value.split(",").map((item) => item.trim());
+    const name = folder.value.trim();
+    const pathOK = /^[A-Za-z0-9][A-Za-z0-9._-]{0,47}$/.test(name);
+    const aliasesOK = names.length >= 2 && names.length <= 8 &&
+      names.every((item) => /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,23}$/.test(item)) &&
+      new Set(names).size === names.length;
+    const valid = pathOK && aliasesOK;
+    folder.setAttribute("aria-invalid", String(!pathOK));
+    roster.setAttribute("aria-invalid", String(!aliasesOK));
+    error.textContent = !pathOK ? "Start the folder name with a letter or number. Use up to 48 letters, numbers, dots, hyphens or underscores."
+      : !aliasesOK ? "Enter 2–8 different aliases, separated by commas. Start each with a letter or number and use up to 24 letters, numbers, spaces, dots, hyphens or underscores." : "";
+    const base = './writ-exchange-linux-x64/writ-exchange --data "$HOME/' + name + '"';
+    for (const block of [launch, resume]) {
+      block.hidden = !valid;
+      block.querySelector("[role=status]").textContent = "";
+      block.querySelector("code").textContent = valid
+        ? base + (block === launch ? " --members '" + names.join(",") + "'" : "") : "";
+    }
+  }
+  setup.hidden = false;
+  setup.addEventListener("input", formatCommands);
+  formatCommands();
 }
