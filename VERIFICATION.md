@@ -1,5 +1,12 @@
 # Verification record
 
+The [local exchange record](verification/local-feed-exchange/README.md)
+covers a Drive sale, funded bounty, bounded subscriptions, signed local
+x402 payments, test invoice confirmation and offline receipt checks. It
+includes native CPU, kernel, storage, browser and reproducible Linux package
+results. The [launch gates](openspec/FEATURE-ACCEPTANCE.md#exchange-launch-gates)
+remain open for public service and real funds.
+
 The [host admission current-scope record](verification/host-admit-current/README.md)
 covers execute/right and descriptor checks at synthetic input delivery; it does
 not establish trusted native authority or a live FUSE/issuer bridge.

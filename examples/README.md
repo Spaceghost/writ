@@ -19,6 +19,7 @@ Run the commands below from the repository root, with `bend` on `PATH`.
 | [Parallel.bend](Parallel.bend) | Use the GPU-facing solver, DLM, and transfer APIs with verification and host replay. | 5 |
 | [StageGraph.bend](StageGraph.bend) | Check a bounded synthetic stage relation and reject cycles and missing endpoints. | 3 |
 | [PlannerProposal.bend](PlannerProposal.bend) | Encode an untrusted planner description and compare its plan fields with a synthetic selected plan. | 5 |
+| [exchange/Trade.bend](exchange/Trade.bend) | Hold a bounty, deny a mismatched file, pay for the right copy, then buy two new readings. | 10 |
 
 ## 1. Flow and verification
 
@@ -218,6 +219,39 @@ verification and commit gates. The proposed [planner adapter contract](../opensp
 and its [tasks](../openspec/changes/add-external-planner-adapters/tasks.md) remain open.
 The example was checked on pinned Bend 2.0.39, generated Node and native CPU
 with `--gpu off`; no GPU execution was tested.
+
+## 7. A file sale and two paid readings
+
+Theo wants a directory of bike stations and two current observations. A
+price draft alone cannot show him whether a failed award spent the budget.
+This example supplies a synthetic roster, trusted clock and storage
+observations. Its first file readback lacks the required digest. A second
+attempt uses the exact reviewed file. A separate order stops after two
+new readings, while Mara continues publishing.
+
+```sh
+BEND_NO_TELEMETRY=1 bend examples/exchange/Trade.bend
+```
+
+The checked output is
+
+```text
+Writ Exchange. A station directory and two new readings.
+PASS Theo reserves 20 credits for a bounty and sees a reply: 980
+PASS missing storage evidence blocks the award: True
+PASS the failed award keeps the entire hold: 980
+PASS the award names the exact reviewed file: True
+PASS the 12-credit sale returns 8 unused credits: 988
+PASS Inez cannot use Theo's receipt: True
+PASS both ordered readings reach Theo: True
+PASS the third reading publishes without an automatic sale: True
+PASS Theo paid for one file and two readings: 980
+PASS Mara received exactly those payments: 1020
+```
+
+These credits have no cash value. [Samples.bend](exchange/Samples.bend)
+provides a separate fictional catalog for the [interactive exchange](../contrib/native-hosts/exchange/README.md).
+Neither file authenticates an external issuer.
 
 ## Shared helpers and trust boundary
 

@@ -4,6 +4,13 @@ Every pending change below remains incomplete. Its task list records bounded
 implementation evidence already obtained. Models and partial native probes do
 not qualify the complete host service.
 
+The [local exchange](specs/local-feed-exchange/spec.md) supports a trusted
+operator, public samples, local credits, x402 test payments and confirmed
+test invoices. The [pilot evidence](../verification/local-feed-exchange/README.md)
+covers an extracted Linux application and private browser clients. The
+[commercial and protected-data gates](FEATURE-ACCEPTANCE.md#exchange-launch-gates)
+remain open, including the broader [public checkout](changes/add-x402-checkout/tasks.md).
+
 The separately implemented [rclone contribution](../contrib/rclone/README.md)
 provides a bounded memory-only client integration exercise. Its
 [reference contract](specs/rclone-contrib-remote/spec.md) and

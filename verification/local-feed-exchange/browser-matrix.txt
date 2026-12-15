@@ -1,0 +1,29 @@
+Browser chromium 158.0.8127.18 / BrowserSmoke.mjs / 56 passed
+
+Browser firefox 159.0 / BrowserSmoke.mjs / 56 passed
+
+Browser webkit 27.2 / BrowserSmoke.mjs / 56 passed
+
+Browser chromium 158.0.8127.18 / BrowserPayments.mjs / 11 passed
+
+Browser firefox 159.0 / BrowserPayments.mjs / 11 passed
+
+Browser webkit 27.2 / BrowserPayments.mjs / 11 passed
+
+Browser chromium 158.0.8127.18 / DeviceTests.mjs / 3 passed
+
+Browser firefox 159.0 / DeviceTests.mjs / 3 passed
+
+Browser webkit 27.2 / DeviceTests.mjs / 3 passed
+
+Browser chromium 158.0.8127.18 / PilotSmoke.mjs / 6 passed
+
+Browser firefox 159.0 / PilotSmoke.mjs / 6 passed
+
+Browser webkit 27.2 / PilotSmoke.mjs / 6 passed
+
+Browser chromium 158.0.8127.18 / FieldSmoke.mjs / 4 passed
+
+Browser firefox 159.0 / FieldSmoke.mjs / 4 passed
+
+Browser webkit 27.2 / FieldSmoke.mjs / 4 passed

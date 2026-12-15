@@ -77,6 +77,11 @@ jobs:
           bend PROOF.bend 2>&1 | tee "$RUNNER_TEMP/writ-core-logs/proof.log"
           grep -Fxq 'ALL PROOFS CHECK' "$RUNNER_TEMP/writ-core-logs/proof.log"
 
+      - name: Verify the local Exchange monitor, example, journal and payment transports
+        run: |
+          set -euo pipefail
+          python3 contrib/native-hosts/exchange/Check.py --output "$RUNNER_TEMP/writ-exchange"
+
       - name: Validate OpenSpec 1.16.0
         run: |
           set -euo pipefail

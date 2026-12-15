@@ -1,0 +1,143 @@
+Writ Exchange
+Local pilot for public samples on Linux x64
+
+Try a file sale, a bounty and a live feed
+
+  ./writ-exchange --demo
+
+Open the Mara, Theo, Inez and Sol links in separate tabs on this computer.
+Keep the terminal private. Each link grants one seat, once. No sign-up,
+network service, external payment account or compiler is needed.
+
+1. As Theo, buy Bike station inventory from Mara for 12 credits.
+   Open it in Inbox and download bike-stations.csv. As Mara, check Activity.
+   To offer another file, choose Sell a file, then Add a file to Drive.
+   Save the file, review the revision and set its price and audience.
+
+2. As Inez, go to Bounties, then Mine. Review Mara's reply to the bike
+   parking request. Approve the 12-credit file to recover the unused 8.
+   To try a new one, post a bounty as Theo and reply as Mara. The buyer
+   selects a winner. Canceling or waiting 24 hours returns the full budget.
+
+3. As Theo, follow Cedar Street bike docks for two future updates at 4
+   credits each. As Mara, choose Selling and post two updates. Or connect
+   a source using the terminal command shown in Selling and approve the
+   public key it prints. Each complete line can trigger paid orders.
+   In Theo's Inbox, select the feed and export the verified updates as
+   NDJSON. Disconnect the source or stop following to end future deliveries.
+   Each export contains up to 25 signed copies, including both names.
+   To check a downloaded page offline, use an independently obtained issuer
+   fingerprint for HEX. This cannot establish that all readings are present.
+
+     ./writ-exchange --check-history readings.ndjson --issuer HEX
+
+Three ways to pay
+
+Credits work on every listing. Bounties and automatic orders use credits
+only. A seller can choose Add payment methods for one version in Selling.
+Each member starts with 100.00 test USD in a separate local wallet. Neither
+balance has cash value. This application never sends real money.
+
+* In a fresh demo, open Other ways to pay on Bike station inventory as
+  Theo. Choose the x402 test wallet, review 1.05 and sign. The exchange
+  verifies the signature and transfers test funds locally. Refreshing the
+  tab loses the one-time signing key. Cancel an unfinished checkout and
+  start again. Check Inbox before retrying after a lost response.
+
+* As Sol, request an invoice for the same file. Download the invoice.
+  The seller can see it in Activity. Only the operator can record a
+  separately observed test payment. Use the private data directory shown
+  at launch in another terminal. Replace ID and CODE with the exact values
+  from the matching row. Choose a fresh, non-sensitive reference.
+
+    market="/absolute/path/to/the/running/workspace"
+    ./writ-exchange --data "$market" --invoices
+    ./writ-exchange --data "$market" --confirm-invoice ID --buyer Sol \
+      --seller Mara --cents 105 --code CODE --reference pilot-001
+    ./writ-exchange --data "$market" --lookup-reference pilot-001
+
+  This records a confirmation without changing credits or wallet balances.
+  Use the lookup after an interrupted confirmation before trying again.
+  The file becomes available when confirmation commits.
+
+* From the receipt choose Save signed receipt and download the exact file.
+  The receipt includes both names. Get the issuer fingerprint separately
+  from the operator. Replace RECEIPT and HEX below. Verification is offline.
+
+    ./writ-exchange --data "$market" --fingerprint
+    ./writ-exchange --check-receipt RECEIPT --item bike-stations.csv --issuer HEX
+
+A new workspace
+
+  ./writ-exchange --data "$HOME/writ-pilot" --members Mara,Theo,Inez
+
+Choose 2 to 8 names and a private directory on a local disk outside this
+application. Keep the database and all SQLite sidecars together on one
+host. Never put the workspace on a network share or a syncing drive.
+Each member starts with 1,000 local credits. Credits have no cash value.
+The pilot supports 48 listings including closed ones, 256 deliveries and
+1,024 accepted events. Keep files under or equal to 16 MiB each. Each feed
+update is at most 4 KiB. The sample data is fictional.
+
+Press Ctrl+C to stop. Use the same data directory printed at launch to
+resume with fresh links or print a report without opening a server.
+
+  ./writ-exchange --data "$HOME/writ-pilot"
+  ./writ-exchange --data "$HOME/writ-pilot" --summary
+
+By default the application listens on this computer. A trusted operator can link
+one existing Writ Drive state directory to its owner's seat with
+--drive Mara=/absolute/path/to/drive-state. Use a separate public sample
+catalog with the owner's permission. Keep the Drive idle during checkout.
+This reads the canonical S3 catalog and exact object without writing to S3.
+Supply the same --drive option when restarting or confirming an S3 invoice.
+
+Backups and recovery
+
+Make a private snapshot while the exchange runs. Choose a new directory
+and record the event number, public issuer and backup SHA-256 separately.
+Protect the snapshot like the database. It includes the private signing
+key, all sales and sample bytes. It excludes device keys and linked drives.
+
+  ./writ-exchange --data "$market" --backup "$HOME/writ-snapshot"
+
+For recovery, stop the old server. Replace HEX with the backup SHA-256.
+Restore into a new private directory. No listener starts during restore.
+
+  ./writ-exchange --data "$HOME/writ-recovered" \
+    --restore "$HOME/writ-snapshot" --sha256 HEX
+  ./writ-exchange --data "$HOME/writ-recovered" --summary
+
+Check the issuer and reconcile anything after the saved event before you
+resume. Run only one copy. Restoring an older snapshot loses later sales,
+revocations and replay records. Never delete or copy individual sidecars.
+
+Other devices on a trusted private network
+
+With OpenSSL 3 available, use the host's private IPv4 address in place
+of 127.0.0.2 below. The example address keeps both listeners local for a
+rehearsal. Start with an existing market and choose a new private directory.
+
+  keys="$HOME/writ-device-keys"
+  ./writ-exchange --data "$market" --make-devices "$keys" \
+    --address 127.0.0.2 --device Theo --device Mara
+  ./writ-exchange --data "$market" --devices "$keys" --device-port 9443
+
+Keep the folder and server.key private. Install authority.pem in a
+dedicated client profile after checking its SHA-256 fingerprint separately.
+Give each device only its assigned device-N.p12 and its own one-use HTTPS
+link. Transfer the matching device-N.password separately. Import the .p12
+as a personal certificate. Never bypass a certificate warning. The bundle
+expires in 30 days. To revoke access stop the process, then run locally or
+generate a new set for the remaining devices in a new folder. Remove the
+old trust anchor from client profiles. Pair sources on the host only.
+
+Use only data you have permission to distribute. No personal or protected
+information. The operator controls all sessions, journal, clock, content
+and backups. Copies, catalog observations and receipts stay on disk in
+the private workspace. A withdrawal cannot recall a delivered copy.
+Orders and source grants stay active after closing a tab until they end.
+Keep the original application for recovery. Workspaces pin the exact
+compiled monitor, so a different build can refuse an existing workspace.
+This pilot has no independent rollback detection. Do not expose it to the
+public internet.

@@ -1,11 +1,40 @@
 # Feature acceptance index
 
-**All seven feature packages below are proposed.** These examples are acceptance
-work to execute when their implementation exists. They are not passing test
-results. Current executable evidence is in [VERIFICATION.md](../VERIFICATION.md).
+The seven proposed feature packages below retain their own acceptance work.
+One bounded baseline, the local exchange, now exercises several of these
+boundaries together. Current executable evidence is in
+[VERIFICATION.md](../VERIFICATION.md).
 
 Start with [the worked example](../docs/FEATURES.md). Each row below links the
-observable behavior to its complete normative contract and unchecked task list.
+observable behavior to its normative contract and remaining work.
+
+## Exchange launch gates
+
+One seller lists a Drive revision. A buyer gets it for 12 credits, a
+second chooses it for a funded bounty and a third signs a 1.05 test USD
+payment. A two-reading order pays only for the first two new observations.
+The [pilot](../docs/EXCHANGE-PILOT.md) and
+[packaged walkthrough](../contrib/native-hosts/exchange/PilotSmoke.mjs)
+check the resulting five deliveries in a trusted private market.
+The [local contract](specs/local-feed-exchange/spec.md),
+[per-requirement checks](traceability/local-feed-exchange.md) and
+[recorded results](../verification/local-feed-exchange/README.md) cover
+this case and the separate operator-confirmed test invoice.
+
+The following gates remain open beyond that baseline.
+
+- [ ] Qualify remote member authentication and third-party publishing authority before an external pilot.
+- [ ] Qualify real settlement, payout, dispute and refund handling before accepting money.
+- [ ] Demonstrate protected-host controls, independent rollback detection and recovery before handling protected data.
+- [ ] Validate physical device enrollment, credential rotation, incident response and capacity under the intended operating conditions.
+- [ ] Establish seller rights review, abuse reports, correction and retention processes, service terms and an operating model with actual buyers.
+
+The operator still controls the roster, private keys, storage, time and
+recovery point. A valid local receipt cannot establish the accuracy of an
+observation or a seller's right to distribute it. The separate
+[x402 checkout tasks](changes/add-x402-checkout/tasks.md) retain public
+seller administration, folder sales, external settlement and test network
+qualification.
 
 ## Feature gates
 

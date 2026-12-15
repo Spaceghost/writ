@@ -1,0 +1,163 @@
+bend writfs/exchange/Tests.bend
+PASS: paid network copy transfers the exact balance once with zero compute cost
+PASS: committed delivery retains origin version, reader restriction and charge
+PASS: free copy commits without changing either balance
+PASS: source credit shortfall refuses sale
+PASS: unrepresentable seller credit refuses entire delivery
+PASS: unlisted reader cannot buy a targeted offer
+PASS: seller cannot create self sales
+PASS: free copy requires a registered account
+PASS: revocation at the final gate discards provisional payment
+PASS: a different reader capability cannot redirect the copy
+PASS: scope alone never satisfies a charged origin
+PASS: payment for a different inbox is rejected
+PASS: transfer expires at the transaction boundary
+PASS: consumed receipt cannot pay again even with sufficient balance
+ALL EXCHANGE DELIVERY TESTS PASSED
+PASS: Drive ingress alone never lists a file or shares its catalog
+PASS: a mismatched private storage readback keeps the prior catalog
+PASS: local files are nonempty and bounded
+PASS: a blind edit cannot replace a confirmed file
+PASS: directed sale and later open edit cannot drop an inherited Drive restriction
+PASS: a member cannot offer another person's Drive snapshot
+PASS: a second live offer for one revision is refused
+PASS: market metadata exposes the selected name without the content hash
+PASS: only the named reader sees or purchases a directed Drive file
+PASS: ordinary feed commands cannot bypass Drive revalidation
+PASS: a buyer must review the exact credit price and file version
+PASS: substituted file size or digest cannot debit the buyer
+PASS: a file receipt retains its Drive ingress alongside the exact sale charge
+PASS: recovery checks the committed label including the named destination
+PASS: an edit closes the old offer but preserves the original buyer's sealed inbox
+PASS: relisting the same Drive snapshot cannot charge its buyer twice
+ALL EXCHANGE FILE TESTS PASSED
+PASS: a bounty reserves its full budget without paying a respondent
+PASS: a bounty hold cannot fund an unrelated purchase, order or second bounty
+PASS: each member can maintain three open bounties
+PASS: bounty budget and deadline cannot overflow
+PASS: only the actual seller can suggest a reviewed revision
+PASS: overpriced, misdirected and unrelated answers are denied
+PASS: a private response cannot change the text or ordering of an unrelated board
+PASS: seller and requester cannot cancel on each other's behalf
+PASS: a bounty award requires the buyer, actual reply and exact amount
+PASS: two offers yield one chosen seller, one receipt and return of the unused balance
+PASS: changed version, retracted answer and closed listing cannot satisfy a stale award
+PASS: only one refund on withdrawal and no later award
+PASS: at the deadline all reserved credits become available once without a separate command
+PASS: failed file handoff preserves the full hold until the exact file can commit
+ALL EXCHANGE BOUNTY TESTS PASSED
+PASS: operator roster fixes the registered local slots
+PASS: duplicate and excessive member lists cannot initialize
+PASS: unknown slots have no board view
+PASS: unknown member cannot publish
+PASS: publisher must explicitly assert public sample rights
+PASS: invalid target and self-target are denied
+PASS: noncanonical and out of range prices are refused
+PASS: metadata cannot inject additional board records
+PASS: empty and malformed payloads are refused
+PASS: exact 4096 byte delivery round trips and one extra byte is rejected
+PASS: posting does not deliver or charge
+PASS: only the named recipient sees and can collect a directed offer
+PASS: reader cannot post or withdraw for seller
+PASS: publisher cannot buy their own listing
+PASS: amount substitution cannot change the offer
+PASS: unexpected authority fields and body fail closed
+PASS: new version never substitutes for reviewed purchase
+PASS: publisher cannot append against stale version
+PASS: same request and fresh duplicate cannot charge twice
+PASS: earlier buyer retains original bytes after feed changes
+PASS: receipt number is insufficient even for seller
+PASS: stored payload substitution fails the sealed artifact check
+PASS: a full-balance sale leaves no credit for a second purchase
+PASS: free direct share and free standing order both reach the buyer
+PASS: enrollment skips the current update and takes no funds
+PASS: an existing order cannot silently renew
+PASS: future orders have a finite positive count
+PASS: enrollment checks the full authorized spend
+PASS: last eligible second delivers and exact expiry stops without spend
+PASS: count stops deliveries at the agreed cumulative cost
+PASS: automatic deliveries retain consecutive authorized versions
+PASS: independent orders on one feed pay the same seller without redirecting receipts
+PASS: unaffordable order stops while publisher still advances
+PASS: reader cancellation stops the next debit
+PASS: publisher withdrawal stops new sales and keeps already committed inbox items
+PASS: receipt exhaustion refuses the batch without advancing the head
+PASS: clock before the latest accepted event is refused
+PASS: order lifetime cannot wrap the clock
+ALL EXCHANGE MARKET TESTS PASSED
+PASS: a reader cannot authorize a publisher
+PASS: malformed grant or hidden bytes cannot authorize a key
+PASS: source count is strictly bounded
+PASS: source lifetime cannot wrap the clock
+PASS: only the approved signer can see its feed cursor
+PASS: buyers cannot see the seller signing key or grant
+PASS: an active source requires explicit disconnection before replacement or manual posting
+PASS: source and member command sets are disjoint
+PASS: another key, feed or generation cannot append
+PASS: a source is live only on the monotone clock strictly before its deadline
+PASS: replaying a signed update cannot consume another quota or sale
+PASS: two signed updates charge and deliver exactly twice before manual editing resumes
+PASS: a revoked grant stays invalid after the same key is approved again
+PASS: revocation covers a racing head advancement without recalling the delivered bytes
+PASS: closing a feed also revokes the source
+PASS: a failed delivery preserves source quota and prior head
+ALL EXCHANGE STREAM TESTS PASSED
+PASS: two paid automatic deliveries count one repeat buyer without leaking names, title or key
+PASS: open, canceled and expired requests reconcile against available and reserved credits
+PASS: two replies count one answered request and a single settled award
+PASS: free copies do not inflate paid participation
+PASS: closed and purchased listings count against pilot capacity
+PASS: missing history, regressed time and inconsistent accounting suppress the report
+ALL EXCHANGE REPORT TESTS PASSED
+PASS: only the owner can price one current paid version for its audience
+PASS: ticket identity, amount, method, ownership, expiry and signer are pinned
+PASS: another workspace, signer, amount, sequence or buyer cannot settle the quote
+PASS: typed authorization uses strict time boundaries within the live ticket and timeout
+PASS: synthetic wallet and seller reconcile with the observed receipt and no credit movement
+PASS: one wallet nonce cannot be reused even by a second buyer with a distinct ticket
+PASS: cancellation, closure, a newer version or prior sale prevent settlement
+PASS: no public command confirms an invoice and the operator must match all terms
+PASS: one reference confirms exactly one invoice and neither balance moves
+PASS: payment and readback commit together with both origins and a recoverable observation
+PASS: changed size or missing payment history prevents inbox recovery
+ALL EXCHANGE PAYMENT TESTS PASSED
+PASS: only the two parties can request a statement of a committed sale after withdrawal
+PASS: authenticated receipt text requires a matching independent issuer, exact size and artifact
+PASS: a credit statement retains original times and fails without the settled debit
+PASS: an opaque reference finds only its committed invoice and payment identity
+PASS: signed reading pages reject other buyers, duplicate or reversed versions, and Drive receipts
+PASS: one page holds 25 ordered copies with gaps, stable scope and monotone times
+PASS: device sessions cannot pair publishers or submit operator instructions
+ALL EXCHANGE RECEIPT TESTS PASSED
+ALL EXCHANGE TESTS PASSED
+
+bend writfs/exchange/CapacityTests.bend
+PASS: 48 distinct live listings and no 49th listing
+PASS: one manual and 255 automatic deliveries account for every traded credit
+PASS: at 256 receipts no additional sale or enrollment takes effect
+PASS: 1,024 accepted events make the workspace read-only
+PASS: a full journal retains the first 4 KiB observation and the last copy for their buyer only
+ALL EXCHANGE CAPACITY TESTS PASSED
+
+bend examples/exchange/Trade.bend
+Writ Exchange. A station directory and two new readings.
+PASS Theo reserves 20 credits for a bounty and sees a reply: 980
+PASS missing storage evidence blocks the award: True
+PASS the failed award keeps the entire hold: 980
+PASS the award names the exact reviewed file: True
+PASS the 12-credit sale returns 8 unused credits: 988
+PASS Inez cannot use Theo's receipt: True
+PASS both ordered readings reach Theo: True
+PASS the third reading publishes without an automatic sale: True
+PASS Theo paid for one file and two readings: 980
+PASS Mara received exactly those payments: 1020
+
+bend writfs/exchange/PROOF.bend
+ALL PROOFS CHECK
+Use --verdict for mathematical validity.
+
+bend writfs/exchange/PROOF.bend --verdict
+ALL PROOFS CHECK
+
+BENDTT=/bin/false bend writfs/exchange/PROOF.bend --verdict (expected exit 1)
+Error: BendTT infrastructure: kernel exited 1 without a verdict

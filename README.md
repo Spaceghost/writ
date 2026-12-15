@@ -16,6 +16,31 @@ producing a scoped write intent.
 
 ## Try it
 
+### Writ Exchange
+
+Sell a station directory, answer a buyer's bounty, then stream dock counts
+to people who chose to pay for updates. [Writ Exchange](contrib/native-hosts/exchange/README.md)
+is a working private pilot for public samples. The existing Drive price
+drafts stay private. A seller chooses the exact revision, audience and price
+in the exchange. Members can use credits, a local x402 test wallet or an
+operator-confirmed test invoice. No real money moves.
+
+From this checkout on Linux, with Bend 2.0.39, Node 22.23.4, npm and Python 3.12+,
+start the fictional market and open the private links in separate tabs.
+
+```sh
+node contrib/native-hosts/exchange/run.mjs --demo
+```
+
+The [operator guide](contrib/native-hosts/exchange/README.md) covers the
+self-contained Linux build, optional private devices, signed receipts,
+backups and limits. Start with [the first buyer](docs/EXCHANGE-PILOT.md)
+for a small field trial or run `bend examples/exchange/Trade.bend` to see
+the admission and denial checks. [What passed](verification/local-feed-exchange/README.md)
+is scoped to a local operator, public samples and test settlement.
+
+### Desktop and library
+
 Linux and Windows public preview installers and portable packages are published
 on [GitHub Releases](https://github.com/Spaceghost/writ/releases). Both use the
 same Bend save monitor and must pass native tests before a desktop release.
@@ -121,8 +146,14 @@ See the [backend guide](writfs/README.md) and its
 ## Status
 
 The core implementation, tests, examples, and proofs are **Bend 2**.
+The [Exchange regression run](verification/local-feed-exchange/README.md)
+matched **3,136 current core checks** and 222 Drive checks on the default
+and native CPU backends. The independent kernel accepted 39 core and 22
+Exchange laws. The local market also has its own monitor, transport,
+storage and browser suites.
+
 The historical core record covers **1942 checks on each of the JavaScript and
-native CPU backends**. The 2,896-check suite includes 52 synthetic typed-edge observation checks, 35 bounded POSIX mount-frame description checks, 111 bounded synthetic binding-snapshot checks, 25 synthetic wide-word reserve checks, 39 bounded synthetic cleanup-reserve checks, 126 bounded synthetic legacy conversion checks, 36 descriptive frontend revision V2 primitive checks, 24 rendezvous allocation-boundary checks, 35 issuance allocation-boundary checks, 32 frontend allocation-boundary checks, 25 ledger numeric-boundary checks and 38 synthetic stage-graph structural checks and 37 synthetic locality conjunction checks, eight independent planner order checks and ten synthetic duplicate-binding checks, alongside 118 synthetic Linux monitor checks, five
+native CPU backends**. The earlier 2,896-check suite includes 52 synthetic typed-edge observation checks, 35 bounded POSIX mount-frame description checks, 111 bounded synthetic binding-snapshot checks, 25 synthetic wide-word reserve checks, 39 bounded synthetic cleanup-reserve checks, 126 bounded synthetic legacy conversion checks, 36 descriptive frontend revision V2 primitive checks, 24 rendezvous allocation-boundary checks, 35 issuance allocation-boundary checks, 32 frontend allocation-boundary checks, 25 ledger numeric-boundary checks and 38 synthetic stage-graph structural checks and 37 synthetic locality conjunction checks, eight independent planner order checks and ten synthetic duplicate-binding checks, alongside 118 synthetic Linux monitor checks, five
 HostWire bounds and error-order checks, 39 synthetic handoff checks, 60
 synthetic planner-envelope codec checks, one additional N48 boundary regression, 61 plan-comparison checks, two byte-range checks and 35 synthetic frontend-composition checks. The stage-graph checks describe only the supplied graph, not stage admission or completeness. The composition does not authenticate a planner request or implement an adapter. The codec produces untrusted descriptions;
 it does not implement a planner endpoint or admission. The POSIX frame codec
@@ -137,8 +168,8 @@ device isolation, and the loaded-host timings are not representative. A
 checked the 36 named laws at source `be649f6`; it does not prove the whole system.
 
 This is an executable security library and protocol model. Real POSIX devices,
-worker confinement, authenticated grant issuance, durable authorized publication, payment
-settlement, and hosted-language execution remain integration work. S3 follows the
+worker confinement, authenticated grant issuance, durable authorized publication,
+external payment settlement, and hosted-language execution remain integration work. S3 follows the
 POSIX adapter. The current DLM supports up to 30 named principals plus top/bottom.
 
 The optional [rclone remote](contrib/rclone/README.md) lives under
@@ -150,7 +181,8 @@ the core library does not depend on it.
 ## Read further
 
 - [Getting started: report to summary](docs/GETTING-STARTED.md)
-- [Proposed features: WritFS, compute near data, scoped matching, and retirement](docs/FEATURES.md)
+- [Exchange pilot and field trial](docs/EXCHANGE-PILOT.md)
+- [Feature guide for the exchange, WritFS, compute near data, scoped matching and retirement](docs/FEATURES.md)
 - [OpenSpec suite, state machines, and implementation roadmap](openspec/README.md)
 - [Library APIs](LIBRARY.md)
 - [Verification record and captured results](VERIFICATION.md)

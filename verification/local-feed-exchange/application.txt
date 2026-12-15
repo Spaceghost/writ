@@ -1,0 +1,113 @@
+PackageTests.mjs
+PASS: extracted Linux x64 app launches a demo without Bend or a system Node
+PASS: private operator report is absent from the HTTP routes
+PASS: packaged Drive file purchase reaches the buyer
+PASS: packaged bounty pays once and returns the balance
+PASS: packaged source and order deliver one signed line at their caps
+PASS: operator report reconciles all receipts and excludes participant details
+PASS: restart invalidates old credentials and restores only the original inbox
+PASS: signed receipt verifies offline against the operator fingerprint and exact bytes
+PASS: changed file fails and another member cannot get the receipt
+PASS: the bundled offline checker accepts an authenticated reading
+PASS: operator can inspect the exact unpaid request while the server runs
+PASS: the matching operator command delivers once, leaving credits and wallet untouched
+PASS: a lost operator response can be reconciled without recording another payment
+PASS: a live packaged backup restores into a new workspace only with the expected checksum
+ALL PACKAGED EXCHANGE CHECKS PASSED
+
+BrowserSmoke.mjs
+PASS: different members share one browser without mixing seats
+PASS: market fits at width 1440
+PASS: market fits at width 1024
+PASS: market fits at width 768
+PASS: market fits at width 390
+PASS: market fits at width 320
+PASS: free filter finds only free samples
+PASS: search combines with the active filter
+PASS: collecting a free update keeps the balance
+PASS: checkout pins the reviewed version and cost
+PASS: the buyer sees the delivered CSV and a verified download
+PASS: download contains the exact version
+PASS: order shows count, maximum cost and deadline
+PASS: no payment at enrollment
+PASS: automatic order arrives without refreshing the buyer
+PASS: cancellation prevents the next debit
+PASS: stale review stays open without charging
+PASS: earlier automatic update remains recoverable
+PASS: tab refresh restores only its inbox
+PASS: mobile posting requires consent and fits the screen
+PASS: only the named reader sees the new listing and markup remains text
+PASS: file import preserves original CRLF bytes
+PASS: seller activity reports the exact three receipts
+PASS: closing a feed keeps committed copies
+PASS: source consent is required and the terminal command fits
+PASS: signed line advances the head and consumes one source update
+PASS: the line publisher exits at its cap and ignores excess input
+PASS: disconnect review identifies the approved key and remaining count
+PASS: automatic purchases of signed lines debit and credit the two members once each
+PASS: the automatic receipt has the first signed line without the CRLF delimiter
+PASS: saving a personal Drive file requires a second review before listing
+PASS: a directed file has no follow action and stays out of another seat’s market
+PASS: file checkout pins the exact name, revision and audience on mobile
+PASS: the browser downloads the exact purchased file and name
+PASS: a new local revision closes the listing but keeps the first delivery unchanged
+PASS: buyer sees a 24-hour reservation and the remaining balance before posting
+PASS: one funded request appears under Mine and reduces available credits
+PASS: activity shows reserved credits separately from settled spending
+PASS: seller can search and filter their own replies
+PASS: unrelated member sees the request without the reply or count
+PASS: retraction keeps the reservation
+PASS: mobile award shows the current file, payout and returned difference
+PASS: bounty closes and only the awarded price moves to the seller
+PASS: the receipt identifies the bounty and recovers the exact Drive revision
+PASS: creating a new listing from a request starts with its buyer, topic and budget
+PASS: cancel returns the entire second reservation
+PASS: watching an order never purchases the prior head
+PASS: first live reading arrives without refreshing
+PASS: exhaustion stops the stream at two paid readings
+PASS: NDJSON contains only purchased observations in version order with matching receipts
+PASS: the whole browser export verifies offline against the independent workspace fingerprint
+PASS: a substituted reading is hidden and blocks the batch download
+PASS: even a valid signature for a different version cannot authenticate the substituted row
+PASS: readback retry recovers the batch without a payment
+PASS: signing out one tab leaves the other member active
+PASS: no uncaught errors or unexpected console errors
+ALL EXCHANGE BROWSER CHECKS PASSED
+
+BrowserPayments.mjs
+PASS: reviewing the exact payment does not sign or deliver
+PASS: reload discards the temporary signing key but preserves a cancelable ticket
+PASS: one explicit signature returns one independently hashed mobile delivery
+PASS: downloaded mobile receipt verifies offline with the delivered file and independent fingerprint
+PASS: the wallet is separate from credit activity
+PASS: the buyer sees only the alternate methods the owner enabled
+PASS: downloadable invoice identifies exact terms without releasing the sample
+PASS: seller sees the same invoice and cannot confirm or cancel it
+PASS: both sides receive confirmation without debiting either balance
+PASS: confirmed invoice reaches the buyer inbox
+PASS: a short test wallet disables signing while leaving the invoice choice available
+ALL EXCHANGE BROWSER PAYMENT CHECKS PASSED
+
+DeviceTests.mjs
+ok 1 - credential setup refuses public or wildcard listeners, cross-market reuse and mismatched credentials
+ok 2 - trusted certificate, operator pin, one-use link, origin, browser secret and cookie are all required
+ok 3 - the browser presents the assigned PKCS\#12 identity and trades between HTTPS and loopback
+# pass 3
+# fail 0
+# skipped 0
+
+PilotSmoke.mjs
+PASS: Theo opens the 12-credit Drive revision in Inbox
+PASS: Inez awards the bounty and recovers 8 unused credits
+PASS: two of three new readings cost Theo 8 credits in total
+PASS: Sol signs on a mobile viewport and Mara sees both balances
+PASS: five deliveries reconcile with the private operator summary
+PASS: both downloaded artifacts verify after shutdown and the report is unchanged
+ALL PACKAGED PILOT CHECKS PASSED
+
+FieldSmoke.mjs
+PASS: a fresh three-member market enrolls a private browser with no demo data
+PASS: an original Drive file answers a device bounty for 9 of 15 credits with a directed listing
+PASS: the packaged publisher delivers two signed updates with the buyer offline and stops at its cap
+PASS: re-enrollment after restart recovers the exact file and signed readings without a further debit
+ALL EMPTY MARKET CHECKS PASSED

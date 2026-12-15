@@ -27,6 +27,11 @@ rules in place. The
 [x402 proposal](../../../openspec/changes/add-x402-checkout/proposal.md)
 describes the pending paid workflow.
 
+To try a single public file sale, [link a dedicated Drive to Writ Exchange](../exchange/README.md#link-an-existing-writ-drive).
+The trusted operator maps an owner to a read-only source. The owner chooses
+the listing terms separately. The test exchange never publishes a private
+price draft. It checks the current S3 revision and its rules before delivery.
+
 ## Preview a move from OneDrive on Windows
 
 Select **Review a move from OneDrive (preview)** during setup, or choose

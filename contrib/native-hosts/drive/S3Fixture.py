@@ -89,6 +89,14 @@ let last;for(let attempt=0;attempt<60;attempt++){
         server = subprocess.Popen(command, cwd=root, stdout=server_log, stderr=subprocess.STDOUT)
         try:
             subprocess.run([node, ready, drive / "s3.mjs", connection], check=True, timeout=90)
+            if args.exchange_policy:
+                if platform != "linux":
+                    raise RuntimeError("The exchange journal probe needs POSIX permissions")
+                probe = repo / "contrib/native-hosts/exchange/S3Tests.mjs"
+                with (logs / "exchange-s3.txt").open("w") as log:
+                    subprocess.run([node, probe, drive, connection, root / "exchange",
+                                    args.exchange_policy.resolve(), args.exchange_evm.resolve()],
+                                   stdout=log, stderr=subprocess.STDOUT, check=True, timeout=180)
             if args.windows_release is not None:
                 if platform != "win32":
                     raise RuntimeError("The install/uninstall probe requires Windows")
@@ -159,6 +167,11 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--logs", type=Path, required=True)
     parser.add_argument("--archive", type=Path)
+    parser.add_argument("--exchange-policy", type=Path, help="Also test file sales with the generated Exchange module")
+    parser.add_argument("--exchange-evm", type=Path, help="Verified EVM signature bundle for --exchange-policy")
     parser.add_argument("--playwright", type=Path, help="Installed pinned Playwright index.mjs for packaged UI checks")
     parser.add_argument("--windows-release", type=Path, help="Run the Windows installer probe while the fixture is available")
-    main(parser.parse_args())
+    cli = parser.parse_args()
+    if bool(cli.exchange_policy) != bool(cli.exchange_evm):
+        parser.error("Pass --exchange-policy and --exchange-evm together")
+    main(cli)

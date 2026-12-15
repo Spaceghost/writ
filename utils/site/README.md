@@ -3,7 +3,10 @@
 Static project information for <https://spacegho.st/writ/>. Editable content is
 in `public/`. No framework, installation or runtime secret is required. The
 scenario buttons select fixed illustrations from `examples/Flow.bend` and
-`examples/Commit.bend`; they do not execute a policy engine in JavaScript.
+`examples/Commit.bend`. The static example order uses the first buyer in
+[the Exchange pilot](../../docs/EXCHANGE-PILOT.md). The site runs no policy
+or payment code. Publish the linked guide and verification record on the
+source branch before publishing this version of the site.
 
 From the repository root, with Node.js 22 or newer:
 

@@ -20,7 +20,7 @@ and actual confinement evidence.
 | [Baseline specs](#baseline-capabilities) | Current observable model behavior and explicitly identified integration preconditions |
 | [Traceability](#baseline-capabilities) | Requirement IDs mapped to Bend functions, named tests, reviewed cases, and missing evidence |
 | [Pending changes](ROADMAP.md) | Proposed new behavior, design decisions, and unchecked implementation tasks |
-| [Feature guide](../docs/FEATURES.md) and [acceptance index](FEATURE-ACCEPTANCE.md) | Worked WritFS/locality/release/search/retirement examples, linked contracts, and explicit evidence gaps |
+| [Feature guide](../docs/FEATURES.md) and [acceptance index](FEATURE-ACCEPTANCE.md) | Local exchange, WritFS, locality, release, search and retirement examples with contracts and evidence gaps |
 | [State machines](STATE-MACHINES.md) | Existing negotiation, reservation, and descriptor lifecycles |
 | [Project context](config.yaml) | Bend enforcement, optional adapter boundary, security invariants, and OpenSpec authoring rules |
 
@@ -30,9 +30,10 @@ source review, and host assumptions.
 
 ## New feature contracts
 
-The [feature guide](../docs/FEATURES.md) follows one request from a named view to
-an authorized result, then shows a scoped import comparison and cooperative
-retirement. Seven separate proposed packages keep namespace, view resolution,
+The [feature guide](../docs/FEATURES.md) starts with the
+[local exchange](specs/local-feed-exchange/spec.md), then follows a request
+from a named view to an authorized result, a scoped import comparison and
+cooperative retirement. Seven proposed packages keep namespace, view resolution,
 placement, origin stages, disclosure, matching, and disposal independently
 reviewable. All their implementation tasks remain unchecked.
 
@@ -59,6 +60,7 @@ it cannot be converted to a legacy source by erasing labels.
 | [Authority boundary](specs/authority-boundary/spec.md) | Trusted-input and host-integration preconditions | [Traceability](traceability/authority-boundary.md) |
 | [Verification evidence](specs/verification-evidence/spec.md) | Source, backend, tests, proof scope, and honest reporting | [Traceability](traceability/verification-evidence.md) |
 | [Optional rclone remote](specs/rclone-contrib-remote/spec.md) | Bounded memory-only integration with Bend authority and a minimal Go client adapter | [Traceability](traceability/rclone-contrib-remote.md) |
+| [Local feed exchange](specs/local-feed-exchange/spec.md) | Exact Drive sales, funded bounties, bounded live orders, three pilot payment methods and signed copies | [Traceability](traceability/local-feed-exchange.md) |
 | [Native snapshot staging](specs/native-snapshot-staging/spec.md) | Private Btrfs snapshots and ZFS filesystem/zvol clones through the common Bend gate | [Traceability](traceability/native-snapshot-staging.md) |
 | [Native canary mounts](specs/native-host-canary-mounts/spec.md) | One immutable public object through WinFsp, Linux FUSE and native Genode File_system/VFS; confinement qualification recorded separately | [Traceability](traceability/native-host-canary-mounts.md) |
 

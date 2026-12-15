@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#173d32">
+  <title>Writ Exchange</title>
+  <link rel="icon" type="image/svg+xml" href="/writ.svg">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+  <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+  <symbol id="close" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></symbol>
+  <symbol id="wallet" viewBox="0 0 24 24"><path d="M20 8V6H5a2 2 0 0 1 0-4h12v4M3 4v14a2 2 0 0 0 2 2h15v-4M21 10h-4a3 3 0 0 0 0 6h4z"/><circle cx="17" cy="13" r=".6"/></symbol>
+  <symbol id="signal" viewBox="0 0 24 24"><path d="M4 5a11 11 0 0 0 0 14M8 8a6 6 0 0 0 0 8m8-8a6 6 0 0 1 0 8m4-11a11 11 0 0 1 0 14"/><circle cx="12" cy="12" r="1.5"/></symbol>
+  <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="download" viewBox="0 0 24 24"><path d="M4 16v5h16v-5M6 10l6 6 6-6M12 3v13"/></symbol>
+  <symbol id="document" viewBox="0 0 24 24"><path d="M5 3h9l5 5v13H5zM14 3v5h5M9 12h6M9 16h4"/></symbol>
+  <symbol id="upload" viewBox="0 0 24 24"><path d="M4 16v5h16v-5M6 9l6-6 6 6M12 3v13"/></symbol>
+  <symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 1 1 8 0v3M12 15v2"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+  <!-- Topic illustrations are decoration. No readings are used as previews. -->
+  <symbol id="Mobility" viewBox="0 0 360 100">
+    <path d="M0 86h360M0 93h360M0 68h44l18-5h72l19 5h38m42 0h127M12 82V51h14v31m7 0V42h18v19M8 51h22M42 42V28m19 31V39h28v18m-20-9h11M118 42V22h25v42m8 4V50h10m92 14V44h33v20m9 0V25h20v39m-10-39V13m18 51V40h15v24m15 0V50h7"/>
+    <path d="M111 53h45m-62 7 10-10 16 32M39 86V74m22 12V74m240 12V74m24 12V74M0 73h131m148 0h81"/>
+    <g class="bold"><circle cx="175" cy="65" r="20"/><circle cx="249" cy="65" r="20"/>
+      <path d="m175 65 23-26 13 26h-36m36 0 25-26h-38l-5-10m56 36-18-42h12a6 6 0 0 1 0 12m-56-6h12M211 65l5 8h7"/></g>
+  </symbol>
+  <symbol id="Stations" viewBox="0 0 360 100">
+    <path d="M0 43h27l37 30h71l28-24h49l55 45h93M0 49h24l37 30h76l29-24h43l55 45M106 0l14 21h83l29-21m-133 0 18 27h89l36-27M297 29l-42 36 42 24h63m-97-25 37-30h60M0 91h46l12-9m-7-13 24-27h35l16 25m97-30 20 17 34-31M145 27v19l-23 18m62-37v16M81 85l-11 15m54-15 19 15m31-38v38M38 39l30 22m4-5L46 35h42"/>
+    <g class="bold"><path stroke-dasharray="4 4" d="M0 67h31l36 25h65l53-40h27l37 22 51-28h60"/>
+      <path d="M185 52c0 0-15-16-15-26a15 15 0 1 1 30 0c0 10-15 26-15 26Z"/>
+      <circle cx="185" cy="26" r="6"/><circle cx="31" cy="67" r="5"/><circle cx="132" cy="92" r="5"/><circle cx="249" cy="74" r="5"/><circle cx="300" cy="46" r="5"/></g>
+  </symbol>
+  <symbol id="Environment" viewBox="0 0 360 100">
+    <circle class="sun" cx="268" cy="32" r="20"/>
+    <path d="M0 67 63 47l26 7 47-16 46 20 27-4 48 16m-110-7 58-33 19 15 14-4 35 23 52-21 35 8M0 76l100-19 86 16 78-4 96-10M0 81l76-14 120 10 94-3 70-7M0 85l85-11 113 8 125-2 37-6M0 90l85-9 108 6 127-1 40-6M0 95l72-7 125 5 126-2 37-6M12 100l80-6 108 4 139-3 21-3"/>
+    <g class="bold"><path d="m42 74 3-38 3 38m-10-31 7-14 7 14-4 1 9 14H33l9-14m22 26 1-26m-7 11 7-16 8 16h-3l5 8H55l6-8M113 59V32m-7 9 7-14 7 14h-4l7 11h-20l7-11"/></g>
+    <path d="M17 20h24l9-6h27l6 6h17m49 3h30m121 7h46"/>
+  </symbol>
+  <symbol id="Tides" viewBox="0 0 360 100">
+    <circle class="sun" cx="115" cy="38" r="20"/>
+    <path d="M0 56h193m37 0h130M0 65h149m135 0h76M15 30h40l7-6h22m44-6h28m94 10q7-6 15 0 7-6 15 0M159 37q5-4 10 0 5-4 10 0M0 72h114m202 1h44M0 80q15-8 30 0t30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0M0 89q15-8 30 0t30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0M0 98q15-8 30 0t30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0 30 0"/>
+    <g class="bold"><path d="m118 77 39-12 26 1 15-7h26l21 4 20-1 45 14M198 59l5-30h16l5 30m-24-20h21m-23 12h25m-24-22h24m-19-1V17h14v11m-17-11 10-8 10 8h-20m10-8V3m-3 56V49h6v10m20 2V48h18v14m-21-14 11-9 13 9m-15 14v-8h5v8"/></g>
+  </symbol>
+  <symbol id="Ferry" viewBox="0 0 360 100">
+    <path d="M0 60h110M260 60h100M9 60V42h22v18m8 0V31h15v29m-8-29V18M59 60V40h33v20m-23-6V43m12 11V43M286 60V28h48v32m-35 0V38h23v22m-53-15 39-31 42 31M0 78h106m157 0h97M0 86h44m26 0h222m26 0h42M28 95h163m41 0h95"/>
+    <g class="bold"><path d="M111 62h144l-18 17H127L99 55h12zm10-1V42h95l13 19m-82-19V29h49l10 13m-33-13V13l20 6-20 4"/>
+      <path d="M131 50h12v5h-12zm23 0h12v5h-12zm23 0h12v5h-12zm23 0h12v5h-12z"/></g>
+    <path d="M93 23q6-6 12 0 6-6 12 0m97-11q6-6 12 0 6-6 12 0m-6 17q6-6 12 0 6-6 12 0"/>
+  </symbol>
+  <symbol id="Solar" viewBox="0 0 360 100">
+    <circle class="sun" cx="255" cy="36" r="17"/>
+    <path d="M255 9V2m0 59v7m-27-32h-7m61 0h7m-15-19 5-5m-43 5-5-5m5 43-5 5m43-5 5 5M0 97h360M0 82l32-23 31 23m-21-14V52h8v22m190 19 62-24 58 11M12 74v23m45-18v18M0 37h87m31-18h54m131 16h57"/>
+    <g class="bold"><path d="M55 81h180l-31-47H86zm21 0v16m137-16v16M109 34l-24 47m47-47-12 47m31-47 5 47m17-47 16 47M76 49h138M66 64h158"/></g>
+    <path d="M259 81v16m11-16h22v16m11 0V81h22v16m-232 0V87h22v10m15 0V87h22v10m15 0V87h22v10"/>
+  </symbol>
+  <symbol id="Markets" viewBox="0 0 360 100">
+    <path d="M0 92h360M0 98h360M0 85h130m113 0h117M24 85V56h66v29m-54 0V63h40v22m-64-29 12-19h66l12 19H12Zm9-14h72M279 85V58h81m-99 0 18-29h81m-93 20h93m-77-12h77M14 25h41m17 0h35m147-13h65"/>
+    <g class="bold"><path d="M143 88V40m86 48V40M126 39l16-24h88l16 24H126Zm0 0a10 10 0 0 0 20 0 10 10 0 0 0 20 0 10 10 0 0 0 20 0 10 10 0 0 0 20 0 10 10 0 0 0 20 0 10 10 0 0 0 20 0M146 39l11-24m9 24 6-24m14 24V15m20 24-5-24m25 24-11-24m-78 53h98v23h-98zm0 7h98"/></g>
+    <path d="M147 67q0-11 8-9 7-2 8 9 0-11 8-9 7-2 8 9m21 0V56h23v11m-17-11 4-4m1 4 9-5m-68 24v16m20-16v16m24-16v16m22-16v16"/>
+  </symbol>
+  <symbol id="Orchard" viewBox="0 0 360 100">
+    <path d="M0 69q57-18 131-5m108 0q57-17 121 2M0 89h129m102 0h129M0 96h360M53 84V47l15-11m-15 26L40 49m18 14c47 0 28-29 16-30-2-13-34-13-35 0-29 0-31 33 10 31m261 20V48l13-12m-13 25-12-11m16 11c38 0 26-26 13-26-5-14-27-14-32 1-24 0-26 26 12 26M86 26q10-8 23 0h24m100-4h29M12 80h85m162 0h89"/>
+    <g class="bold"><path d="M113 55h134l-7 34H120zm3 12h128m-125 11h123M131 55l4 34m91 0 3-34M132 55c-12-21 5-27 14-22 9-5 26 1 15 22m-15-22q0-9-5-12m5 10q6-12 15-8-4 9-15 8m53 24c-9-24 9-28 17-22 9-5 25 1 14 22m-14-22 3-9m-52 31c-7-18 7-26 15-20 10-5 24 1 12 20m-12-20q-1-12-6-14"/></g>
+    <path d="M23 41h7m22 3h6m8 7h5m228-8h5m17 8h6m-189 11h13m2 10h50m3 10h12"/>
+  </symbol>
+  <symbol id="Community" viewBox="0 0 360 100">
+    <path d="M0 82h360M0 87h360M31 98h125m22 0h163M0 69q111 3 151-7t94-3 115-6M0 47q96 19 125 7t87-2 148-7"/>
+    <g class="bold"><path d="M178 81q10-24-7-41m5 10q-31 4-34-31 32-1 34 31zm4 14q9-20 24-29m-15 11q-6-25 38-32-3 37-38 32zM85 81V48m0 20Q55 72 50 43q27-4 35 25zm0-11q3-26 29-26-4 26-29 26zm180 24q0-28 25-48m-19 26q-13-28-32-29 0 31 32 29zm7-10q5-26 33-23-6 28-33 23z"/></g>
+    <path d="m57 50 19 13m17-14 9-8m52-13 14 12m32-3 15-13m37 18 12 11m23-11 13-10"/>
+  </symbol>
+  <symbol id="Other" viewBox="0 0 360 100">
+    <path d="M0 20h360M0 40h360M0 60h360M0 80h360M60 0v100M120 0v100M180 0v100M240 0v100M300 0v100"/>
+    <path class="bold" d="M0 50h64l14-23 12 48 15-37 18 12h30l20-37 15 77 15-59 10 19h32l22-20 17 28 15-8h61"/>
+  </symbol>
+</svg>
+<div id="gate">
+  <img src="/writ.svg" alt="" width="52" height="52">
+  <h1>Writ Exchange</h1><p id="welcome" role="status">Connecting to your local market…</p>
+</div>
+<div id="desk" hidden>
+  <header>
+    <div class="wrap mast">
+      <a class="brand" href="#market"><img src="/writ.svg" width="34" height="34" alt="">Writ<span>Exchange</span></a>
+      <nav aria-label="Workspace">
+        <a href="#market">Market</a><a href="#bounties">Bounties</a><a href="#inbox">Inbox<span id="inbox-count"></span></a>
+        <a href="#publishing">Selling</a><a href="#activity">Activity</a>
+      </nav>
+      <div class="account">
+        <a href="#activity" id="balance"></a>
+        <button class="plain" id="profile" aria-label="Member and session"></button>
+      </div>
+    </div>
+  </header>
+  <main class="wrap">
+    <div class="intro">
+      <div>
+        <div class="eyebrow"><span id="status" role="status">Live</span><span id="mode">Local market</span></div>
+        <h1 id="heading" tabindex="-1">Data market</h1>
+        <p id="description"></p>
+      </div>
+      <div class="tools" id="tools">
+        <button class="primary" id="new-bounty" hidden><svg class="icon" aria-hidden="true"><use href="#plus"/></svg>Post a bounty</button>
+        <button id="publish"><svg class="icon" aria-hidden="true"><use href="#signal"/></svg>Publish a feed</button>
+        <button class="primary" id="sell"><svg class="icon" aria-hidden="true"><use href="#plus"/></svg>Sell a file</button>
+      </div>
+    </div>
+    <div class="filters" id="filters">
+      <div class="choices" id="choices" role="group" aria-label="Filter listings"></div>
+      <div class="query">
+        <label class="search"><svg class="icon" aria-hidden="true"><use href="#search"/></svg>
+          <input id="search-text" type="search" placeholder="Search the market" aria-label="Search by title, seller or file name" maxlength="120">
+        </label>
+        <select id="topic" aria-label="Filter by topic">
+          <option value="">All topics</option><option>Environment</option><option>Mobility</option>
+          <option>Markets</option><option>Community</option><option>Other</option>
+        </select>
+      </div>
+    </div>
+    <section id="list" aria-labelledby="heading"></section>
+    <footer><span>Writ Exchange</span><span>Public samples only · Local credits have no cash value</span></footer>
+  </main>
+</div>
+<dialog id="dialog" aria-labelledby="dialog-title">
+  <div class="modal-head">
+    <h2 id="dialog-title"></h2>
+    <button class="plain" id="dismiss" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#close"/></svg></button>
+  </div>
+  <form id="form">
+    <div id="detail"></div>
+    <div id="error" role="alert" hidden></div>
+    <div class="modal-actions">
+      <button type="button" id="cancel">Cancel</button>
+      <button class="primary" type="submit" id="confirm"></button>
+    </div>
+  </form>
+</dialog>
+<div role="status" id="notice" hidden></div>
+</body>
+</html>

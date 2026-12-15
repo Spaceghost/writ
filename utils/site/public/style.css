@@ -115,6 +115,69 @@ figure {
 .source-link span {
   font-size: 20px;
 }
+.exchange {
+  padding: 72px 0;
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: clamp(36px, 7vw, 110px);
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+}
+.exchange-copy {
+  max-width: 575px;
+  margin-top: 18px;
+  color: var(--muted);
+  font-size: 15px;
+}
+.exchange .download-actions {
+  margin-bottom: 0;
+}
+.exchange-order {
+  padding: clamp(22px, 3.4vw, 46px);
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-top: 4px solid var(--green);
+}
+.exchange-order h3 {
+  margin: 12px 0 24px;
+  font: normal clamp(24px, 2.3vw, 32px)/1.15 var(--serif);
+  letter-spacing: -0.8px;
+}
+.exchange-order dl, .exchange-order dd {
+  margin: 0;
+}
+.exchange-order dl div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+}
+.exchange-order small {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+}
+.exchange-order dd {
+  font: 13px var(--mono);
+  white-space: nowrap;
+}
+.exchange-order dl div:last-child {
+  border-top: 1px dashed var(--green);
+  padding: 18px 0;
+  font-weight: bold;
+}
+.exchange-order dl div:last-child dd {
+  font: inherit;
+}
+.exchange-order p {
+  padding: 9px 12px;
+  color: var(--green);
+  background: var(--green-light);
+  font-size: 12px;
+}
 .download-section {
   padding: 72px 0;
   border-bottom: 1px solid var(--line);
@@ -127,7 +190,7 @@ figure {
   align-items: end;
   margin-bottom: 40px;
 }
-.download-heading h2 {
+.exchange h2, .download-heading h2 {
   font: normal clamp(30px, 3.4vw, 46px) / 1.12 var(--serif);
   letter-spacing: -1.5px;
   margin-top: 16px;
@@ -162,6 +225,7 @@ figure {
 .download-footnote > div { display: grid; gap: 12px; flex-shrink: 0; font-size: 12px; }
 .download-footnote a:hover { text-decoration: underline; }
 @media (max-width: 800px) {
+  .exchange { padding: 48px 0; grid-template-columns: 1fr; }
   .download-heading, .download-grid { grid-template-columns: 1fr; gap: 24px; }
   .download-main { padding: 28px 0; }
   .download-other { border-left: 0; border-top: 1px solid var(--line); padding: 28px 0; }
@@ -1250,14 +1314,26 @@ figure {
     gap: 4px;
   }
 }
+@media (max-width: 680px) {
+  .header {
+    height: auto;
+    flex-wrap: wrap;
+    gap: 14px;
+    padding: 20px 0;
+  }
+  .header nav {
+    order: 1;
+    width: 100%;
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
+}
 @media (max-width: 520px) {
   .page-shell {
     padding: 0 21px;
   }
   .header {
-    height: 77px;
     gap: 12px;
-    flex-wrap: wrap;
   }
   .wordmark {
     font-size: 33px;
@@ -1268,8 +1344,8 @@ figure {
     margin-right: 8px;
   }
   .header nav {
-    gap: 15px;
-    font-size: 10px;
+    gap: 8px;
+    font-size: clamp(10px, 2.9vw, 12px);
   }
   .source-link {
     display: none;

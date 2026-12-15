@@ -4,6 +4,12 @@ The writable public desktop preview has separate [Linux FUSE](linux/public-sync/
 and [Windows Cloud Files](windows/cloud-files/README.md) bindings and a combined
 release gate. The canary qualifications below remain separate.
 
+[Writ Exchange](exchange/README.md) is a local browser market for approved
+public sample files, buyer bounties and measured feed updates. Its
+[source and trust inventory](exchange/README.md#source-and-trust-inventory)
+separates the Bend monitor from the transport, persistence, signing and
+test-only payment bindings. No mount or protected worker is required.
+
 Mount one immutable public object as `data`. Let the supervisor's admitted reader
 read it, refuse another native caller, then revoke access through the same Bend
 state machine. These optional contributions implement that bounded slice on

@@ -1,0 +1,90 @@
+TransportTests.mjs
+ok 1 - signed receipt survives restart and rejects a changed file, issuer, signature or statement offline
+ok 2 - a signed batch binds every field and byte, rejecting edits, mixtures and reordered rows
+ok 3 - a directed binary file up to 16 MiB can be delivered, withdrawn and recovered byte for byte
+ok 4 - failed Drive inserts, denied paths and ended sessions leave no orphan objects
+ok 5 - an interrupted award restores the full hold and the buyer can retry once after restart
+ok 6 - two competing award clicks produce one receipt, one seller and one refund of the remainder
+ok 7 - changed or missing file bytes block checkout, inbox retrieval and journal replay
+ok 8 - one-use invitations, cookie and tab pairing, expiry on logout
+ok 9 - loopback Host, mutation Origin, content type and bounded frames
+ok 10 - the only buyer gets bytes, exactly once in the journal after concurrent clicks
+ok 11 - interleaved stores see the same committed sequence and exact digest after reopen
+ok 12 - an online backup pins the original WAL snapshot despite concurrent commits on another connection
+ok 13 - an unknown journal or nonprivate SQLite sidecar cannot be opened as a workspace
+ok 14 - a storage error after insert leaves the ledger and inbox unchanged
+ok 15 - refuse altered payload, missing log suffix, mismatched policy and changed roster
+ok 16 - a shared directory or linked store is refused
+ok 17 - process loss after a committed order resumes the exact delivery with fresh sessions
+ok 18 - a bad roster or missing store creates no empty journal
+ok 19 - every source byte is signed and the key confers no member access
+ok 20 - eight HTTP members fill the journal and recover every paid update under their original seats
+ok 21 - source deliveries replay with their signatures and a new server challenge
+# pass 21
+# fail 0
+# skipped 0
+
+PaymentTests.mjs
+ok 1 - independent x402 v2 client signs a real EIP-3009 message and recovers a committed test delivery
+ok 2 - a second checkout cannot overdraw the wallet or fall back to credits after a full-balance payment
+ok 3 - tampered typed data, malformed transport and unsigned metadata never open a delivery
+ok 4 - a local file, token transfer and receipt roll back together on commit failure
+ok 5 - only the local operator can confirm a current invoice once with a distinct reference
+# pass 5
+# fail 0
+# skipped 0
+
+SeaweedFS 4.53 / drive-native
+PASS three real S3 connections enforce conditional creation, replacement and competing writes
+PASS metadata-only browse fetches no file payload
+PASS ingress persisted and exact S3 readback verified
+PASS denied copy sends zero destination payload
+PASS approved cross-storage copy preserves original bytes and provenance
+PASS copying or renaming retained output cannot erase the original restriction
+PASS hydration creates a real ordinary desktop file
+PASS opening an exact working copy reuses local bytes
+PASS normal filesystem save syncs a new verified version
+PASS stale workspace open is refused while the history copy stays available
+PASS fresh instance reconstructs full policy and history without fetching bytes
+PASS a competing revision during download does not materialize stale bytes
+PASS competing edit stays local and reports conflict
+PASS history restore returns old bytes while retaining newer restrictions
+PASS restored history does not reopen public export
+PASS revoked source cannot be copied through another active destination
+PASS cached bytes do not bypass the current managed-read decision
+PASS catalog decoder independently reconstructs inherited restrictions
+PASS terminated process leaves a durable pending intent, not a synced file
+PASS new process completes exact pending operation from private recovery
+PASS existing S3 object is imported at its exact ETag without replacing it
+PASS local removal is reported while the exact cloud version remains recoverable
+PASS UI status and activity contain no storage credentials
+PASS Linux credentials are private to the local account
+ALL 24 NATIVE DRIVE CHECKS PASSED
+
+SeaweedFS 4.53 / exchange-s3
+PASS: only the linked member can see Drive metadata
+PASS: an inherited restriction prevents a sale
+PASS: listing the fresh revision fetches no payload
+PASS: no working path, hash or private price draft in the buyer catalog
+PASS: changing the price cannot trigger an object read
+PASS: the reviewed buyer gets the exact S3 revision
+PASS: the private Drive draft is unchanged by credit checkout
+PASS: a duplicate checkout does not reach storage again
+PASS: disabled Drive blocks a second buyer before any new payload read
+PASS: a competing edit after the S3 read invalidates the sale
+PASS: a stale listing cannot sell or fetch a replacement
+PASS: the losing buyer retains all credits and cannot read an earlier purchase
+PASS: seller can list the replacement for a specific buyer
+PASS: a funded reply moves no object and asks for no private draft
+PASS: a seller retraction during download preserves the entire hold with no inbox write
+PASS: a fresh reply and award deliver the new revision and refund the difference
+PASS: adding separate test payment options reads no S3 content
+PASS: cancellation during S3 read discards provisional settlement and delivery
+PASS: fresh confirmation after a canceled S3 read commits once and keeps both credit balances
+PASS: a payment challenge alone never reads a private object
+PASS: one signed payment returns the exact S3 bytes and retries never reach the object
+PASS: live WAL contains committed data but no S3 credentials
+PASS: restart with no Drive link retains the exact purchased file and balances
+PASS: offline replay retains both paid S3 copies with separate accounting
+PASS: no S3 credentials in the journal
+ALL EXCHANGE S3 CHECKS PASSED

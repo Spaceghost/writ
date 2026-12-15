@@ -1,5 +1,23 @@
 # Work with data where it lives
 
+## Sell a file or a stream of public observations
+
+Mara has a list of bike stations. Theo wants a current copy and two fresh
+counts of empty docks. A private price draft alone cannot deliver either.
+In [Writ Exchange](../contrib/native-hosts/exchange/README.md), Mara lists
+the Drive revision, Theo buys it or funds a bounty, and a separate order
+limits further charges to the two readings he requested. Each delivered
+copy has a receipt the parties can save. A buyer can verify a signed feed
+export offline.
+
+Try the [pilot walkthrough](EXCHANGE-PILOT.md), then compare the
+[local contract](../openspec/specs/local-feed-exchange/spec.md) with its
+[evidence and limits](../openspec/traceability/local-feed-exchange.md).
+The local operator is trusted. Keep this trial to public, permitted data
+and nonredeemable credits, signed x402 test transfers or test invoices.
+
+## Other feature work
+
 **Status: proposed features.** The links below lead to contracts, examples, and
 unchecked implementation tasks. They do not describe a mounted WritFS, a deployed
 private matcher, or a new release path in the current Bend library.
@@ -34,8 +52,9 @@ still need native acceptance.
 The [paid checkout proposal](../openspec/changes/add-x402-checkout/proposal.md)
 starts with private file and folder price drafts in Writ Drive. Drafts can be
 fixed prices, offer minimums or timed auction reserves. The HTTP example
-demonstrates a synthetic x402 challenge for an exact file or folder. Publishing,
-collecting payments and delivering paid downloads are still proposed.
+demonstrates a synthetic x402 challenge for an exact file or folder.
+The Exchange pilot separately exercises single-file and observation sales.
+Public Drive checkout, paid folder delivery and real settlement remain open.
 
 ## A summary without downloading the records
 

@@ -1,5 +1,10 @@
 # WritFS: native Btrfs and ZFS storage
 
+For a public file sale, buyer bounty or metered feed, start with the separate
+[Exchange monitor](exchange/README.md) and its [operator guide](../contrib/native-hosts/exchange/README.md).
+The local market uses the Writ Drive model and common commit gate. The
+native snapshot backends below have their own acceptance boundaries.
+
 WritFS adds a **Bend control layer over native storage units**. Btrfs snapshots
 and ZFS clones perform the copy; Writ authorizes the exact operation and retains
 its origin restrictions. Payloads do not pass through a file-copy loop or a FUSE
