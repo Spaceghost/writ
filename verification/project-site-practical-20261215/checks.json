@@ -1,0 +1,195 @@
+{
+  "checkedAt": "2026-12-15T15:29:03+00:00",
+  "build": {
+    "nodeVersions": [
+      "22.23.4",
+      "26.10.0"
+    ],
+    "testsPassedPerVersion": 15,
+    "identicalModules": true,
+    "openspec": {
+      "version": "1.16.0",
+      "passed": 50
+    }
+  },
+  "publicAssets": {
+    "get200": 24,
+    "exactDigests": 24,
+    "headWithMatchingETag": 24,
+    "conditional304Empty": 24,
+    "redirects": [
+      {
+        "path": "",
+        "status": 308,
+        "location": "/writ/"
+      },
+      {
+        "path": "?from=guide",
+        "status": 308,
+        "location": "/writ/?from=guide"
+      },
+      {
+        "path": "/index.html",
+        "status": 308,
+        "location": "/writ/"
+      },
+      {
+        "path": "/exchange?from=home",
+        "status": 308,
+        "location": "/writ/exchange/?from=home"
+      },
+      {
+        "path": "/exchange/index.html",
+        "status": 308,
+        "location": "/writ/exchange/"
+      },
+      {
+        "path": "/desktop",
+        "status": 308,
+        "location": "/writ/desktop/"
+      },
+      {
+        "path": "/help",
+        "status": 308,
+        "location": "/writ/help/"
+      },
+      {
+        "path": "/evidence",
+        "status": 308,
+        "location": "/writ/evidence/"
+      },
+      {
+        "path": "/folder-sync",
+        "status": 308,
+        "location": "/writ/folder-sync/"
+      },
+      {
+        "path": "/policy",
+        "status": 308,
+        "location": "/writ/policy/"
+      }
+    ]
+  },
+  "browser": {
+    "pages": [
+      "",
+      "exchange/",
+      "desktop/",
+      "policy/",
+      "help/",
+      "evidence/",
+      "folder-sync/"
+    ],
+    "widths": [
+      320,
+      390,
+      768,
+      800,
+      1024,
+      1440
+    ],
+    "preview": {
+      "chromium": "158.0.8127.18",
+      "firefox": "159.0",
+      "webkit": "27.2"
+    },
+    "public": {
+      "chromium": "159.0.8154.6",
+      "firefox": "159.0",
+      "webkit": "27.2"
+    },
+    "checksPassed": [
+      "file-sale screenshot, zoom and keyboard return",
+      "bounty screenshot, zoom and keyboard return",
+      "live-feed screenshot, zoom and keyboard return",
+      "three signed records, sample copy, no extra requests",
+      "three downloads with exact filenames and SHA-256 hashes",
+      "mobile navigation",
+      "custom launch and restart commands, invalid inputs, eight members, local archive rejection, no upload",
+      "seven pages at six sizes",
+      "command copy and denial",
+      "three Drive policy outcomes",
+      "feed deep link",
+      "script-free content, menus, choices and narrow layouts"
+    ],
+    "signaturesVerifiedPerRun": 3
+  },
+  "accessibility": {
+    "engine": "axe-core 4.14.1",
+    "views": 16,
+    "widths": [
+      360,
+      1440
+    ],
+    "automaticViolations": 0,
+    "manualReview": [
+      "color-contrast"
+    ]
+  },
+  "github": {
+    "pages": 24,
+    "sectionAnchors": 6,
+    "downloads": {
+      "desktop-v0.1.0-preview.4/SHA256SUMS": {
+        "sha256": "6620cc6f6dec3355b54073b4f7bd9673a8db6d96606836d943b492fcef11e003",
+        "bytes": 856
+      },
+      "desktop-v0.1.0-preview.4/Writ-0.1.0-preview.4-linux-x64-portable.tar.gz": {
+        "sha256": "462e75565b394adb30d6cc529cbbd1ba5234172d4e9ef0160c16181108551bf6",
+        "bytes": 49454768
+      },
+      "desktop-v0.1.0-preview.4/Writ-0.1.0-preview.4-linux-x64-setup.run": {
+        "sha256": "72ef3990ee1bc2d082ba21f3fe462d9d759c98c1c4bc6147c46abfcf7740952b",
+        "bytes": 49455310
+      },
+      "desktop-v0.1.0-preview.4/Writ-0.1.0-preview.4-windows-x64-portable.zip": {
+        "sha256": "1e9fa92d9026d8a1b143be2ef25082457877c8047740e18de64e589814c809ec",
+        "bytes": 35385446
+      },
+      "desktop-v0.1.0-preview.4/Writ-0.1.0-preview.4-windows-x64-setup.exe": {
+        "sha256": "6b7814a399de0da6284926ee3db7adeeb0122e7ea1734e5398da4fa8a48e7d88",
+        "bytes": 23992548
+      },
+      "exchange-v0.1.0-pilot.1/SHA256SUMS": {
+        "sha256": "22801d685df64e317d055aa6735c21da59492460e1aedaca85fc2f54a357a18e",
+        "bytes": 622
+      },
+      "exchange-v0.1.0-pilot.1/Writ-Exchange-Field-Guide.pdf": {
+        "sha256": "94185be5bdfcd6c4af7ebaa23236a8aaf6409571d8cac6535795ea5e68c611e7",
+        "bytes": 491216
+      },
+      "exchange-v0.1.0-pilot.1/operator-summary.tsv": {
+        "sha256": "86528d64292715e76466338d4157c70531e0c527ea9e27710e0b981516ab16be",
+        "bytes": 601
+      },
+      "exchange-v0.1.0-pilot.1/writ-exchange-pilot-linux-x64.tar.gz": {
+        "sha256": "428a97d3d69666a8ad96abef7154436b688b0e0f618d2104a48292af99bf0253",
+        "bytes": 44983076
+      },
+      "exchange-v0.1.0-pilot.1/writ-source.tar.gz": {
+        "sha256": "5e6ff487f4bdaf6ee3cb4999379ef006b6f5d0338ad95bd87c309ab49cef6cbb",
+        "bytes": 54153308
+      }
+    }
+  },
+  "productionGuide": {
+    "browser": "Chromium 159.0.8154.6",
+    "host": "Linux x64",
+    "checks": [
+      "Browser verified published Linux archive.",
+      "Guide terminal hash and archive extraction passed.",
+      "Sample receipt and two updates verified offline.",
+      "Empty workspace, two one-use links, free listing, inbox file and receipt passed.",
+      "Receipt verified independently. Resumed workspace retained delivery.",
+      "Custom group command also launched successfully."
+    ]
+  },
+  "exampleWorkspace": {
+    "members": 2,
+    "bountiesAwarded": 1,
+    "deliveries": 3,
+    "automaticDeliveries": 2,
+    "creditsTraded": 0,
+    "issuer": "766a7da5cb3de3c0c485a32f6922abcae885c5f98137e1000d23f58e37054b49"
+  }
+}

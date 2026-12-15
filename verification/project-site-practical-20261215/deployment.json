@@ -1,0 +1,30 @@
+{
+  "source": "d2fc42e4a68a40c2131bc6941939981d081e7d3d",
+  "site": "https://spacegho.st/writ/",
+  "script": "writ-site",
+  "module": "site-worker.mjs",
+  "sha256": "876d14f09dd589a81a8753e216bfd2012d7ea4ac4d73ae5a9d2850544b319b85",
+  "bytes": 599095,
+  "previous": {
+    "id": "13e9ee29-1aab-4d59-9395-4f513cda80d8",
+    "version": "14268cdb-d84e-4b42-951d-b6a0963849f2",
+    "sha256": "7017dd73d004f20098b0667698b6dd809ea699e895724d365720f65436a302cb"
+  },
+  "deployment": {
+    "id": "36eb1242-fef0-4f8f-85be-f198c11248c6",
+    "active": [
+      {
+        "version_id": "43948d4a-f657-44a8-9385-fe8824177fb5",
+        "percentage": 100
+      }
+    ],
+    "created_on": "2026-12-15T15:25:06.223835Z"
+  },
+  "routes": [
+    "spacegho.st/writ",
+    "spacegho.st/writ/*"
+  ],
+  "compatibilityDate": "2026-11-11",
+  "bindings": 0,
+  "pilotSource": "fba7c1e16be7ab2d6e34521fdfcc982b4d4dd8c5"
+}

@@ -1,0 +1,122 @@
+{
+  "samples/operator-summary.tsv": {
+    "sha256": "86528d64292715e76466338d4157c70531e0c527ea9e27710e0b981516ab16be",
+    "bytes": 601,
+    "type": "text/tab-separated-values; charset=utf-8"
+  },
+  "samples/operator-summary.writ": {
+    "sha256": "53084417eccc4e1d637de88dc0ae70f45ec94f8551a4243fadde11d76798ccab",
+    "bytes": 590,
+    "type": "application/octet-stream"
+  },
+  "samples/checksums.ndjson": {
+    "sha256": "ce61d46cc1112f8eed34f34913b4f4010b8d88b3b238bdbc20a98123f1a4749b",
+    "bytes": 2348,
+    "type": "application/x-ndjson"
+  },
+  "index.html": {
+    "sha256": "a86266a811320a5b00a22823428d37f137680d219fc46f5cbb45c70d506e90f3",
+    "bytes": 17578,
+    "type": "text/html; charset=utf-8"
+  },
+  "exchange/index.html": {
+    "sha256": "3c1576251acf5b36a0b6f4890715c609c62273937f695fa63bbe732dde749335",
+    "bytes": 18678,
+    "type": "text/html; charset=utf-8"
+  },
+  "policy/index.html": {
+    "sha256": "04ac8be5e705b36b99f29b6d15d4dc77596da779b126c447e13f3761d6df0481",
+    "bytes": 6679,
+    "type": "text/html; charset=utf-8"
+  },
+  "help/index.html": {
+    "sha256": "48c25c5ffd1c60d365dbde70787d8862505678bfd9549b57c27b66a022055cec",
+    "bytes": 8630,
+    "type": "text/html; charset=utf-8"
+  },
+  "desktop/index.html": {
+    "sha256": "587d173313fe41ea5b26d4bb717c4a3938b43861fcebcb93eb25240cca64267c",
+    "bytes": 11636,
+    "type": "text/html; charset=utf-8"
+  },
+  "folder-sync/index.html": {
+    "sha256": "fdbe3f8fbccccb30bd68449cd1e3cdc8f33f1cb0b102db1359edeab52365e169",
+    "bytes": 6896,
+    "type": "text/html; charset=utf-8"
+  },
+  "evidence/index.html": {
+    "sha256": "f31805150ff4b6daee798209eeb3ae3fc76a94bb1276a3ead9e34cb948449797",
+    "bytes": 9127,
+    "type": "text/html; charset=utf-8"
+  },
+  "style.css": {
+    "sha256": "78ee513eac442f9ea5342f843f2f3bbde1f4c1e030c534d7141a2f64bbb0ee10",
+    "bytes": 15043,
+    "type": "text/css; charset=utf-8"
+  },
+  "site.js": {
+    "sha256": "5fa44ecfc37b13f9fa121d324d7a43c61d576b2cc078f9cf2c244fd1e580674c",
+    "bytes": 2086,
+    "type": "text/javascript; charset=utf-8"
+  },
+  "market.js": {
+    "sha256": "b632fadc975c98791d6f445281cf813b3be441838ffaf7288242504e448bc877",
+    "bytes": 7508,
+    "type": "text/javascript; charset=utf-8"
+  },
+  "exchange.css": {
+    "sha256": "aef6f9b9af80972c88bab1dd7dd1fae2048cbbf7b777b70df1a26cfb0d573da3",
+    "bytes": 13025,
+    "type": "text/css; charset=utf-8"
+  },
+  "mark.svg": {
+    "sha256": "ade22eeb5854e6f8a9da81a5c720b6b279cc012f4adfe7cac8c59ecab0f6c338",
+    "bytes": 205,
+    "type": "image/svg+xml"
+  },
+  "media/file.avif": {
+    "sha256": "66b4a5ced30dc05086743dbdd61c1905201355651ecbd550fb46017d138b49eb",
+    "bytes": 22231,
+    "type": "image/avif"
+  },
+  "media/request.avif": {
+    "sha256": "79f8c511acbd63e308feaca645fb3de9b3c21376773d86b36a41e3947ad8ef37",
+    "bytes": 30452,
+    "type": "image/avif"
+  },
+  "media/follow.avif": {
+    "sha256": "f2d9bb9d9eab32684cdb7df33d4be9802775c96be6f80bb193151f3e4c967130",
+    "bytes": 21671,
+    "type": "image/avif"
+  },
+  "media/inbox.avif": {
+    "sha256": "48eaf61c2aa01767baa775b30b169cd24ef4e19337087389d38ca1f747d942b4",
+    "bytes": 39896,
+    "type": "image/avif"
+  },
+  "media/exchange.jpg": {
+    "sha256": "a8f0555fc7b0bebecbe5d15448e59b4eda15b5f0585e873777ec234dde8e29e2",
+    "bytes": 125970,
+    "type": "image/jpeg"
+  },
+  "media/origins.webp": {
+    "sha256": "4728b1a21d0fd2b74dea5e157d08923b350a141cdf7edca669c3cc86247d8498",
+    "bytes": 36196,
+    "type": "image/webp"
+  },
+  "media/copy-window.webp": {
+    "sha256": "8499d7269e972d3ab4d1da03aee31471256d018f579543ee2cdc464f90b2cd7d",
+    "bytes": 20768,
+    "type": "image/webp"
+  },
+  "fonts/inter-latin.woff2": {
+    "sha256": "7607354f1c7c3affaa83d5efbc70b35528d5f4a9d2976f5537c21a5ffc9caa90",
+    "bytes": 48368,
+    "type": "font/woff2"
+  },
+  "fonts/Inter-OFL.txt": {
+    "sha256": "3b0a5fca3d17942cde889069889dedbbbd075e9b599968c82a95f4d944e9b345",
+    "bytes": 4477,
+    "type": "text/plain; charset=utf-8"
+  }
+}
