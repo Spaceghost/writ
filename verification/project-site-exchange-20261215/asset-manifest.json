@@ -1,0 +1,102 @@
+{
+  "index.html": {
+    "sha256": "49f529fc69c570ea3f317144eada18a11d196feca0ffdb56ace5d9d957c2ce89",
+    "bytes": 22273,
+    "type": "text/html; charset=utf-8"
+  },
+  "exchange/index.html": {
+    "sha256": "07522c6b0034014b88c64664b17929d82ec1719c08664e3d9bc6599f7bb5e0dd",
+    "bytes": 14387,
+    "type": "text/html; charset=utf-8"
+  },
+  "policy/index.html": {
+    "sha256": "cf8e73bcaa5e769113d9bb98eaf97f540e01c7228597efd68982315744c3ea53",
+    "bytes": 6516,
+    "type": "text/html; charset=utf-8"
+  },
+  "help/index.html": {
+    "sha256": "d5aa4a4c2d2293c2039df5e576d7dddadae5547e56507e2a28e507f40b777441",
+    "bytes": 8506,
+    "type": "text/html; charset=utf-8"
+  },
+  "desktop/index.html": {
+    "sha256": "1634c6a7bfd90d4cee276eea51ca598f38666947b3e0eb018bc1800436313f74",
+    "bytes": 11482,
+    "type": "text/html; charset=utf-8"
+  },
+  "folder-sync/index.html": {
+    "sha256": "39bc28dd743d1944fa2f905d1ce7b851c98ce736740467e88a40e72f3bb98a4f",
+    "bytes": 6826,
+    "type": "text/html; charset=utf-8"
+  },
+  "evidence/index.html": {
+    "sha256": "0af175955afd70e05bc42928fa345714d387d09687db59a9b2bd2cd09338453b",
+    "bytes": 9007,
+    "type": "text/html; charset=utf-8"
+  },
+  "style.css": {
+    "sha256": "cb2ef91a1cbbdd354d8edb16dc52dfcd172ce3cf50f346464b93472d8b4466dc",
+    "bytes": 15409,
+    "type": "text/css; charset=utf-8"
+  },
+  "site.js": {
+    "sha256": "5fa44ecfc37b13f9fa121d324d7a43c61d576b2cc078f9cf2c244fd1e580674c",
+    "bytes": 2086,
+    "type": "text/javascript; charset=utf-8"
+  },
+  "market.js": {
+    "sha256": "28932b7cb82b9df1274f50d1515130613de1e4e31cb9b45659fd465e6f9326cc",
+    "bytes": 7238,
+    "type": "text/javascript; charset=utf-8"
+  },
+  "exchange.css": {
+    "sha256": "fe0797dc597e48dfbe7ced3fd57e7035e030550d066e0a519095a6f5782cf981",
+    "bytes": 19487,
+    "type": "text/css; charset=utf-8"
+  },
+  "mark.svg": {
+    "sha256": "a3beea32d805bad5edfc135e36f5ec5f7097784ac1368a3b6c431830733d2794",
+    "bytes": 264,
+    "type": "image/svg+xml"
+  },
+  "media/harbor.avif": {
+    "sha256": "4f80eb62cd446e8c61905f989df1d1937bc323b1a18af72f6c7313518d652ddf",
+    "bytes": 137758,
+    "type": "image/avif"
+  },
+  "media/market.avif": {
+    "sha256": "4a808e936669c74b65d80f9ad18edc7f1fb0866f83b02f51f30a2246f7281cc2",
+    "bytes": 43735,
+    "type": "image/avif"
+  },
+  "media/market-card.jpg": {
+    "sha256": "8d5186e5aef1b9fb84652f8337edec14d6293c0f8c0cbe280408a9a77c8fa47c",
+    "bytes": 136024,
+    "type": "image/jpeg"
+  },
+  "media/origins.webp": {
+    "sha256": "4728b1a21d0fd2b74dea5e157d08923b350a141cdf7edca669c3cc86247d8498",
+    "bytes": 36196,
+    "type": "image/webp"
+  },
+  "media/copy-window.webp": {
+    "sha256": "8499d7269e972d3ab4d1da03aee31471256d018f579543ee2cdc464f90b2cd7d",
+    "bytes": 20768,
+    "type": "image/webp"
+  },
+  "fonts/instrument-serif-normal.woff2": {
+    "sha256": "5eb09b5ac0e28b67c2f041c8ba6d244604ca0c0980d65912ab2d47fed84ddc31",
+    "bytes": 21032,
+    "type": "font/woff2"
+  },
+  "fonts/instrument-serif-italic.woff2": {
+    "sha256": "5a51946dfffa82972bc98745359c46761515641fda557c25116459a9f83da4a7",
+    "bytes": 22128,
+    "type": "font/woff2"
+  },
+  "fonts/OFL.txt": {
+    "sha256": "b6b2292aa580937fb63796878d65a027a27f8c3db2d97601d0c34d9031f4ca17",
+    "bytes": 4404,
+    "type": "text/plain; charset=utf-8"
+  }
+}

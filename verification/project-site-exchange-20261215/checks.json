@@ -1,0 +1,181 @@
+{
+  "checkedAt": "2026-12-15T14:18:54.224408+00:00",
+  "publicAssets": {
+    "status200": 20,
+    "exactDigests": 20,
+    "headWithMatchingETag": 20,
+    "conditional304Empty": 20,
+    "redirects": [
+      {
+        "from": "/writ",
+        "status": 308,
+        "to": "/writ/"
+      },
+      {
+        "from": "/writ?from=kit",
+        "status": 308,
+        "to": "/writ/?from=kit"
+      },
+      {
+        "from": "/writ/index.html",
+        "status": 308,
+        "to": "/writ/"
+      },
+      {
+        "from": "/writ/exchange?from=market",
+        "status": 308,
+        "to": "/writ/exchange/?from=market"
+      },
+      {
+        "from": "/writ/exchange/index.html",
+        "status": 308,
+        "to": "/writ/exchange/"
+      },
+      {
+        "from": "/writ/desktop",
+        "status": 308,
+        "to": "/writ/desktop/"
+      },
+      {
+        "from": "/writ/help",
+        "status": 308,
+        "to": "/writ/help/"
+      },
+      {
+        "from": "/writ/evidence",
+        "status": 308,
+        "to": "/writ/evidence/"
+      },
+      {
+        "from": "/writ/policy",
+        "status": 308,
+        "to": "/writ/policy/"
+      },
+      {
+        "from": "/writ/folder-sync",
+        "status": 308,
+        "to": "/writ/folder-sync/"
+      }
+    ],
+    "githubPages200": 24,
+    "desktopPackagesVerified": 4
+  },
+  "browser": {
+    "preview": [
+      "chromium 158.0.8127.18",
+      "firefox 159.0",
+      "webkit 27.2"
+    ],
+    "public": [
+      "chromium 159.0.8154.6",
+      "firefox 159.0",
+      "webkit 27.2"
+    ],
+    "widths": [
+      320,
+      390,
+      768,
+      1024,
+      1440
+    ],
+    "pages": [
+      "/writ/",
+      "/writ/exchange/",
+      "/writ/desktop/",
+      "/writ/policy/",
+      "/writ/help/",
+      "/writ/evidence/",
+      "/writ/folder-sync/"
+    ],
+    "passed": [
+      "file-sale",
+      "bounty",
+      "live-feed",
+      "signed file, edit and reset",
+      "pins, playback, readings, sample copy, no extra requests",
+      "mobile navigation",
+      "seven pages at five sizes",
+      "command copy and denial",
+      "three Drive policy outcomes",
+      "deep link and completed playback",
+      "script-free content, menus, choices and narrow layouts"
+    ],
+    "crypto": {
+      "verified": "File matches · Signature verified",
+      "readings": [
+        "Data matches · Signature verified",
+        "Data matches · Signature verified"
+      ]
+    },
+    "errors": [],
+    "otherRequestPaths": []
+  },
+  "accessibility": {
+    "tool": "axe-core 4.14.1",
+    "widths": [
+      320,
+      1440
+    ],
+    "previewScenarios": 16,
+    "violations": 0,
+    "incomplete": [
+      "color-contrast"
+    ]
+  },
+  "prerelease": {
+    "url": "https://github.com/Spaceghost/writ/releases/tag/exchange-v0.1.0-pilot.1",
+    "publishedAt": "2026-12-15T13:44:22Z",
+    "files": {
+      "bike-stations.csv": {
+        "bytes": 89,
+        "sha256": "da04383583bee8be100a162957ff78364ec3a416fe738eebfb7ca510f648bc49"
+      },
+      "bike-stations.writ": {
+        "bytes": 648,
+        "sha256": "5aa3032ccdddd3d824e2cdeb5b062789e4bdb9595ede0ca16ef9ff10abd5d61c"
+      },
+      "operator-summary.tsv": {
+        "bytes": 601,
+        "sha256": "86528d64292715e76466338d4157c70531e0c527ea9e27710e0b981516ab16be"
+      },
+      "readings.ndjson": {
+        "bytes": 2090,
+        "sha256": "72c3f4dc09058a91442dc950c2c91ed74e4f4e027c271c7eee9e5562ebb74434"
+      },
+      "SHA256SUMS": {
+        "bytes": 622,
+        "sha256": "22801d685df64e317d055aa6735c21da59492460e1aedaca85fc2f54a357a18e"
+      },
+      "Writ-Exchange-Field-Guide.pdf": {
+        "bytes": 491216,
+        "sha256": "94185be5bdfcd6c4af7ebaa23236a8aaf6409571d8cac6535795ea5e68c611e7"
+      },
+      "writ-exchange-pilot-linux-x64.tar.gz": {
+        "bytes": 44983076,
+        "sha256": "428a97d3d69666a8ad96abef7154436b688b0e0f618d2104a48292af99bf0253"
+      },
+      "writ-source.tar.gz": {
+        "bytes": 54153308,
+        "sha256": "5e6ff487f4bdaf6ee3cb4999379ef006b6f5d0338ad95bd87c309ab49cef6cbb"
+      }
+    },
+    "sourceManifestFiles": 7451,
+    "kitInventoryFiles": 38,
+    "publicKitTests": {
+      "PilotSmoke": [
+        "Theo opens the 12-credit Drive revision in Inbox",
+        "Inez awards the bounty and recovers 8 unused credits",
+        "two of three new readings cost Theo 8 credits in total",
+        "Sol signs on a mobile viewport and Mara sees both balances",
+        "five deliveries reconcile with the private operator summary",
+        "both downloaded artifacts verify after shutdown and the report is unchanged"
+      ],
+      "FieldSmoke": [
+        "a fresh three-member market enrolls a private browser with no demo data",
+        "an original Drive file answers a device bounty for 9 of 15 credits with a directed listing",
+        "the packaged publisher delivers two signed updates with the buyer offline and stops at its cap",
+        "re-enrollment after restart recovers the exact file and signed readings without a further debit"
+      ]
+    }
+  }
+}

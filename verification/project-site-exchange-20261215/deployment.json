@@ -1,0 +1,22 @@
+{
+  "site": "https://spacegho.st/writ/",
+  "sourceCommit": "6155af0390800bbe89a86c6b0859722a35238256",
+  "worker": "writ-site",
+  "routes": [
+    "spacegho.st/writ",
+    "spacegho.st/writ/*"
+  ],
+  "versionId": "14268cdb-d84e-4b42-951d-b6a0963849f2",
+  "trafficPercent": 100,
+  "deployedAt": "2026-12-15T14:18:20.767846Z",
+  "deploymentId": "13e9ee29-1aab-4d59-9395-4f513cda80d8",
+  "previousVersion": "78f36638-f7df-4e2d-a191-85a5c7cc9e3c",
+  "previousDeployment": "fa820383-de90-4df6-b9eb-07ff33ca6e92",
+  "prePilotVersion": "7def4b41-5fe5-4376-9dbc-bf2cfefc17fa",
+  "bundleSha256": "7017dd73d004f20098b0667698b6dd809ea699e895724d365720f65436a302cb",
+  "bundleBytes": 695874,
+  "releaseTag": "exchange-v0.1.0-pilot.1",
+  "releaseCommit": "fba7c1e16be7ab2d6e34521fdfcc982b4d4dd8c5",
+  "desktopTag": "desktop-v0.1.0-preview.4",
+  "websiteBase": "8bde769dc040c6f14010e9aafe46d28c7f66e2bf"
+}
