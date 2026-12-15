@@ -46,6 +46,15 @@ test("only published paths are served, with correct media types", async () => {
   }
 });
 
+test("only page bytes opt out of rewriting, including on revalidation", () => {
+  for (const options of [{}, { method: "HEAD" }, { headers: { "if-none-match": '"page"' } }]) {
+    const headers = request("/writ/", options).headers;
+    assert.equal(headers.get("cache-control"), "public, max-age=0, must-revalidate, no-transform");
+    assert.match(headers.get("content-security-policy"), /script-src 'self';/);
+  }
+  assert.equal(request("/writ/style.css").headers.get("cache-control"), "public, max-age=0, must-revalidate");
+});
+
 test("HEAD has no body and conditional reads revalidate the exact asset", async () => {
   const head = request("/writ/", { method: "HEAD" });
   assert.equal(head.status, 200);

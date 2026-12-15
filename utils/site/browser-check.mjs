@@ -16,7 +16,6 @@ const errors = [];
 const requests = [];
 const network = [];
 const passed = [];
-const security = [];
 const scriptFree = new WeakSet();
 const siteURL = (part) => new URL(part || "./", base).href;
 
@@ -42,9 +41,7 @@ async function tab(javaScriptEnabled = true) {
   page.on("console", (message) => {
     if (message.type() !== "error") return;
     const error = message.text().slice(0, 180);
-    if (!local && /inline script|inline JavaScript|refused to execute.*inline/i.test(error)) {
-      security.push("Inline script blocked");
-    } else errors.push(error);
+    errors.push(error);
   });
   return page;
 }
@@ -242,10 +239,10 @@ try {
   passed.push("script-free content, menus, choices and narrow layouts");
 
   assert.deepEqual(errors, []);
-  if (local) assert.deepEqual(network, []);
+  assert.deepEqual(network, []);
   console.log(JSON.stringify({
     site: base.href, engine, version: browser.version(), widths, pages, passed, verification,
-    errors, otherRequestPaths: [...new Set(network)], blockedInline: security.length,
+    errors, otherRequestPaths: [...new Set(network)],
   }, null, 2));
 } finally {
   await browser.close();

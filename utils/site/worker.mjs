@@ -38,7 +38,11 @@ export function createWorker(assets) {
       const asset = assets[name];
       const headers = {
         "content-type": asset.type,
-        "cache-control": "public, max-age=0, must-revalidate",
+        // The HTML carries signed samples. Keep its bytes consistent with the
+        // published hash and the scripts allowed by the same-origin CSP.
+        "cache-control": asset.type.startsWith("text/html")
+          ? "public, max-age=0, must-revalidate, no-transform"
+          : "public, max-age=0, must-revalidate",
         etag: asset.etag,
       };
       if (request.headers.get("if-none-match") === asset.etag) return respond(null, 304, headers);
